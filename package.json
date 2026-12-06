@@ -4,9 +4,9 @@
   "description": "Clean Express.js, TypeScript, and Prisma starter boilerplate with JWT authentication, role-based access control, and centralized error handling",
   "main": "dist/server.js",
   "scripts": {
-    "start": "node ./dist/server.js",
+    "start": "node ./dist/src/server.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
-    "prod": "NODE_ENV=production node ./dist/server.js",
+    "prod": "NODE_ENV=production node ./dist/src/server.js",
     "build": "tsc",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
@@ -16,7 +16,8 @@
     "lint:fix": "npx eslint src --fix",
     "prettier": "prettier --ignore-path .gitignore --write \"./src/**/*.+(js|ts|json)\"",
     "prettier:fix": "npx prettier --write src",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "echo \"No tests yet\"",
+    "typecheck": "tsc --noEmit"
   },
   "keywords": [
     "express",

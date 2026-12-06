@@ -1,0 +1,49 @@
+name: CI
+
+# Type check, tests, build and lint on pull requests and pushes to stage.
+# deploy.yml reuses this workflow before it builds an image.
+on:
+  push:
+    branches: [stage]
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: makora_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/makora_test?schema=public
+      JWT_ACCESS_SECRET: ci_access_secret_at_least_32_chars
+      JWT_REFRESH_SECRET: ci_refresh_secret_at_least_32_chars
+      JWT_ACCESS_EXPIRES_IN: 1d
+      JWT_REFRESH_EXPIRES_IN: 30d
+      BCRYPT_SALT_ROUND: "10"
+      CORS_ORIGINS: http://localhost:3000,http://localhost:3001
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run lint

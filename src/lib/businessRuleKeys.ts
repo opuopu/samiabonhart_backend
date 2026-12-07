@@ -26,3 +26,7 @@ export const BUSINESS_RULE_DEFAULTS: Record<string, { value: unknown; note: stri
   MEETUP_CAPACITY_MIN: { value: 2, note: 'Meetup capacity minimum' },
   MEETUP_CAPACITY_MAX: { value: 100, note: 'Meetup capacity maximum' },
 };
+
+// Added by the safety/admin work (T-026..T-028).
+BUSINESS_RULE_DEFAULTS.TRUSTED_MAX_CANCEL_RATE = { value: 0.05, note: 'Trusted badge: max share of cancelled bookings' };
+BUSINESS_RULE_DEFAULTS.STRIKE_LADDER = { value: ['WARNING', 'TRUSTED_LOSS', 'REMOVAL'], note: 'Strike steps in order: warn, lose Trusted + meetup access, remove account' };

@@ -1,0 +1,217 @@
+import httpStatus from 'http-status';
+import AppError from '../../errors/AppError';
+import { clearBusinessRuleCache } from '../../lib/businessRules';
+import { Page, str } from '../../lib/pagination';
+import { prisma } from '../../lib/prisma';
+import { issueStrike, Level } from '../Strike/strike.service';
+import { refreshTrusted } from '../Trusted/trusted.service';
+import { withAudit } from './admin.audit';
+
+type Q = Record<string, unknown>;
+const range = (q: Q, field: string) => {
+  const from = str(q.from);
+  const to = str(q.to);
+  return from || to ? { [field]: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(to) } : {}) } } : {};
+};
+const paged = async <T>(p: Page, rows: Promise<T[]>, total: Promise<number>) => ({
+  rows: await rows,
+  total: await total,
+});
+
+/**
+ * Money moves on disputes belong to the Booking/Payment module (not built yet).
+ * That module calls setDisputeExecutor() at start-up. Until then resolving a dispute returns 501.
+ * TODO: wire to the real refund / release functions when they exist.
+ */
+export type DisputeResolution = { resolution: 'REFUND' | 'RELEASE' | 'SPLIT'; clientCents?: number; note?: string };
+type DisputeExecutor = (bookingId: string, r: DisputeResolution, adminId: string) => Promise<void>;
+let disputeExecutor: DisputeExecutor | null = null;
+export const setDisputeExecutor = (fn: DisputeExecutor | null) => {
+  disputeExecutor = fn;
+};
+
+export const AdminService = {
+  // ----- overview -----
+  async overview() {
+    const [users, creators, bookings, disputed, openReports, pendingCreators, pendingMeetups, gmv] = await Promise.all([
+      prisma.user.count({ where: { deletedAt: null } }),
+      prisma.creatorProfile.count({ where: { status: 'APPROVED' } }),
+      prisma.booking.count(),
+      prisma.booking.count({ where: { status: 'DISPUTED' } }),
+      prisma.report.count({ where: { status: 'OPEN' } }),
+      prisma.creatorProfile.count({ where: { status: 'PENDING' } }),
+      prisma.meetup.count({ where: { approved: false } }),
+      prisma.booking.aggregate({ where: { status: 'RELEASED' }, _sum: { priceCents: true, platformFeeCents: true } }),
+    ]);
+    return {
+      users, activeCreators: creators, bookings, disputedBookings: disputed, openReports, pendingCreators, pendingMeetups,
+      gmvCents: gmv._sum.priceCents ?? 0,
+      platformFeeCents: gmv._sum.platformFeeCents ?? 0,
+    };
+  },
+
+  // ----- users -----
+  listUsers(p: Page, q: Q) {
+    const s = str(q.q);
+    const where = {
+      ...(str(q.role) ? { role: str(q.role) as never } : {}),
+      ...(str(q.idStatus) ? { idStatus: str(q.idStatus) as never } : {}),
+      ...(s ? { OR: [{ email: { contains: s, mode: 'insensitive' as const } }, { handle: { contains: s, mode: 'insensitive' as const } }, { displayName: { contains: s, mode: 'insensitive' as const } }] } : {}),
+    };
+    return paged(p,
+      prisma.user.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' },
+        select: { id: true, email: true, handle: true, displayName: true, role: true, idStatus: true, blueCheck: true, violationCount: true, deletedAt: true, createdAt: true } }),
+      prisma.user.count({ where }));
+  },
+
+  async userDetail(id: string) {
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true, email: true, handle: true, displayName: true, role: true, idStatus: true, blueCheck: true,
+        violationCount: true, deletedAt: true, createdAt: true, homeCity: true,
+        creator: true,
+        idVerifications: { orderBy: { createdAt: 'desc' }, take: 5 },
+        subscriptions: { orderBy: { createdAt: 'desc' }, take: 5 },
+        strikes: { orderBy: { createdAt: 'desc' } },
+        clientBookings: { orderBy: { createdAt: 'desc' }, take: 20 },
+      },
+    });
+    if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
+    const plusActive = user.subscriptions.some((s) => ['TRIAL', 'ACTIVE', 'GRACE'].includes(s.status));
+    return { ...user, plusActive };
+  },
+
+  async addStrike(adminId: string, userId: string, reason: string, level?: Level) {
+    const u = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    if (!u) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
+    return withAudit(adminId, 'STRIKE_ISSUED', `user:${userId}`, { reason, level }, () => issueStrike(userId, reason, level));
+  },
+
+  // ----- verification queue -----
+  listVerifications(p: Page) {
+    const where = { OR: [{ status: 'PENDING' as const }, { idStatus: 'PENDING' as const }] };
+    return paged(p,
+      prisma.creatorProfile.findMany({ where, skip: p.skip, take: p.limit, orderBy: { updatedAt: 'asc' },
+        include: { user: { select: { id: true, email: true, handle: true, idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 } } }, portfolio: true } }),
+      prisma.creatorProfile.count({ where }));
+  },
+
+  async decideVerification(adminId: string, creatorId: string, decision: 'APPROVE' | 'REJECT', reason?: string) {
+    const c = await prisma.creatorProfile.findUnique({ where: { id: creatorId } });
+    if (!c) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+    const out = await withAudit(adminId, `CREATOR_${decision}`, `creator:${creatorId}`, { reason }, (tx) =>
+      tx.creatorProfile.update({ where: { id: creatorId }, data: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED' } }));
+    await refreshTrusted(creatorId);
+    return out;
+  },
+
+  // ----- bookings and disputes -----
+  listBookings(p: Page, q: Q) {
+    const where = {
+      ...(str(q.status) ? { status: str(q.status) as never } : {}),
+      ...(str(q.clientId) ? { clientId: str(q.clientId) } : {}),
+      ...(str(q.creatorId) ? { creatorId: str(q.creatorId) } : {}),
+      ...range(q, 'createdAt'),
+    };
+    return paged(p, prisma.booking.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' } }), prisma.booking.count({ where }));
+  },
+
+  async bookingDetail(id: string) {
+    const b = await prisma.booking.findUnique({
+      where: { id },
+      include: { events: { orderBy: { at: 'asc' } }, messages: { orderBy: { createdAt: 'asc' } }, deliveries: true, ledger: true, review: true, reports: true },
+    });
+    if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
+    return b;
+  },
+
+  listDisputes(p: Page) {
+    return AdminService.listBookings(p, { status: 'DISPUTED' });
+  },
+
+  async resolveDispute(adminId: string, bookingId: string, r: DisputeResolution) {
+    const b = await prisma.booking.findUnique({ where: { id: bookingId } });
+    if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
+    if (b.status !== 'DISPUTED') throw new AppError(httpStatus.BAD_REQUEST, 'Booking is not disputed');
+    if (r.resolution === 'SPLIT' && (r.clientCents == null || r.clientCents < 0 || r.clientCents > b.priceCents)) {
+      throw new AppError(httpStatus.BAD_REQUEST, 'clientCents must be between 0 and the booking price');
+    }
+    if (!disputeExecutor) throw new AppError(httpStatus.NOT_IMPLEMENTED, 'Payment module is not available yet');
+    const exec = disputeExecutor;
+    return withAudit(adminId, `DISPUTE_${r.resolution}`, `booking:${bookingId}`, { ...r }, async () => {
+      await exec(bookingId, r, adminId);
+      return { bookingId, resolution: r.resolution };
+    });
+  },
+
+  // ----- reports and strikes -----
+  listReports(p: Page, q: Q) {
+    const where = { ...(str(q.status) ? { status: str(q.status) as never } : {}), ...(str(q.reason) ? { reason: str(q.reason) } : {}), ...range(q, 'createdAt') };
+    return paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' } }), prisma.report.count({ where }));
+  },
+
+  async updateReport(adminId: string, id: string, status: 'REVIEWING' | 'ACTIONED' | 'DISMISSED', strikeReason?: string) {
+    const r = await prisma.report.findUnique({ where: { id } });
+    if (!r) throw new AppError(httpStatus.NOT_FOUND, 'Report not found');
+    if (strikeReason && !r.targetUserId) throw new AppError(httpStatus.BAD_REQUEST, 'Report has no target user');
+    return withAudit(adminId, `REPORT_${status}`, `report:${id}`, { strikeReason }, async (tx) => {
+      const updated = await tx.report.update({ where: { id }, data: { status } });
+      if (status === 'ACTIONED' && strikeReason && r.targetUserId) await issueStrike(r.targetUserId, strikeReason);
+      return updated;
+    });
+  },
+
+  listStrikes(p: Page, q: Q) {
+    const where = { ...(str(q.userId) ? { userId: str(q.userId) } : {}), ...(str(q.level) ? { level: str(q.level) as never } : {}) };
+    return paged(p, prisma.strike.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' } }), prisma.strike.count({ where }));
+  },
+
+  // ----- meetups -----
+  listMeetups(p: Page, q: Q) {
+    const where = q.approved === undefined ? {} : { approved: q.approved === 'true' };
+    return paged(p, prisma.meetup.findMany({ where, skip: p.skip, take: p.limit, orderBy: { startsAt: 'asc' } }), prisma.meetup.count({ where }));
+  },
+
+  async setMeetupApproval(adminId: string, id: string, approved: boolean) {
+    if (!(await prisma.meetup.findUnique({ where: { id }, select: { id: true } }))) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
+    return withAudit(adminId, approved ? 'MEETUP_APPROVE' : 'MEETUP_REJECT', `meetup:${id}`, undefined, (tx) => tx.meetup.update({ where: { id }, data: { approved } }));
+  },
+
+  // ----- payouts (read only) -----
+  listPayouts(p: Page, q: Q) {
+    const where = { kind: 'PAYOUT' as const, ...(str(q.status) ? { status: str(q.status) } : {}), ...(str(q.userId) ? { userId: str(q.userId) } : {}), ...range(q, 'createdAt') };
+    return paged(p, prisma.ledgerEntry.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' } }), prisma.ledgerEntry.count({ where }));
+  },
+
+  // ----- promo codes -----
+  listPromos: (p: Page) => paged(p, prisma.promoCode.findMany({ skip: p.skip, take: p.limit, orderBy: { code: 'asc' } }), prisma.promoCode.count()),
+  createPromo: (adminId: string, d: { code: string; amountCents?: number; percent?: number; expiresAt?: Date; maxUses?: number }) =>
+    withAudit(adminId, 'PROMO_CREATE', `promo:${d.code}`, { ...d }, (tx) => tx.promoCode.create({ data: { ...d, code: d.code.toUpperCase() } })),
+  updatePromo: (adminId: string, id: string, d: { amountCents?: number | null; percent?: number | null; expiresAt?: Date | null; maxUses?: number | null }) =>
+    withAudit(adminId, 'PROMO_UPDATE', `promo:${id}`, { ...d }, (tx) => tx.promoCode.update({ where: { id }, data: d })),
+  deletePromo: (adminId: string, id: string) =>
+    withAudit(adminId, 'PROMO_DELETE', `promo:${id}`, undefined, (tx) => tx.promoCode.delete({ where: { id } })),
+
+  // ----- business rules -----
+  listRules: () => prisma.businessRule.findMany({ orderBy: { key: 'asc' } }),
+  async setRule(adminId: string, key: string, value: unknown, note?: string) {
+    const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note }, (tx) =>
+      tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note }, update: { value: value as never, ...(note !== undefined ? { note } : {}) } }));
+    clearBusinessRuleCache();
+    return out;
+  },
+
+  // ----- cities -----
+  listCities: () => prisma.city.findMany({ orderBy: { name: 'asc' } }),
+  createCity: (adminId: string, d: { name: string; country: string; active?: boolean; currency?: string; units?: string }) =>
+    withAudit(adminId, 'CITY_CREATE', `city:${d.name}`, { ...d }, (tx) => tx.city.create({ data: d })),
+  updateCity: (adminId: string, id: string, d: { name?: string; country?: string; active?: boolean; currency?: string; units?: string }) =>
+    withAudit(adminId, 'CITY_UPDATE', `city:${id}`, { ...d }, (tx) => tx.city.update({ where: { id }, data: d })),
+
+  // ----- audit log -----
+  listAudit(p: Page, q: Q) {
+    const where = { ...(str(q.adminId) ? { adminId: str(q.adminId) } : {}), ...(str(q.action) ? { action: str(q.action) } : {}), ...range(q, 'at') };
+    return paged(p, prisma.auditLog.findMany({ where, skip: p.skip, take: p.limit, orderBy: { at: 'desc' } }), prisma.auditLog.count({ where }));
+  },
+};

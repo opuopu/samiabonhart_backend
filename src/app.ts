@@ -1,3 +1,4 @@
+import { Buffer } from 'buffer';
 import cors from 'cors';
 import express, { Application } from 'express';
 import globalErrorHandler from './middlewares/globalErrorhandler';
@@ -17,7 +18,15 @@ app.use(helmet());
 app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url?.endsWith('/health') ?? false } }));
 
 //parsers
-app.use(express.json());
+// Keep the raw body on webhook routes so vendor signatures can be checked.
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      const url = (req as { originalUrl?: string }).originalUrl ?? req.url ?? '';
+      if (url.includes('/webhook')) (req as { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+    },
+  }),
+);
 app.use(cors({ origin: config.cors_origins, credentials: true }));
 app.use(cookieParser());
 

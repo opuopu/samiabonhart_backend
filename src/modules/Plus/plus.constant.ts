@@ -1,0 +1,21 @@
+export type TSubStatus = 'TRIAL' | 'ACTIVE' | 'GRACE' | 'PAYMENT_FAILED' | 'CANCELLED' | 'EXPIRED';
+export type TSubPeriod = 'WEEKLY' | 'MONTHLY' | 'ANNUAL';
+export type TSubStore = 'APPLE' | 'GOOGLE';
+
+export const ACTIVE_SUB_STATUSES: TSubStatus[] = ['TRIAL', 'ACTIVE', 'GRACE'];
+
+/** RevenueCat store -> our store. Other stores (Stripe, promotional) are not used. */
+export const RC_STORE_MAP: Record<string, TSubStore> = {
+  APP_STORE: 'APPLE',
+  MAC_APP_STORE: 'APPLE',
+  PLAY_STORE: 'GOOGLE',
+  app_store: 'APPLE',
+  mac_app_store: 'APPLE',
+  play_store: 'GOOGLE',
+};
+
+/** Cancellation reasons that mean a refund: perks end now, not at period end. */
+export const RC_REFUND_REASONS = ['CUSTOMER_SUPPORT'];
+
+export const RC_API_BASE = 'https://api.revenuecat.com/v1';
+export const RC_DEFAULT_ENTITLEMENT = 'plus';

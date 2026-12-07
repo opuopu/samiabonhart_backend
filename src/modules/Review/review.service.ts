@@ -10,6 +10,8 @@ const clean = (text?: string | null) => {
 
 // One review per side per booking (ADR-0006). The client reviews the creator (counts toward the
 // creator rating); the creator reviews the client. The creator answers a review about them with `reply`.
+const PERSON = { displayName: true, handle: true, avatarUrl: true } as const;
+
 export const ReviewService = {
   async create(userId: string, input: { bookingId: string; rating: number; chips: string[]; text?: string; tipCents: number }) {
     const booking = await prisma.booking.findUnique({ where: { id: input.bookingId } });
@@ -53,7 +55,7 @@ export const ReviewService = {
     // Reviews about this creator only (not the creator's reviews of clients).
     const where = { booking: { creatorId }, subject: { creator: { id: creatorId } } };
     const [rows, total] = await Promise.all([
-      prisma.review.findMany({ where, orderBy: { createdAt: 'desc' }, skip: page.skip, take: page.limit }),
+      prisma.review.findMany({ where, orderBy: { createdAt: 'desc' }, skip: page.skip, take: page.limit, include: { author: { select: PERSON }, subject: { select: PERSON } } }),
       prisma.review.count({ where }),
     ]);
     return { rows, total };

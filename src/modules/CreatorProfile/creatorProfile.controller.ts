@@ -1,6 +1,7 @@
 import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
+import { getCreatorStats } from './creatorProfile.stats';
 import { CreatorProfileService } from './creatorProfile.service';
 
 const create = catchAsync(async (req, res) => {
@@ -16,4 +17,8 @@ const setOnline = catchAsync(async (req, res) => {
   respond(res, await CreatorProfileService.setOnline(req.user.id, req.body.online), 'Availability updated');
 });
 
-export const CreatorProfileController = { create, getOwn, update, setOnline };
+const stats = catchAsync(async (req, res) => {
+  respond(res, await getCreatorStats(req.user.id), 'Creator stats');
+});
+
+export const CreatorProfileController = { create, getOwn, update, setOnline, stats };

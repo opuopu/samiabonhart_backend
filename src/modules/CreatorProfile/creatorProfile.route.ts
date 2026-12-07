@@ -12,6 +12,7 @@ const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both);
 router.post('/me', anyUser, validateRequest(CreatorProfileValidation.create), CreatorProfileController.create);
 router.get('/me', anyUser, CreatorProfileController.getOwn);
 router.patch('/me', anyUser, validateRequest(CreatorProfileValidation.update), CreatorProfileController.update);
+router.get('/me/stats', anyUser, CreatorProfileController.stats);
 // VER-04: only ID-verified creators can go online. Going offline is always allowed.
 const verifiedToGoOnline: RequestHandler = (req, res, next) =>
   req.body?.online === false ? next() : requireVerifiedCreator(req, res, next);

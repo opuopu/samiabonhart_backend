@@ -38,9 +38,15 @@ export function startJobs(intervalMs = Number(process.env.JOBS_INTERVAL_MS) || 6
     const t = setInterval(tick, job.everyMs ?? intervalMs);
     t.unref();
     timers.push(t);
+    // Slow jobs also run once soon after start, so restarts can't keep pushing them back.
+    if (job.everyMs) {
+      const first = setTimeout(tick, intervalMs);
+      first.unref();
+      timers.push(first);
+    }
   }
 }
 
 export function stopJobs(): void {
-  while (timers.length) clearInterval(timers.pop());
+  while (timers.length) clearTimeout(timers.pop());
 }

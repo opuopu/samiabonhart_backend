@@ -1,6 +1,42 @@
 import { z } from 'zod';
 import { PROFILE_STYLES } from './creatorProfile.constant';
 
+export const WEEK_DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
+
+const hhmm = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, 'Use 24-hour HH:MM');
+const toMin = (v: string) => Number(v.split(':')[0]) * 60 + Number(v.split(':')[1]);
+
+const windowSchema = z.object({ start: hhmm, end: hhmm }).strict().refine((w) => toMin(w.end) > toMin(w.start), {
+  message: 'End must be after start',
+});
+
+/** One day: up to 4 hour ranges that do not overlap. An empty list means closed. */
+const dayWindows = z.array(windowSchema).max(4).refine(
+  (ws) => {
+    const sorted = [...ws].sort((a, b) => toMin(a.start) - toMin(b.start));
+    return sorted.every((w, i) => i === 0 || toMin(w.start) >= toMin(sorted[i - 1].end));
+  },
+  { message: 'Hours must not overlap' },
+);
+
+const isZone = (z0: string) => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: z0 });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** CreatorProfile.availability JSON: { timezone?, weekly?: { mon: [{ start, end }], ... } } (read by Discovery slots). */
+export const availabilitySchema = z
+  .object({
+    timezone: z.string().max(64).refine(isZone, 'Unknown time zone'),
+    weekly: z.object(Object.fromEntries(WEEK_DAYS.map((d) => [d, dayWindows.optional()])) as Record<(typeof WEEK_DAYS)[number], z.ZodOptional<typeof dayWindows>>).strict(),
+  })
+  .partial()
+  .strict();
+
 const fields = {
   displayName: z.string().trim().min(1).max(60),
   bio: z.string().max(1000),
@@ -9,7 +45,9 @@ const fields = {
   languages: z.array(z.string().trim().min(1).max(40)).max(10),
   gear: z.array(z.string().trim().min(1).max(60)).max(20),
   travelRadiusMi: z.number().int().min(0).max(100),
-  availability: z.record(z.unknown()),
+  availability: availabilitySchema,
+  // Vacation mode (CRTR-09): hidden from discovery and no new requests until this time. null = back from vacation.
+  vacationUntil: z.string().datetime().nullable().refine((v) => v === null || new Date(v).getTime() > Date.now(), 'Vacation end must be in the future'),
   profileStyle: z.enum(PROFILE_STYLES),
 };
 

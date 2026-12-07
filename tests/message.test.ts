@@ -43,9 +43,9 @@ describe('sendMessage', () => {
     const r = await sendMessage('b1', 'client', 'text me on 555 123 4567');
     expect(r.sent).toBe(false);
     expect(db.message.create).not.toHaveBeenCalled();
-    expect(db.user.update).toHaveBeenCalledWith({
+    expect(db.user.update).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: 'client' }, data: { violationCount: { increment: 1 } },
-    });
+    }));
   });
 
   it('rejects a blocked user (either direction)', async () => {

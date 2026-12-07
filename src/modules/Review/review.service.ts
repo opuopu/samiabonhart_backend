@@ -2,10 +2,15 @@ import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
+import { tell } from '../../lib/tell';
 import { refreshTrusted } from '../Trusted/trusted.service';
+import { recordViolation } from '../Strike/violation.service';
 
-const clean = (text?: string | null) => {
-  if (text && checkContact(text).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+const clean = async (userId: string, text?: string | null) => {
+  const check = checkContact(text);
+  if (!check.blocked) return;
+  await recordViolation(userId, 'REVIEW_REPLY', check.reasons);
+  throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
 };
 
 // One review per side per booking (ADR-0006). The client reviews the creator (counts toward the
@@ -25,7 +30,7 @@ export const ReviewService = {
     if (await prisma.review.findUnique({ where: { bookingId_authorId: { bookingId: booking.id, authorId: userId } } })) {
       throw new AppError(httpStatus.CONFLICT, 'This booking is already reviewed');
     }
-    clean(input.text);
+    await clean(userId, input.text);
     const subjectId = isClient ? creator.userId : booking.clientId;
     // Tips only go from client to creator.
     const data = { ...input, tipCents: isClient ? input.tipCents : 0, authorId: userId, subjectId };
@@ -40,6 +45,7 @@ export const ReviewService = {
       return r;
     });
     if (isClient) await refreshTrusted(booking.creatorId);
+    tell(subjectId, 'review.new', { bookingId: booking.id, reviewId: review.id }, 'New review', 'You received a new review.');
     return review;
   },
 
@@ -47,8 +53,10 @@ export const ReviewService = {
     const review = await prisma.review.findUnique({ where: { id: reviewId } });
     if (!review) throw new AppError(httpStatus.NOT_FOUND, 'Review not found');
     if (review.subjectId !== userId) throw new AppError(httpStatus.FORBIDDEN, 'Only the person reviewed can reply');
-    clean(reply);
-    return prisma.review.update({ where: { id: reviewId }, data: { reply } });
+    await clean(userId, reply);
+    const updated = await prisma.review.update({ where: { id: reviewId }, data: { reply } });
+    tell(review.authorId, 'review.reply', { bookingId: review.bookingId, reviewId }, 'Reply to your review', 'The person you reviewed replied.');
+    return updated;
   },
 
   async listForCreator(creatorId: string, page: { skip: number; limit: number }) {

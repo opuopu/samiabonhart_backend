@@ -44,7 +44,7 @@ const UNIQUE: Record<string, (string | string[])[]> = {
 // Prisma returns fresh objects, never live rows.
 const copy = (r: Row | undefined) => (r ? { ...r } : null);
 
-function table(name: string, defaults: () => Row = () => ({})) {
+export function table(name: string, defaults: () => Row = () => ({})) {
   const rows: Row[] = [];
   const uniqueClash = (r: Row) =>
     (UNIQUE[name] ?? ['id']).some((key) => {
@@ -110,7 +110,7 @@ export function makeDb() {
     user: table('user'),
     creatorProfile: table('creatorProfile', () => ({ cancelCount: 0, completedCount: 0, payoutReady: false })),
     offer: table('offer'),
-    booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, updatedAt: new Date() })),
+    booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, shareToken: null, updatedAt: new Date() })),
     bookingEvent: table('bookingEvent'),
     delivery: table('delivery'),
     ledgerEntry: table('ledgerEntry'),
@@ -119,6 +119,13 @@ export function makeDb() {
     businessRule: table('businessRule'),
     webhookEvent: table('webhookEvent', () => ({ receivedAt: new Date() })),
     auditLog: table('auditLog', () => ({ at: new Date() })),
+    message: table('message', () => ({ system: false, blocked: false, readAt: null })),
+    rescheduleRequest: table('rescheduleRequest', () => ({ status: 'PENDING', respondedAt: null })),
+    // Webhooks fall through to paid seats when no booking matches, so these tables must exist.
+    meetup: table('meetup', () => ({ cancelledAt: null })),
+    meetupRsvp: table('meetupRsvp'),
+    workshop: table('workshop', () => ({ cancelledAt: null })),
+    workshopEnrolment: table('workshopEnrolment'),
   };
   db.$transaction = async (fn: (tx: Row) => Promise<unknown>) => fn(db);
   return db;

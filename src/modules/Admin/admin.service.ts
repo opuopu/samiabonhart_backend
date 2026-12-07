@@ -1,6 +1,7 @@
+import { notifyCreatorJoined } from '../Discovery/discovery.emptyState';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
-import { clearBusinessRuleCache } from '../../lib/businessRules';
+import { clearBusinessRuleCache, getBusinessRule } from '../../lib/businessRules';
 import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { issueStrike, Level } from '../Strike/strike.service';
@@ -34,20 +35,22 @@ export const setDisputeExecutor = (fn: DisputeExecutor | null) => {
 export const AdminService = {
   // ----- overview -----
   async overview() {
-    const [users, creators, bookings, disputed, openReports, pendingCreators, pendingMeetups, gmv] = await Promise.all([
+    const [users, creators, bookings, disputed, openReports, pendingCreators, pendingMeetups, gmv, flaggedMedia] = await Promise.all([
       prisma.user.count({ where: { deletedAt: null } }),
       prisma.creatorProfile.count({ where: { status: 'APPROVED' } }),
       prisma.booking.count(),
       prisma.booking.count({ where: { status: 'DISPUTED' } }),
       prisma.report.count({ where: { status: 'OPEN' } }),
       prisma.creatorProfile.count({ where: { status: 'PENDING' } }),
-      prisma.meetup.count({ where: { approved: false } }),
+      prisma.meetup.count({ where: { approved: false, cancelledAt: null } }),
       prisma.booking.aggregate({ where: { status: 'RELEASED' }, _sum: { priceCents: true, platformFeeCents: true } }),
+      prisma.moderationItem.count({ where: { status: 'FLAGGED' } }),
     ]);
     return {
       users, activeCreators: creators, bookings, disputedBookings: disputed, openReports, pendingCreators, pendingMeetups,
       gmvCents: gmv._sum.priceCents ?? 0,
       platformFeeCents: gmv._sum.platformFeeCents ?? 0,
+      flaggedMedia,
     };
   },
 
@@ -91,7 +94,10 @@ export const AdminService = {
 
   // ----- verification queue -----
   listVerifications(p: Page) {
-    const where = { OR: [{ status: 'PENDING' as const }, { idStatus: 'PENDING' as const }] };
+    // A creator whose ID check passed stays DRAFT until an admin decides, so they belong in the queue too.
+    const where = {
+      OR: [{ status: 'PENDING' as const }, { idStatus: 'PENDING' as const }, { status: 'DRAFT' as const, idStatus: 'VERIFIED' as const }],
+    };
     return paged(p,
       prisma.creatorProfile.findMany({ where, skip: p.skip, take: p.limit, orderBy: { updatedAt: 'asc' },
         include: { user: { select: { id: true, email: true, handle: true, displayName: true, idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 } } }, portfolio: true } }),
@@ -104,6 +110,7 @@ export const AdminService = {
     const out = await withAudit(adminId, `CREATOR_${decision}`, `creator:${creatorId}`, { reason }, (tx) =>
       tx.creatorProfile.update({ where: { id: creatorId }, data: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED' } }));
     await refreshTrusted(creatorId);
+    if (decision === 'APPROVE') void notifyCreatorJoined(c.userId);
     return out;
   },
 
@@ -121,10 +128,25 @@ export const AdminService = {
   async bookingDetail(id: string) {
     const b = await prisma.booking.findUnique({
       where: { id },
-      include: { ...bookingWho, events: { orderBy: { at: 'asc' } }, messages: { orderBy: { createdAt: 'asc' } }, deliveries: true, ledger: true, reviews: true, reports: true },
+      include: {
+        ...bookingWho,
+        events: { orderBy: { at: 'asc' } },
+        messages: { orderBy: { createdAt: 'asc' }, include: { sender: who } },
+        deliveries: { orderBy: { createdAt: 'asc' } },
+        ledger: true, reviews: true, reports: true,
+      },
     });
     if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
-    return b;
+    // ADM-04: check-in facts for disputes (on the way, code tries, lock, start).
+    const onTheWay = b.events.find((e) => e.to === 'ON_THE_WAY');
+    const checkIn = {
+      onTheWayAt: onTheWay?.at ?? null,
+      startedAt: b.startedAt,
+      codeAttempts: b.codeAttempts,
+      maxAttempts: Number(await getBusinessRule<number>('CHECKIN_MAX_ATTEMPTS').catch(() => 3)),
+      lockedAt: b.checkInLockedAt,
+    };
+    return { ...b, checkIn };
   },
 
   listDisputes(p: Page) {
@@ -150,7 +172,7 @@ export const AdminService = {
   // ----- reports and strikes -----
   listReports(p: Page, q: Q) {
     const where = { ...(str(q.status) ? { status: str(q.status) as never } : {}), ...(str(q.reason) ? { reason: str(q.reason) } : {}), ...range(q, 'createdAt') };
-    return paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' }, include: { reporter: who, target: who } }), prisma.report.count({ where }));
+    return paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' }, include: { reporter: who, target: who, review: { select: { id: true, rating: true, text: true, reply: true, authorId: true, subjectId: true } } } }), prisma.report.count({ where }));
   },
 
   async updateReport(adminId: string, id: string, status: 'REVIEWING' | 'ACTIONED' | 'DISMISSED', strikeReason?: string) {

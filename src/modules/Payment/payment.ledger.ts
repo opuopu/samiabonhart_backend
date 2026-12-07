@@ -16,8 +16,8 @@ export type TLedgerInput = {
   status?: string;
 };
 
-/** Money into a booking. */
-export const IN_KINDS: LedgerKind[] = ['CHARGE', 'CREDIT_SPEND'];
+/** Money into a booking. A TIP is paid out as its own TRANSFER (+ PLATFORM_FEE if TIP_FEE_RATE > 0). */
+export const IN_KINDS: LedgerKind[] = ['CHARGE', 'CREDIT_SPEND', 'TIP'];
 /** Money out of a booking once it is settled. HOLD, RELEASE, PAYOUT are memo lines. */
 export const OUT_KINDS: LedgerKind[] = ['REFUND', 'CREDIT_ISSUE', 'PLATFORM_FEE', 'TRANSFER'];
 

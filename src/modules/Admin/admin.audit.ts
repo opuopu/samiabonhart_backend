@@ -33,3 +33,17 @@ export async function withAudit<T>(
     return result;
   });
 }
+
+/** Money actions, strikes, removals, rules, promos, cities, CMS and admin users: ADMIN only. SUPPORT gets 403. */
+export const requireAdminRole = (req: Request, res: Response, next: NextFunction) => {
+  if (res.locals.adminRole !== 'ADMIN') {
+    return next(new AppError(httpStatus.FORBIDDEN, 'Only an admin can do this.'));
+  }
+  next();
+};
+
+/** Marking a report ACTIONED or adding a strike is ADMIN only; SUPPORT may review or dismiss. */
+export const requireAdminForReportAction = (req: Request, res: Response, next: NextFunction) => {
+  const needsAdmin = req.body?.status === 'ACTIONED' || req.body?.strikeReason != null;
+  return needsAdmin ? requireAdminRole(req, res, next) : next();
+};

@@ -9,6 +9,8 @@ import { canTransition } from '../Booking/booking.machine';
 import { cancelUnpaidBooking, confirmCardHold } from '../Booking/booking.service';
 import { writeLedger } from './payment.ledger';
 import { getPaymentProvider } from './payment.provider';
+import { recordTipPaid } from './payment.tips';
+import { confirmSeatPayment, dropPendingSeat, recordSeatChargeback } from '../SeatPayment/seatPayment.service';
 
 // ---------- Connect onboarding (PAY-05) ----------
 
@@ -80,7 +82,7 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
       const piId = typeof d.payment_intent === 'string' ? d.payment_intent : d.payment_intent?.id;
       if (!piId) return false;
       const b = await prisma.booking.findUnique({ where: { paymentIntentId: piId } });
-      if (!b) return false;
+      if (!b) return recordSeatChargeback(piId, d.amount, d.currency, d.id);
       return prisma.$transaction(async (tx) => {
         const n = await writeLedger(tx, [
           { bookingId: b.id, userId: b.clientId, kind: 'CHARGEBACK', amountCents: d.amount, currency: d.currency, providerRef: d.id, idempotencyKey: key },
@@ -101,7 +103,15 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
     case 'payment_intent.amount_capturable_updated': {
       // Card authorised (manual capture): the request now goes to the creator.
       const pi = event.data.object as Stripe.PaymentIntent;
-      return confirmCardHold(pi.id, pi.amount_capturable);
+      // Not a booking: a paid meetup seat or workshop enrolment.
+      return (await confirmCardHold(pi.id, pi.amount_capturable)) || confirmSeatPayment(pi.id, pi.amount_capturable);
+    }
+
+    case 'payment_intent.succeeded': {
+      // Only tips are handled here; booking charges are recorded when the hold is captured.
+      const pi = event.data.object as Stripe.PaymentIntent;
+      if (pi.metadata?.kind !== 'tip') return false;
+      return recordTipPaid(pi, key);
     }
 
     case 'payment_intent.payment_failed': {
@@ -115,7 +125,7 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
     case 'payment_intent.canceled': {
       // Card hold cancelled before accept: cancel the request, credit comes back.
       const pi = event.data.object as Stripe.PaymentIntent;
-      return cancelUnpaidBooking(pi.id, event.type);
+      return (await cancelUnpaidBooking(pi.id, event.type)) || dropPendingSeat(pi.id);
     }
 
     case 'payout.paid':

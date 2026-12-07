@@ -1,12 +1,21 @@
 import express from 'express';
 import auth from '../../middlewares/auth';
+import validateRequest from '../../middlewares/validateRequest';
 import { USER_ROLE } from '../User/user.utils';
-import { WorkshopController } from './workshop.controller';
+import { WorkshopController as C } from './workshop.controller';
+import { WorkshopValidation as V } from './workshop.validation';
 
 const router = express.Router();
 const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both);
 
-router.get('/', anyUser, WorkshopController.list);
-router.get('/:id', anyUser, WorkshopController.get);
+router.get('/', anyUser, C.list);
+router.post('/', anyUser, validateRequest(V.create), C.create);
+router.get('/mine', anyUser, C.mine);
+router.get('/hosting', anyUser, C.hosting);
+router.get('/:id', anyUser, C.get);
+router.patch('/:id', anyUser, validateRequest(V.update), C.update);
+router.delete('/:id', anyUser, C.cancel);
+router.put('/:id/enrol', anyUser, C.enrol);
+router.delete('/:id/enrol', anyUser, C.leave);
 
 export const WorkshopRoutes = router;

@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
@@ -67,4 +67,26 @@ const createPresignedUpload = async (
   };
 };
 
-export const UploadService = { createPresignedUpload };
+/**
+ * Delete every object in the user's folder (avatar, portfolio, inspiration). Used when an account
+ * is deleted. Returns the number of objects removed; throws on S3 errors so the caller can log.
+ */
+export async function deleteUserObjects(userId: string): Promise<number> {
+  const Bucket = process.env.S3_BUCKET;
+  if (!Bucket) return 0;
+  const Prefix = userKeyPrefix(userId);
+  let removed = 0;
+  let ContinuationToken: string | undefined;
+  do {
+    const page = await s3().send(new ListObjectsV2Command({ Bucket, Prefix, ContinuationToken }));
+    const keys = (page.Contents ?? []).map((o) => o.Key).filter((k): k is string => !!k && k.startsWith(Prefix));
+    if (keys.length) {
+      await s3().send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true } }));
+      removed += keys.length;
+    }
+    ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (ContinuationToken);
+  return removed;
+}
+
+export const UploadService = { createPresignedUpload, deleteUserObjects };

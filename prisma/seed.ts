@@ -1,6 +1,13 @@
 import { prisma } from '../src/lib/prisma';
 import { BUSINESS_RULE_DEFAULTS } from '../src/lib/businessRuleKeys';
 import bcrypt from 'bcryptjs';
+import { readFileSync } from 'fs';
+import path from 'path';
+import { adminSeedFromEnv, seedAllowed } from './seedGuard';
+
+const legalPages: { slug: string; title: string; version: string; body: string }[] = JSON.parse(
+  readFileSync(path.join(__dirname, 'legalPages.json'), 'utf8'),
+);
 
 async function seedBusinessRules() {
   for (const [key, { value, note }] of Object.entries(BUSINESS_RULE_DEFAULTS)) {
@@ -15,10 +22,18 @@ async function seedBusinessRules() {
 }
 
 async function seedAdmin() {
-  const email = 'admin@gmail.com';
+  const admin = adminSeedFromEnv(process.env);
+  if ('skip' in admin) {
+    console.log(`Admin not seeded: ${admin.skip}.`);
+    return;
+  }
+  const { email } = admin;
   const existing = await prisma.user.findUnique({ where: { email } });
+  // An existing account keeps its password; the env password is only used on first create.
+  const passwordHash = existing?.passwordHash ?? (await bcrypt.hash(admin.password, 12));
+  // Admin API access needs an AdminUser row with the same email.
+  await prisma.adminUser.upsert({ where: { email }, update: {}, create: { email, role: 'ADMIN', passwordHash } });
   if (existing) return;
-  const passwordHash = await bcrypt.hash('password123', 12);
   await prisma.user.create({
     data: {
       email,
@@ -29,7 +44,7 @@ async function seedAdmin() {
       avatarUrl: 'https://i.ibb.co/4pDNDk1/avatar.png',
     },
   });
-  console.log('Dev admin created (admin@gmail.com). Change this password outside local dev.');
+  console.log(`Admin created (${email}).`);
 }
 
 const CITIES = [
@@ -49,10 +64,27 @@ async function seedCities() {
   console.log(`Cities: ${CITIES.length} ready`);
 }
 
+async function seedLegalPages() {
+  for (const p of legalPages) {
+    // Create only; never overwrite text an admin has edited.
+    await prisma.legalPage.upsert({
+      where: { slug: p.slug },
+      update: {},
+      create: { ...p, publishedAt: new Date() },
+    });
+  }
+  console.log(`LegalPage: ${legalPages.length} pages ready`);
+}
+
 async function main() {
+  if (!seedAllowed(process.env)) {
+    console.log('Seed skipped: NODE_ENV=production. Set SEED_ALLOW_PRODUCTION=true to run it on purpose.');
+    return;
+  }
   await seedCities();
   await seedBusinessRules();
   await seedAdmin();
+  await seedLegalPages();
 }
 
 main()

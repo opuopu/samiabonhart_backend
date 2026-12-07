@@ -1,0 +1,241 @@
+import httpStatus from 'http-status';
+import type { LedgerKind } from '../../../generated/prisma/client';
+import AppError from '../../errors/AppError';
+import { sendEmail } from '../../lib/email';
+import { logger } from '../../lib/logger';
+import type { Page } from '../../lib/pagination';
+import { prisma } from '../../lib/prisma';
+import { LEDGER_STATUS } from '../Booking/booking.constant';
+import { isTipKey } from './payment.tips';
+
+// PAY-08: receipts are read from the ledger, never from booking fields, so they always match
+// the money that really moved. One receipt per booking, seen from the client or the creator side.
+
+export const CLIENT_KINDS: LedgerKind[] = ['HOLD', 'CHARGE', 'CREDIT_SPEND', 'TIP', 'REFUND', 'CREDIT_ISSUE'];
+export const CREATOR_KINDS: LedgerKind[] = ['TRANSFER', 'PLATFORM_FEE'];
+
+export type TRole = 'client' | 'creator';
+
+export type TLedgerRow = {
+  id: string;
+  kind: LedgerKind;
+  amountCents: number;
+  currency: string;
+  status: string;
+  idempotencyKey: string | null;
+  userId: string | null;
+  scheduledFor: Date | null;
+  createdAt: Date;
+};
+
+export type TReceiptBooking = {
+  id: string;
+  clientId: string;
+  creatorId: string;
+  status: string;
+  startsAt: Date;
+  createdAt: Date;
+  currency: string;
+  priceCents: number;
+  title: string | null;
+  counterpart: string | null;
+};
+
+export type TClientTotals = {
+  cardCents: number;
+  creditCents: number;
+  heldCents: number;
+  tipCents: number;
+  refundedCents: number;
+  creditBackCents: number;
+  totalCents: number;
+};
+
+export type TCreatorTotals = {
+  sessionCents: number;
+  feeCents: number;
+  tipCents: number;
+  payoutCents: number;
+  paidOutCents: number;
+  scheduledCents: number;
+};
+
+export type TReceiptLine = { id: string; kind: LedgerKind; amountCents: number; status: string; isTip: boolean; scheduledFor: Date | null; at: Date };
+
+export type TReceipt = {
+  id: string;
+  bookingId: string;
+  role: TRole;
+  bookingStatus: string;
+  title: string | null;
+  counterpart: string | null;
+  sessionAt: Date;
+  createdAt: Date;
+  currency: string;
+  priceCents: number;
+  totals: TClientTotals | TCreatorTotals;
+  lines: TReceiptLine[];
+};
+
+const sum = (rows: TLedgerRow[], pick: (r: TLedgerRow) => boolean) => rows.filter(pick).reduce((n, r) => n + r.amountCents, 0);
+
+/** Pure: build one receipt from a booking and its ledger lines. */
+export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRole, creatorUserId?: string): TReceipt {
+  const mine =
+    role === 'client'
+      ? ledger.filter((r) => CLIENT_KINDS.includes(r.kind))
+      : ledger.filter((r) => r.kind === 'PLATFORM_FEE' || (r.kind === 'TRANSFER' && (!creatorUserId || r.userId === creatorUserId)));
+  const of = (k: LedgerKind) => sum(mine, (r) => r.kind === k);
+
+  let totals: TClientTotals | TCreatorTotals;
+  if (role === 'client') {
+    const cardCents = of('CHARGE');
+    const creditCents = of('CREDIT_SPEND');
+    const tipCents = of('TIP');
+    const refundedCents = of('REFUND');
+    const creditBackCents = of('CREDIT_ISSUE');
+    // A card hold is shown until the card is captured (accept) or the hold is voided.
+    const heldCents = cardCents > 0 || ['DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR'].includes(b.status) ? 0 : of('HOLD');
+    totals = { cardCents, creditCents, heldCents, tipCents, refundedCents, creditBackCents, totalCents: cardCents + creditCents + tipCents - refundedCents - creditBackCents };
+  } else {
+    const transfers = mine.filter((r) => r.kind === 'TRANSFER');
+    const fees = mine.filter((r) => r.kind === 'PLATFORM_FEE');
+    const tipCents = sum(transfers, (r) => isTipKey(r.idempotencyKey));
+    const sessionCents = sum(transfers, (r) => !isTipKey(r.idempotencyKey)) + sum(fees, (r) => !isTipKey(r.idempotencyKey));
+    totals = {
+      sessionCents,
+      feeCents: sum(fees, () => true),
+      tipCents,
+      payoutCents: sum(transfers, () => true),
+      paidOutCents: sum(transfers, (r) => r.status === LEDGER_STATUS.done),
+      scheduledCents: sum(transfers, (r) => r.status === LEDGER_STATUS.scheduled || r.status === LEDGER_STATUS.processing),
+    };
+  }
+
+  return {
+    id: b.id,
+    bookingId: b.id,
+    role,
+    bookingStatus: b.status,
+    title: b.title,
+    counterpart: b.counterpart,
+    sessionAt: b.startsAt,
+    createdAt: b.createdAt,
+    currency: b.currency,
+    priceCents: b.priceCents,
+    totals,
+    lines: mine
+      .filter((r) => r.amountCents > 0)
+      .map((r) => ({ id: r.id, kind: r.kind, amountCents: r.amountCents, status: r.status, isTip: isTipKey(r.idempotencyKey), scheduledFor: r.scheduledFor, at: r.createdAt })),
+  };
+}
+
+const bookingInclude = {
+  ledger: { orderBy: { createdAt: 'asc' as const } },
+  offer: { select: { title: true } },
+  client: { select: { displayName: true, handle: true } },
+  creator: { select: { displayName: true, userId: true } },
+};
+
+type TBookingWithLedger = {
+  id: string;
+  clientId: string;
+  creatorId: string;
+  status: string;
+  startsAt: Date;
+  createdAt: Date;
+  currency: string;
+  priceCents: number;
+  ledger: TLedgerRow[];
+  offer: { title: string } | null;
+  client: { displayName: string | null; handle: string } | null;
+  creator: { displayName: string; userId: string } | null;
+};
+
+function toReceipt(b: TBookingWithLedger, userId: string): TReceipt {
+  const role: TRole = b.clientId === userId ? 'client' : 'creator';
+  const counterpart = role === 'client' ? (b.creator?.displayName ?? null) : (b.client?.displayName ?? b.client?.handle ?? null);
+  return buildReceipt({ ...b, title: b.offer?.title ?? null, counterpart }, b.ledger, role, b.creator?.userId);
+}
+
+async function partyWhere(userId: string) {
+  const profile = await prisma.creatorProfile.findUnique({ where: { userId }, select: { id: true } });
+  const or: object[] = [{ clientId: userId, ledger: { some: { kind: { in: CLIENT_KINDS } } } }];
+  if (profile) or.push({ creatorId: profile.id, ledger: { some: { kind: 'TRANSFER', userId } } });
+  return { OR: or };
+}
+
+/** GET /payments/receipts: newest first, for every booking where the user paid or got paid. */
+export async function listReceipts(userId: string, page: Page) {
+  const where = await partyWhere(userId);
+  const [rows, total] = await Promise.all([
+    prisma.booking.findMany({ where, include: bookingInclude, orderBy: { createdAt: 'desc' }, skip: page.skip, take: page.limit }),
+    prisma.booking.count({ where }),
+  ]);
+  return { data: (rows as unknown as TBookingWithLedger[]).map((b) => toReceipt(b, userId)), total };
+}
+
+/** GET /payments/receipts/:id (id = booking id). Only the client or the creator of the booking. */
+export async function getReceipt(userId: string, bookingId: string) {
+  const b = (await prisma.booking.findUnique({ where: { id: bookingId }, include: bookingInclude })) as unknown as TBookingWithLedger | null;
+  if (!b || (b.clientId !== userId && b.creator?.userId !== userId)) throw new AppError(httpStatus.NOT_FOUND, 'Receipt not found');
+  return toReceipt(b, userId);
+}
+
+// ---------- email ----------
+
+const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+
+/** Plain-text receipt body. */
+export function receiptText(r: TReceipt): string {
+  const head = [`Booking ${r.bookingId.slice(0, 8).toUpperCase()}${r.title ? ` · ${r.title}` : ''}`, `Session: ${r.sessionAt.toISOString().slice(0, 10)}`];
+  let body: string[];
+  if (r.role === 'client') {
+    const t = r.totals as TClientTotals;
+    body = [
+      t.cardCents ? `Card: ${usd(t.cardCents)}` : '',
+      t.creditCents ? `Makora credit: ${usd(t.creditCents)}` : '',
+      t.tipCents ? `Tip: ${usd(t.tipCents)}` : '',
+      t.refundedCents ? `Refunded to card: -${usd(t.refundedCents)}` : '',
+      t.creditBackCents ? `Returned as credit: -${usd(t.creditBackCents)}` : '',
+      `Total paid: ${usd(t.totalCents)}`,
+    ];
+  } else {
+    const t = r.totals as TCreatorTotals;
+    body = [
+      `Session: ${usd(t.sessionCents)}`,
+      `Makora fee: -${usd(t.feeCents)}`,
+      t.tipCents ? `Tips: ${usd(t.tipCents)}` : '',
+      `You earn: ${usd(t.payoutCents)}`,
+      'Paid out to your bank through Stripe after the payout delay.',
+    ];
+  }
+  return [...head, '', ...body.filter(Boolean), '', 'See all receipts in the Makora app: Settings > Receipts.'].join('\n');
+}
+
+async function emailOne(userId: string, bookingId: string, subject: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, deletedAt: true } });
+  if (!user || user.deletedAt) return;
+  const r = await getReceipt(userId, bookingId);
+  await sendEmail({ to: user.email, subject, text: receiptText(r) });
+}
+
+/**
+ * Email receipts after a booking is closed. Released: client and creator. Any other close with
+ * money back to the client: client only. Never throws; email is best effort.
+ */
+export async function emailBookingReceipts(bookingId: string, to: string, refundedCents: number): Promise<void> {
+  try {
+    const b = await prisma.booking.findUnique({ where: { id: bookingId }, select: { clientId: true, creatorId: true } });
+    if (!b) return;
+    if (to === 'RELEASED') {
+      const creator = await prisma.creatorProfile.findUnique({ where: { id: b.creatorId }, select: { userId: true } });
+      await emailOne(b.clientId, bookingId, 'Your Makora receipt');
+      if (creator) await emailOne(creator.userId, bookingId, 'You got paid on Makora');
+    } else if (refundedCents > 0) {
+      await emailOne(b.clientId, bookingId, 'Your Makora refund receipt');
+    }
+  } catch (err) {
+    logger.warn({ err, bookingId }, 'receipt email failed');
+  }
+}

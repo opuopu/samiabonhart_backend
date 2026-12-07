@@ -1,0 +1,37 @@
+import { logger } from '../../lib/logger';
+import { prisma } from '../../lib/prisma';
+import { emitToRoom, threadRoom } from '../../realtime/io';
+
+/** Texts of the system rows posted into the booking chat (CHAT-03). */
+export const SYSTEM_TEXT = {
+  onTheWay: 'Your creator is on the way.',
+  checkedIn: 'Creator checked in with the code.',
+  started: 'Session started.',
+  checkInLocked: (tries: number) => `Check-in is locked after ${tries} wrong codes. Contact support from Help in the app.`,
+  delivered: 'Work delivered. Review it on the booking screen.',
+  cancelledByClient: 'Booking cancelled by the client.',
+  cancelledByCreator: 'Booking cancelled by the creator.',
+  chatLocked: 'This chat is now closed.',
+  rescheduleProposed: (when: string) => `New time proposed: ${when}.`,
+  rescheduleAccepted: (when: string) => `Booking moved to ${when}.`,
+  rescheduleDeclined: 'New time declined. The booking keeps its time.',
+  rescheduleCancelled: 'New time request withdrawn.',
+} as const;
+
+/** Readable UTC time for system rows; the app shows the booking time in local time next to it. */
+export function fmtWhen(d: Date): string {
+  return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** Post system rows after a change is saved. Never fails the action that triggered it. */
+export async function systemNote(bookingId: string, ...bodies: string[]) {
+  for (const body of bodies) {
+    try {
+      // Same row as Message.postSystemMessage; kept here so bookings do not load the chat module.
+      const message = await prisma.message.create({ data: { bookingId, body, system: true } });
+      emitToRoom(threadRoom(bookingId), 'message:new', message);
+    } catch (err) {
+      logger.warn({ err, bookingId }, 'system message failed');
+    }
+  }
+}

@@ -6,5 +6,5 @@ export const NOTIFICATION_KEYS = ['bookings', 'messages', 'reviews', 'promotions
 export const PRIVATE_USER_SELECT = {
   id: true, email: true, handle: true, displayName: true, avatarUrl: true, bio: true, role: true, interests: true,
   placeName: true, lat: true, lng: true, homeCity: true, idStatus: true, blueCheck: true,
-  privateBrowsing: true, notificationPrefs: true, createdAt: true,
+  privateBrowsing: true, publicProfile: true, notificationPrefs: true, createdAt: true,
 } as const;

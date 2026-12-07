@@ -6,6 +6,8 @@ import { prisma } from '../../lib/prisma';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
+import { recordViolation } from '../Strike/violation.service';
+import { moderateUploads } from '../Moderation/moderation.service';
 
 type TUpdateMe = {
   displayName?: string;
@@ -38,7 +40,10 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
     homeCity: input.homeCity,
     interests: input.interests?.join(' '),
   });
-  if (bad) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (bad) {
+    await recordViolation(userId, bad === 'displayName' ? 'NAME' : 'BIO', bad);
+    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  }
 
   const { lat, lng, ...rest } = input;
   const data: Record<string, unknown> = { ...rest };
@@ -47,6 +52,7 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
     data.lng = roundCoord(lng);
   }
   const updated = await prisma.user.update({ where: { id: userId }, data, select: PRIVATE_USER_SELECT });
+  if (input.avatarUrl) moderateUploads(userId, [input.avatarUrl], 'avatar');
   if (data.lat !== undefined) {
     // Discovery searches the geography column, so keep it in step with the rounded lat/lng.
     await prisma.$executeRaw`UPDATE "users" SET "location" = ST_SetSRID(ST_MakePoint(${data.lng as number}, ${data.lat as number}), 4326)::geography WHERE "id" = ${userId}`;
@@ -56,7 +62,7 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
 
 const updateSettings = async (
   userId: string,
-  input: { privateBrowsing?: boolean; notificationPrefs?: Record<string, boolean> },
+  input: { privateBrowsing?: boolean; publicProfile?: boolean; notificationPrefs?: Record<string, boolean> },
 ) => {
   const data: Record<string, unknown> = {};
   if (input.privateBrowsing !== undefined) {
@@ -65,6 +71,7 @@ const updateSettings = async (
     }
     data.privateBrowsing = input.privateBrowsing;
   }
+  if (input.publicProfile !== undefined) data.publicProfile = input.publicProfile;
   if (input.notificationPrefs) {
     const cur = await prisma.user.findUnique({ where: { id: userId }, select: { notificationPrefs: true } });
     data.notificationPrefs = { ...((cur?.notificationPrefs as object) ?? {}), ...input.notificationPrefs };
@@ -72,7 +79,7 @@ const updateSettings = async (
   return prisma.user.update({
     where: { id: userId },
     data,
-    select: { privateBrowsing: true, notificationPrefs: true },
+    select: { privateBrowsing: true, publicProfile: true, notificationPrefs: true },
   });
 };
 
@@ -131,14 +138,17 @@ const addInspiration = async (userId: string, input: { key: string; caption?: st
     throw new AppError(httpStatus.BAD_REQUEST, 'Image must be uploaded through Makora first');
   }
   if (firstBlockedField({ caption: input.caption })) {
+    await recordViolation(userId, 'BIO', 'caption');
     throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   }
   if ((await prisma.inspirationItem.count({ where: { userId } })) >= INSPIRATION_LIMIT) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Your inspiration board is full');
   }
-  return prisma.inspirationItem.create({
+  const item = await prisma.inspirationItem.create({
     data: { userId, mediaUrl: publicUrlFor(key), caption: input.caption ?? '' },
   });
+  moderateUploads(userId, [item.mediaUrl], 'inspiration');
+  return item;
 };
 
 const removeInspiration = async (userId: string, id: string) => {

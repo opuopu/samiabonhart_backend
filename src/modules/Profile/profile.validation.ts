@@ -28,7 +28,7 @@ const prefs = Object.fromEntries(NOTIFICATION_KEYS.map((k) => [k, z.boolean().op
 
 const settings = z.object({
   body: z
-    .object({ privateBrowsing: z.boolean().optional(), notificationPrefs: z.object(prefs).strict().optional() })
+    .object({ privateBrowsing: z.boolean().optional(), publicProfile: z.boolean().optional(), notificationPrefs: z.object(prefs).strict().optional() })
     .strict(),
 });
 

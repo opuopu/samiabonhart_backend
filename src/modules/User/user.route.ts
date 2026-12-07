@@ -3,12 +3,21 @@ import validateRequest from '../../middlewares/validateRequest';
 import { UserController } from './user.controller';
 import {
   createUserValidationSchema,
+  deleteMeSchema,
   updateUserValidationSchema,
 } from './user.validation';
 import auth from '../../middlewares/auth';
 import { USER_ROLE } from './user.utils';
 
 const router = express.Router();
+
+// AUTH-11: delete my own account. Must sit above '/:id'.
+router.delete(
+  '/me',
+  auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both),
+  validateRequest(deleteMeSchema),
+  UserController.deleteMe,
+);
 
 router.post(
   '/',

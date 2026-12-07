@@ -4,6 +4,7 @@ import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlo
 import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { FREE_PROFILE_STYLES } from './creatorProfile.constant';
+import { recordViolation } from '../Strike/violation.service';
 
 type TUpdate = {
   displayName?: string;
@@ -14,6 +15,7 @@ type TUpdate = {
   gear?: string[];
   travelRadiusMi?: number;
   availability?: Record<string, unknown>;
+  vacationUntil?: string | null;
   online?: boolean;
   profileStyle?: string;
 };
@@ -26,7 +28,7 @@ export const getOwnCreator = async (userId: string) => {
 };
 
 /** R8: no contact details in bios, names or specialties. */
-const checkText = (input: TUpdate) => {
+const checkText = async (userId: string, input: TUpdate) => {
   const bad = firstBlockedField({
     displayName: input.displayName,
     bio: input.bio,
@@ -34,7 +36,10 @@ const checkText = (input: TUpdate) => {
     skills: input.skills?.join(' '),
     gear: input.gear?.join(' '),
   });
-  if (bad) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (bad) {
+    await recordViolation(userId, bad === 'displayName' ? 'NAME' : 'BIO', bad);
+    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  }
 };
 
 const checkStyle = async (userId: string, style?: string) => {
@@ -48,24 +53,32 @@ const mergeAvailability = (current: unknown, input: TUpdate) =>
 
 // `online` is changed only through PATCH /me/online, which checks ID verification (VER-04).
 const columns = (input: TUpdate) => {
-  const { availability: _a, online: _o, ...cols } = input;
+  const { availability: _a, online: _o, vacationUntil, ...cols } = input;
   void _a; void _o;
-  return cols;
+  return { ...cols, ...(vacationUntil !== undefined && { vacationUntil: vacationUntil === null ? null : new Date(vacationUntil) }) };
 };
 
 const create = async (userId: string, input: TUpdate & { displayName: string }) => {
   const existing = await prisma.creatorProfile.findUnique({ where: { userId }, select: { id: true } });
   if (existing) throw new AppError(httpStatus.CONFLICT, 'Creator profile already exists');
-  checkText(input);
+  await checkText(userId, input);
   await checkStyle(userId, input.profileStyle);
+  // The ID check may finish before the profile exists: start from the user's current ID status.
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true } });
   return prisma.creatorProfile.create({
-    data: { ...columns(input), displayName: input.displayName, userId, availability: mergeAvailability({}, input) },
+    data: {
+      ...columns(input),
+      displayName: input.displayName,
+      userId,
+      idStatus: user?.idStatus ?? 'NONE',
+      availability: mergeAvailability({}, input),
+    },
   });
 };
 
 const update = async (userId: string, input: TUpdate) => {
   const creator = await getOwnCreator(userId);
-  checkText(input);
+  await checkText(userId, input);
   await checkStyle(userId, input.profileStyle);
   return prisma.creatorProfile.update({
     where: { id: creator.id }, // owner-only: id comes from the caller's own profile, never from the URL

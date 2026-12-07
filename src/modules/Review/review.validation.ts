@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MIN_TIP_CENTS } from '../Payment/payment.tips';
 
 export const createReviewSchema = z.object({
   body: z.object({
@@ -6,7 +7,13 @@ export const createReviewSchema = z.object({
     rating: z.number().int().min(1).max(5),
     chips: z.array(z.string().max(40)).max(10).default([]),
     text: z.string().max(1000).optional(),
-    tipCents: z.number().int().min(0).default(0),
+    // PAY-07: paid after the review through POST /payments/tips.
+    tipCents: z
+      .number()
+      .int()
+      .min(0)
+      .default(0)
+      .refine((v) => v === 0 || v >= MIN_TIP_CENTS, 'A tip must be at least 0.50'),
   }),
 });
 

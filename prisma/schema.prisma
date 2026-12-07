@@ -146,6 +146,36 @@ enum PortfolioKind {
   VIDEO
 }
 
+enum RescheduleStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+}
+
+enum ViolationSource {
+  CHAT
+  BIO
+  NOTE
+  NAME
+  REVIEW_REPLY
+}
+
+enum ModerationStatus {
+  PENDING
+  OK
+  FLAGGED
+  REMOVED
+}
+
+/// Payment state of a paid seat (meetup RSVP or workshop enrolment). FREE when price is 0.
+enum SeatPaymentStatus {
+  FREE
+  PENDING
+  PAID
+  REFUNDED
+}
+
 // ==================== ACCOUNTS ====================
 
 model User {
@@ -175,38 +205,44 @@ model User {
   idStatus          IdStatus                              @default(NONE)
   blueCheck         Boolean                               @default(false)
   privateBrowsing   Boolean                               @default(false)
+  publicProfile     Boolean                               @default(false)
   deletedAt         DateTime?
   createdAt         DateTime                              @default(now())
   updatedAt         DateTime                              @updatedAt
 
-  creator         CreatorProfile?
-  devices         Device[]
-  idVerifications IdVerification[]
-  subscriptions   Subscription[]
-  clientBookings  Booking[]           @relation("ClientBookings")
-  favorites       Favorite[]
-  credits         CreditEntry[]
-  ledger          LedgerEntry[]
-  notifications   Notification[]
-  messagesSent    Message[]
-  reportsMade     Report[]            @relation("Reporter")
-  reportsAgainst  Report[]            @relation("ReportTarget")
-  blocksMade      Block[]             @relation("Blocker")
-  blocksReceived  Block[]             @relation("Blocked")
-  strikes         Strike[]
-  invites         Invite[]
-  viewsMade       ProfileView[]       @relation("Viewer")
-  viewsReceived   ProfileView[]       @relation("Viewed")
-  meetupsHosted   Meetup[]
-  meetupRsvps     MeetupRsvp[]
-  meetupChat      MeetupChatMessage[]
-  workshopsHosted Workshop[]
-  emptyStateSeen  EmptyStateSeen?
-  refreshTokens   RefreshToken[]
-  reviewsWritten  Review[]            @relation("ReviewAuthor")
-  reviewsReceived Review[]            @relation("ReviewSubject")
-  conversations   Conversation[]      @relation("ConversationClient")
-  inspiration     InspirationItem[]
+  creator            CreatorProfile?
+  devices            Device[]
+  idVerifications    IdVerification[]
+  subscriptions      Subscription[]
+  clientBookings     Booking[]           @relation("ClientBookings")
+  favorites          Favorite[]
+  credits            CreditEntry[]
+  ledger             LedgerEntry[]
+  notifications      Notification[]
+  messagesSent       Message[]
+  reportsMade        Report[]            @relation("Reporter")
+  reportsAgainst     Report[]            @relation("ReportTarget")
+  blocksMade         Block[]             @relation("Blocker")
+  blocksReceived     Block[]             @relation("Blocked")
+  strikes            Strike[]
+  invites            Invite[]
+  viewsMade          ProfileView[]       @relation("Viewer")
+  viewsReceived      ProfileView[]       @relation("Viewed")
+  meetupsHosted      Meetup[]
+  meetupRsvps        MeetupRsvp[]
+  meetupChat         MeetupChatMessage[]
+  workshopsHosted    Workshop[]
+  emptyStateSeen     EmptyStateSeen?
+  refreshTokens      RefreshToken[]
+  reviewsWritten     Review[]            @relation("ReviewAuthor")
+  reviewsReceived    Review[]            @relation("ReviewSubject")
+  conversations      Conversation[]      @relation("ConversationClient")
+  inspiration        InspirationItem[]
+  rescheduleRequests RescheduleRequest[]
+  violations         Violation[]
+  moderationItems    ModerationItem[]
+  workshopEnrolments WorkshopEnrolment[]
+  idempotencyKeys    IdempotencyKey[]
 
   @@index([location], type: Gist)
   @@index([role])
@@ -239,6 +275,7 @@ model CreatorProfile {
   completedCount   Int           @default(0)
   cancelCount      Int           @default(0)
   uniqueClients    Int           @default(0)
+  vacationUntil    DateTime?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
@@ -272,7 +309,8 @@ model AdminUser {
   passwordHash String
   createdAt    DateTime  @default(now())
 
-  auditLogs AuditLog[]
+  auditLogs         AuditLog[]
+  moderationReviews ModerationItem[]
 
   @@map("admin_users")
 }
@@ -394,6 +432,7 @@ model Booking {
   cancelledAt      DateTime?
   cancelledBy      String?
   cancelTier       CancelTier?
+  shareToken       String?        @unique
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
@@ -404,6 +443,7 @@ model Booking {
   reviews       Review[]
   reports       Report[]
   conversations Conversation[]
+  reschedules   RescheduleRequest[]
 
   @@index([status])
   @@index([clientId])
@@ -435,6 +475,23 @@ model Delivery {
 
   @@index([bookingId])
   @@map("deliveries")
+}
+
+/// A new start time proposed by one side of a booking; the other side accepts or declines.
+model RescheduleRequest {
+  id            String           @id @default(uuid())
+  bookingId     String
+  booking       Booking          @relation(fields: [bookingId], references: [id])
+  proposedStart DateTime
+  requestedById String
+  requestedBy   User             @relation(fields: [requestedById], references: [id])
+  status        RescheduleStatus @default(PENDING)
+  respondedAt   DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([bookingId, status])
+  @@map("reschedule_requests")
 }
 
 // ==================== MONEY ====================
@@ -559,6 +616,8 @@ model Review {
   reply     String?
   createdAt DateTime @default(now())
 
+  reports Report[]
+
   @@unique([bookingId, authorId])
   @@index([subjectId])
   @@map("reviews")
@@ -572,6 +631,8 @@ model Report {
   target       User?        @relation("ReportTarget", fields: [targetUserId], references: [id])
   bookingId    String?
   booking      Booking?     @relation(fields: [bookingId], references: [id])
+  reviewId     String?
+  review       Review?      @relation(fields: [reviewId], references: [id])
   reason       String
   details      String?
   status       ReportStatus @default(OPEN)
@@ -604,6 +665,38 @@ model Strike {
   @@map("strikes")
 }
 
+/// Automatic strike input: one row each time the contact blocker (R8) stops a text.
+model Violation {
+  id        String          @id @default(uuid())
+  userId    String
+  user      User            @relation(fields: [userId], references: [id])
+  source    ViolationSource
+  reason    String
+  createdAt DateTime        @default(now())
+
+  @@index([userId, createdAt])
+  @@map("violations")
+}
+
+/// Uploaded media waiting for or past content moderation.
+model ModerationItem {
+  id           String           @id @default(uuid())
+  ownerId      String
+  owner        User             @relation(fields: [ownerId], references: [id])
+  storageKey   String           @unique
+  kind         String
+  status       ModerationStatus @default(PENDING)
+  labels       Json             @default("[]")
+  reviewedById String?
+  reviewedBy   AdminUser?       @relation(fields: [reviewedById], references: [id])
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([status, createdAt])
+  @@index([ownerId])
+  @@map("moderation_items")
+}
+
 model AuditLog {
   id      String    @id @default(uuid())
   adminId String
@@ -633,6 +726,8 @@ model Meetup {
   capacity    Int                                   @default(20)
   priceCents  Int                                   @default(0)
   approved    Boolean                               @default(false)
+  /// Set when the host or an admin cancels. Cancelled meetups are hidden and cannot be joined (ADR-0011).
+  cancelledAt DateTime?
   createdAt   DateTime                              @default(now())
 
   rsvps MeetupRsvp[]
@@ -644,11 +739,14 @@ model Meetup {
 }
 
 model MeetupRsvp {
-  meetupId  String
-  meetup    Meetup   @relation(fields: [meetupId], references: [id])
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  createdAt DateTime @default(now())
+  meetupId        String
+  meetup          Meetup            @relation(fields: [meetupId], references: [id])
+  userId          String
+  user            User              @relation(fields: [userId], references: [id])
+  amountCents     Int               @default(0)
+  paymentIntentId String?           @unique
+  paymentStatus   SeatPaymentStatus @default(FREE)
+  createdAt       DateTime          @default(now())
 
   @@id([meetupId, userId])
   @@map("meetup_rsvps")
@@ -678,9 +776,31 @@ model Workshop {
   seats       Int
   placeText   String
   learn       String[]
+  /// Set when the host or an admin cancels. Cancelled workshops are hidden and cannot be joined (ADR-0011).
+  cancelledAt DateTime?
   createdAt   DateTime @default(now())
 
+  enrolments WorkshopEnrolment[]
+
   @@map("workshops")
+}
+
+/// One paid (or free) seat in a workshop. Seats taken = rows not REFUNDED.
+model WorkshopEnrolment {
+  id              String            @id @default(uuid())
+  workshopId      String
+  workshop        Workshop          @relation(fields: [workshopId], references: [id])
+  userId          String
+  user            User              @relation(fields: [userId], references: [id])
+  amountCents     Int               @default(0)
+  paymentIntentId String?           @unique
+  paymentStatus   SeatPaymentStatus @default(FREE)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@unique([workshopId, userId])
+  @@index([userId])
+  @@map("workshop_enrolments")
 }
 
 model Invite {
@@ -750,6 +870,23 @@ model WebhookEvent {
   @@map("webhook_events")
 }
 
+/// Saved response for an Idempotency-Key header, so a retried request gets the same answer.
+model IdempotencyKey {
+  id           String   @id @default(uuid())
+  key          String
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  method       String
+  path         String
+  statusCode   Int
+  responseBody Json
+  createdAt    DateTime @default(now())
+
+  @@unique([key, userId])
+  @@index([createdAt])
+  @@map("idempotency_keys")
+}
+
 // ==================== SETTINGS ====================
 
 model BusinessRule {
@@ -775,14 +912,15 @@ model InspirationItem {
 }
 
 model City {
-  id       String  @id @default(uuid())
-  name     String
-  country  String
-  active   Boolean @default(true)
-  currency String  @default("usd")
-  units    String  @default("mi")
-  lat      Float?
-  lng      Float?
+  id              String  @id @default(uuid())
+  name            String
+  country         String
+  active          Boolean @default(true)
+  currency        String  @default("usd")
+  units           String  @default("mi")
+  lat             Float?
+  lng             Float?
+  emergencyNumber String?
 
   @@map("cities")
 }
@@ -794,4 +932,53 @@ model EmptyStateSeen {
   seenAt    DateTime @default(now())
 
   @@map("empty_state_seen")
+}
+
+// ==================== CONTENT (CMS) ====================
+
+/// Content idea shown to clients and creators.
+model Idea {
+  id        String   @id @default(uuid())
+  title     String
+  body      String
+  imageKey  String?
+  goal      Goal?
+  published Boolean  @default(false)
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([published, order])
+  @@map("ideas")
+}
+
+/// Partner perk (discount code or link).
+model Perk {
+  id          String    @id @default(uuid())
+  partner     String
+  title       String
+  description String    @default("")
+  code        String?
+  url         String?
+  published   Boolean   @default(false)
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([published])
+  @@map("perks")
+}
+
+/// Legal page (terms, privacy ...). Body is markdown.
+model LegalPage {
+  id          String    @id @default(uuid())
+  slug        String    @unique
+  title       String
+  body        String
+  version     String
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@map("legal_pages")
 }

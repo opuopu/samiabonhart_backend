@@ -8,4 +8,9 @@ const mine = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Strikes', data });
 });
 
-export const StrikeController = { mine };
+const summary = catchAsync(async (req, res) => {
+  const data = await StrikeService.summary(req.user.id);
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Account standing', data });
+});
+
+export const StrikeController = { mine, summary };

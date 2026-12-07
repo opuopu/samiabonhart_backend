@@ -12,6 +12,7 @@ import {
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
 import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
 import { CreatorsQuery } from './discovery.validation';
+import { hiddenUrls, visibleUrl } from '../Moderation/moderation.service';
 
 type Row = {
   id: string;
@@ -85,23 +86,37 @@ async function assertCentreAllowed(
   if (haversineMi(me.lat, me.lng, lat, lng) > free) throw new UpgradeRequiredError();
 }
 
+const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
 function filters(q: CreatorsQuery, viewerId: string, text?: string): Prisma.Sql[] {
   const f: Prisma.Sql[] = [
     Prisma.sql`cp."status" = 'APPROVED'`,
     Prisma.sql`cp."idStatus" = 'VERIFIED'`,
     Prisma.sql`u."deletedAt" IS NULL`,
+    // Vacation mode (CRTR-09): hidden until the end date passes.
+    Prisma.sql`(cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())`,
     Prisma.sql`u."id" <> ${viewerId}`,
     Prisma.sql`NOT EXISTS (SELECT 1 FROM "blocks" b WHERE (b."blockerId" = ${viewerId} AND b."blockedId" = u."id") OR (b."blockerId" = u."id" AND b."blockedId" = ${viewerId}))`,
   ];
-  if (q.mode)
-    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND o."mode" = ${q.mode}::"Mode")`);
-  if (q.minPriceCents != null)
-    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND o."priceCents" >= ${q.minPriceCents})`);
-  if (q.maxPriceCents != null)
-    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND o."priceCents" <= ${q.maxPriceCents})`);
+  // Mode, goal and price must all hold for one active offer (not each for a different one).
+  const offer: Prisma.Sql[] = [];
+  if (q.mode) offer.push(Prisma.sql`o."mode" = ${q.mode}::"Mode"`);
+  if (q.goal) offer.push(Prisma.sql`${q.goal}::"Goal" = ANY(o."goals")`);
+  if (q.minPriceCents != null) offer.push(Prisma.sql`o."priceCents" >= ${q.minPriceCents}`);
+  if (q.maxPriceCents != null) offer.push(Prisma.sql`o."priceCents" <= ${q.maxPriceCents}`);
+  if (offer.length) {
+    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND ${Prisma.join(offer, ' AND ')})`);
+  }
   if (q.availableNow) f.push(Prisma.sql`cp."online" = true`);
   if (q.minRating != null)
     f.push(Prisma.sql`cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${q.minRating}`);
+  if (q.trustedOnly) f.push(Prisma.sql`cp."trusted" = true`);
+  if (q.availableToday) {
+    const day = DAY_KEYS[new Date().getUTCDay()];
+    f.push(
+      Prisma.sql`(cp."online" = true OR jsonb_array_length(CASE WHEN jsonb_typeof(cp."availability"->'weekly'->${day}) = 'array' THEN cp."availability"->'weekly'->${day} ELSE '[]'::jsonb END) > 0)`,
+    );
+  }
   if (text) {
     const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     f.push(
@@ -140,6 +155,12 @@ function ring(
     LIMIT ${limit}`);
 }
 
+/** SAFE-04: no flagged avatars in public results. */
+async function hidePhotos<T extends { photoUrl: string | null }>(list: T[]): Promise<T[]> {
+  const hidden = await hiddenUrls(list.map((c) => c.photoUrl));
+  return hidden.size === 0 ? list : list.map((c) => (c.photoUrl && hidden.has(c.photoUrl) ? { ...c, photoUrl: null } : c));
+}
+
 function toCreator(r: Row) {
   return {
     id: r.id,
@@ -169,12 +190,26 @@ export function toTeaser(r: Row): Teaser {
   };
 }
 
+/** True when no approved creator is within EMPTY_STATE_RADIUS_MI of the search centre. */
+async function isEmptyCity(userId: string, q: CreatorsQuery, rows: Row[]): Promise<boolean> {
+  const emptyMi = await getBusinessRule<number>('EMPTY_STATE_RADIUS_MI');
+  if (rows.some((r) => r.distanceM <= emptyMi * MILES_TO_METERS)) return false;
+  if (rows.length > 0) return true; // results exist, all farther than the empty-state radius
+  const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
+  const res = await prisma.$queryRaw<{ n: bigint | number }[]>(Prisma.sql`
+    SELECT COUNT(*) AS "n" FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id"
+    WHERE u."location" IS NOT NULL AND ST_DWithin(u."location", ${point}, ${emptyMi * MILES_TO_METERS})
+      AND cp."status" = 'APPROVED' AND cp."idStatus" = 'VERIFIED' AND u."deletedAt" IS NULL AND u."id" <> ${userId}
+      AND (cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())`);
+  return Number(res?.[0]?.n ?? 0) === 0;
+}
+
 async function run(userId: string, q: CreatorsQuery, text?: string) {
   const { plus, free, plusMax } = await getLimits(userId);
   await assertCentreAllowed(userId, plus, free, q.lat, q.lng);
 
   const cap = plus ? plusMax : free;
-  const radius = Math.min(q.radiusMi ?? free, cap);
+  const radius = Math.min(q.maxDistance ?? q.radiusMi ?? free, cap);
   const limit = q.limit ?? DEFAULT_PAGE_LIMIT;
 
   const rows = await ring(q, userId, -1, radius * MILES_TO_METERS, limit, text);
@@ -184,7 +219,9 @@ async function run(userId: string, q: CreatorsQuery, text?: string) {
     teaserCount: number;
     radiusMi: number;
     plus: boolean;
-  } = { creators: rows.map(toCreator), teasers: [], teaserCount: 0, radiusMi: radius, plus };
+    emptyCity?: boolean;
+  } = { creators: await hidePhotos(rows.map(toCreator)), teasers: [], teaserCount: 0, radiusMi: radius, plus };
+  if (!text) result.emptyCity = await isEmptyCity(userId, q, rows);
 
   if (!plus) {
     const teaserMax = await getTeaserMax();
@@ -248,7 +285,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
     creatorProfileId: c.id,
     name: c.displayName,
     handle: user.handle,
-    photoUrl: user.avatarUrl,
+    photoUrl: viewerId === user.id ? user.avatarUrl : await visibleUrl(user.avatarUrl),
     bio: c.bio,
     city: c.city,
     skills: c.skills,
@@ -266,9 +303,10 @@ async function getCreator(viewerId: string, creatorUserId: string) {
 async function getAvailability(creatorUserId: string, date: string, now = new Date()) {
   const creator = await prisma.creatorProfile.findFirst({
     where: { userId: creatorUserId, status: 'APPROVED', user: { deletedAt: null } },
-    select: { id: true, availability: true },
+    select: { id: true, availability: true, vacationUntil: true },
   });
   if (!creator) throw new AppError(404, 'Creator not found');
+  if (creator.vacationUntil && creator.vacationUntil.getTime() > now.getTime()) return { date, timezone: weeklyWindows(creator.availability, date).timezone, slots: [] as string[] };
   const { timezone, windows } = weeklyWindows(creator.availability, date);
   const dayStart = zonedToUtc(date, 0, timezone);
   const dayEnd = zonedToUtc(date, 24 * 60, timezone);

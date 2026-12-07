@@ -52,7 +52,7 @@ const near = '?lat=38.9&lng=-77.2';
 beforeEach(() => {
   vi.resetAllMocks();
   m.rule.mockImplementation(async (k: string) =>
-    ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 100, TEASER_MAX_COUNT: 12 })[k],
+    ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 100, TEASER_MAX_COUNT: 12, EMPTY_STATE_RADIUS_MI: 25 })[k],
   );
   m.userFind.mockResolvedValue({ lat: 38.9, lng: -77.2, privateBrowsing: false });
 });
@@ -80,6 +80,47 @@ describe('teasers', () => {
     m.queryRaw.mockResolvedValue([]);
     const res = await request(app).get(`/creators${near}&radiusMi=100`);
     expect(res.body.data.radiusMi).toBe(30);
+  });
+});
+
+describe('goal filter', () => {
+  const sqlOf = (call: any[]) => {
+    const q = call[0];
+    return { text: (q.strings ?? []).join('?'), values: q.values ?? [] };
+  };
+
+  it('creators: filters by an active offer for the goal', async () => {
+    m.isPlus.mockResolvedValue(true);
+    m.queryRaw.mockResolvedValue([]);
+    const res = await request(app).get(`/creators${near}&goal=REEL`);
+    expect(res.status).toBe(200);
+    const { text, values } = sqlOf(m.queryRaw.mock.calls[0]);
+    expect(text).toContain('::"Goal" = ANY(o."goals")');
+    expect(values).toContain('REEL');
+  });
+
+  it('search: goal passes through too', async () => {
+    m.isPlus.mockResolvedValue(true);
+    m.queryRaw.mockResolvedValue([]);
+    const res = await request(app).get(`/search?q=ana&lat=38.9&lng=-77.2&goal=BIZ`);
+    expect(res.status).toBe(200);
+    expect(sqlOf(m.queryRaw.mock.calls[0]).values).toContain('BIZ');
+  });
+
+  it('no goal: no goal clause', async () => {
+    m.isPlus.mockResolvedValue(true);
+    m.queryRaw.mockResolvedValue([]);
+    await request(app).get(`/creators${near}`);
+    expect(sqlOf(m.queryRaw.mock.calls[0]).text).not.toContain('"Goal"');
+  });
+
+  it('unknown goal is rejected', async () => {
+    const { creatorsQuerySchema, searchQuerySchema } = await import('../src/modules/Discovery/discovery.validation');
+    expect(creatorsQuerySchema.safeParse({ lat: 1, lng: 1, goal: 'NOPE' }).success).toBe(false);
+    expect(searchQuerySchema.safeParse({ q: 'a', lat: 1, lng: 1, goal: 'VIRAL' }).success).toBe(true);
+    const res = await request(app).get(`/creators${near}&goal=NOPE`);
+    expect(res.status).not.toBe(200);
+    expect(m.queryRaw).not.toHaveBeenCalled();
   });
 });
 

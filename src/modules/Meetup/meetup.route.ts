@@ -13,6 +13,7 @@ const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both);
 router.get('/', anyUser, MeetupController.list);
 router.post('/', anyUser, validateRequest(MeetupValidation.create), MeetupController.create);
 router.get('/:id', anyUser, MeetupController.get);
+router.delete('/:id', anyUser, MeetupController.cancel);
 router.put('/:id/rsvp', anyUser, MeetupController.join);
 router.delete('/:id/rsvp', anyUser, MeetupController.leave);
 router.get('/:id/chat', anyUser, MeetupChatController.list);

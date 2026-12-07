@@ -5,6 +5,7 @@ import { getBusinessRule } from '../../lib/businessRules';
 import { CONTACT_BLOCKED_MESSAGE, checkContact } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { getOwnCreator } from '../CreatorProfile/creatorProfile.service';
+import { recordViolation } from '../Strike/violation.service';
 
 type TOffer = {
   title: string;
@@ -15,8 +16,9 @@ type TOffer = {
   active?: boolean;
 };
 
-const checkInput = async (input: Partial<TOffer>) => {
+const checkInput = async (input: Partial<TOffer>, userId?: string) => {
   if (input.title && checkContact(input.title).blocked) {
+    if (userId) await recordViolation(userId, 'BIO', 'offer title');
     throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   }
   if (input.priceCents !== undefined) {
@@ -36,13 +38,13 @@ const getOwned = async (userId: string, offerId: string) => {
 
 const create = async (userId: string, input: TOffer) => {
   const creator = await getOwnCreator(userId);
-  await checkInput(input);
+  await checkInput(input, userId);
   return prisma.offer.create({ data: { ...input, creatorId: creator.id } });
 };
 
 const update = async (userId: string, offerId: string, input: Partial<TOffer>) => {
   await getOwned(userId, offerId);
-  await checkInput(input);
+  await checkInput(input, userId);
   return prisma.offer.update({ where: { id: offerId }, data: input });
 };
 

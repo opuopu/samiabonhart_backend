@@ -41,3 +41,23 @@ BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_HOURS = { value: 48, note: 'Hours after deli
 BUSINESS_RULE_DEFAULTS.PAYOUT_DELAY_HOURS = { value: 24, note: 'Hours after release before the creator transfer is sent' };
 BUSINESS_RULE_DEFAULTS.CHECKIN_MAX_ATTEMPTS = { value: 3, note: 'Wrong check-in code tries before check-in locks' };
 BUSINESS_RULE_DEFAULTS.NO_SHOW_GRACE_MINUTES = { value: 30, note: 'Minutes after start before a client can report a creator no-show' };
+
+// Added with schema v1.2 (ADR-0010).
+BUSINESS_RULE_DEFAULTS.EMPTY_STATE_RADIUS_MI = { value: 25, note: 'Radius (miles) checked before showing the empty state' };
+BUSINESS_RULE_DEFAULTS.MIN_APP_VERSION_IOS = { value: '1.0.0', note: 'Oldest iOS app version allowed; older builds must update' };
+BUSINESS_RULE_DEFAULTS.MIN_APP_VERSION_ANDROID = { value: '1.0.0', note: 'Oldest Android app version allowed; older builds must update' };
+BUSINESS_RULE_DEFAULTS.VIOLATIONS_PER_WARNING = { value: 3, note: 'Contact-blocker violations that add one automatic strike' };
+BUSINESS_RULE_DEFAULTS.MEETUP_FEE_PERCENT = { value: 10, note: 'Makora fee (percent) on paid meetup seats' };
+BUSINESS_RULE_DEFAULTS.DEFAULT_EMERGENCY_NUMBER = { value: '911', note: 'Emergency number used when the city has none set' };
+BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_REMINDER_HOURS = { value: 24, note: 'Hours before auto-release when the client gets a reminder' };
+BUSINESS_RULE_DEFAULTS.IDEMPOTENCY_TTL_HOURS = { value: 24, note: 'Hours a saved idempotency response is kept' };
+
+// Added by the payments work (PAY-07). [VERIFY] with the client: tips 100% to the creator?
+BUSINESS_RULE_DEFAULTS.TIP_FEE_RATE = { value: 0, note: 'Makora fee on tips (0 = creator keeps 100% of the tip)' };
+
+// Added by paid meetups and workshops (COMM-07, COMM-02). Defaults also in SeatPayment/seatPayment.rules.ts.
+BUSINESS_RULE_DEFAULTS.WORKSHOP_FEE_PERCENT = { value: 10, note: 'Makora fee (percent) on paid workshop seats' };
+BUSINESS_RULE_DEFAULTS.SEAT_FULL_REFUND_HOURS = { value: 24, note: 'Paid meetup/workshop seat: full refund if the member cancels at least this many hours before the start' };
+BUSINESS_RULE_DEFAULTS.SEAT_LATE_REFUND_RATE = { value: 0, note: 'Paid seat: share refunded when the member cancels later than that (0 = none)' };
+BUSINESS_RULE_DEFAULTS.SEAT_HOLD_MINUTES = { value: 30, note: 'Minutes an unpaid seat is kept before it is released' };
+BUSINESS_RULE_DEFAULTS.WORKSHOP_SEATS_MAX = { value: 100, note: 'Most seats a workshop can have' };

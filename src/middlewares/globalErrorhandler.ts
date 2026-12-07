@@ -14,6 +14,7 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
   // Setting default values
   let statusCode = 500;
   let message = 'Something went wrong!';
+  let code: string | undefined;
   let errorSources: TErrorSources = [
     {
       path: '',
@@ -57,6 +58,7 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
   else if (err instanceof AppError) {
     statusCode = err?.statusCode;
     message = err.message;
+    code = err.code;
     errorSources = [
       {
         path: '',
@@ -85,6 +87,7 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
   return res.status(statusCode).json({
     success: false,
     message,
+    ...(code ? { code } : {}),
     errorSources,
     err,
     stack: config.NODE_ENV === 'development' ? err?.stack : null,

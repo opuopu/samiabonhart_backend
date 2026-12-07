@@ -3,6 +3,7 @@ import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { getBusinessRule } from '../../lib/businessRules';
 import { prisma } from '../../lib/prisma';
+import { recordViolation } from '../Strike/violation.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -12,7 +13,9 @@ async function access(meetupId: string, userId: string, now: Date) {
   if (!m || !m.approved) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   if (m.hostId !== userId) {
     const rsvp = await prisma.meetupRsvp.findUnique({ where: { meetupId_userId: { meetupId, userId } } });
-    if (!rsvp) throw new AppError(httpStatus.FORBIDDEN, 'Only people going to this meetup can use the chat.');
+    // Unpaid or refunded seats are not going (COMM-07).
+    const going = !!rsvp && rsvp.paymentStatus !== 'PENDING' && rsvp.paymentStatus !== 'REFUNDED';
+    if (!going) throw new AppError(httpStatus.FORBIDDEN, 'Only people going to this meetup can use the chat.');
   }
   const days = await getBusinessRule<number>('MEETUP_CHAT_OPEN_DAYS');
   const closesAt = new Date(m.startsAt.getTime() + days * DAY_MS);
@@ -32,7 +35,7 @@ export async function sendChat(meetupId: string, userId: string, body: string, n
   const { open } = await access(meetupId, userId, now);
   if (!open) throw new AppError(httpStatus.FORBIDDEN, 'This chat is closed.');
   if (checkContact(body).blocked) {
-    await prisma.user.update({ where: { id: userId }, data: { violationCount: { increment: 1 } } });
+    await recordViolation(userId, 'CHAT', checkContact(body).reasons);
     return { sent: false, message: CONTACT_BLOCKED_MESSAGE };
   }
   const msg = await prisma.meetupChatMessage.create({ data: { meetupId, senderId: userId, body } });

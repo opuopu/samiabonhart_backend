@@ -1,32 +1,47 @@
 import { Router } from 'express';
 import auth from '../../middlewares/auth';
+import { idempotency as idem } from '../../middlewares/idempotency';
 import requireVerifiedCreator from '../../middlewares/requireVerifiedCreator';
 import validateRequest from '../../middlewares/validateRequest';
 import { USER_ROLE } from '../User/user.utils';
 import { BookingController as C } from './booking.controller';
+import { RescheduleController as R, RescheduleValidation as RV } from './booking.reschedule';
+import { ShareController as Sh } from './booking.share';
 import { BookingValidation as V } from './booking.validation';
 
 const router = Router();
 const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both);
 const creator = auth(USER_ROLE.creator, USER_ROLE.both);
+// SYS-07: money-moving routes replay the saved answer for a repeated Idempotency-Key.
 
 // Client side (anyone can book; a creator account can book other creators too)
-router.post('/', anyUser, validateRequest(V.request), C.request);
+router.post('/', anyUser, idem, validateRequest(V.request), C.request);
 router.get('/', anyUser, C.list);
+// BOOK-12: public, no login. Must sit above '/:id'.
+router.get('/shared/:token', Sh.getPublic);
 router.get('/:id', anyUser, C.get);
 router.get('/:id/payment-secret', anyUser, C.paymentSecret);
 router.get('/:id/cancel-quote', anyUser, C.cancelQuote);
-router.post('/:id/cancel', anyUser, C.cancel);
-router.post('/:id/no-show', anyUser, C.noShow);
-router.post('/:id/approve', anyUser, C.approve);
-router.post('/:id/report', anyUser, validateRequest(V.report), C.report);
+router.post('/:id/cancel', anyUser, idem, C.cancel);
+router.post('/:id/no-show', anyUser, idem, C.noShow);
+router.post('/:id/approve', anyUser, idem, C.approve);
+router.post('/:id/report', anyUser, idem, validateRequest(V.report), C.report);
 
 // Creator side
-router.post('/:id/accept', creator, requireVerifiedCreator, C.accept);
-router.post('/:id/decline', creator, C.decline);
-router.post('/:id/creator-cancel', creator, C.creatorCancel);
+router.post('/:id/accept', creator, idem, requireVerifiedCreator, C.accept);
+router.post('/:id/decline', creator, idem, C.decline);
+router.post('/:id/creator-cancel', creator, idem, C.creatorCancel);
 router.post('/:id/on-the-way', creator, C.onTheWay);
 router.post('/:id/check-in', creator, validateRequest(V.checkIn), C.checkIn);
 router.post('/:id/deliver', creator, validateRequest(V.deliver), C.deliver);
+
+// Either side: reschedule (BOOK-10) and share link (BOOK-12)
+router.get('/:id/reschedule', anyUser, R.get);
+router.post('/:id/reschedule', anyUser, validateRequest(RV.propose), R.propose);
+router.post('/:id/reschedule/accept', anyUser, R.accept);
+router.post('/:id/reschedule/decline', anyUser, R.decline);
+router.post('/:id/reschedule/withdraw', anyUser, R.withdraw);
+router.post('/:id/share', anyUser, Sh.create);
+router.delete('/:id/share', anyUser, Sh.revoke);
 
 export const BookingRoutes = router;

@@ -5,15 +5,20 @@ import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
+import { tell } from '../../lib/tell';
 import { prisma } from '../../lib/prisma';
 import { checkPromo, claimPromo, creditBalance, TCheckedPromo } from '../Credit/credit.service';
 import { settlementEntries, TLedgerInput, writeLedger } from '../Payment/payment.ledger';
 import { getPaymentProvider, isPaymentConfigured } from '../Payment/payment.provider';
+import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACTIVE_STATUSES, TBookingStatus } from './booking.constant';
 import { assertTransition } from './booking.machine';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
+import { SYSTEM_TEXT, systemNote } from './booking.system';
 import type { TDeliverInput, TRequestInput } from './booking.validation';
+import { recordViolation } from '../Strike/violation.service';
+import { moderateUploads } from '../Moderation/moderation.service';
 
 type Tx = Prisma.TransactionClient;
 const HOUR = 3_600_000;
@@ -67,6 +72,47 @@ function tellCreatorOfRequest(creatorUserId: string, bookingId: string) {
     title: 'New booking request',
     body: 'You have a new booking request. Reply before it expires.',
   }).catch((err) => logger.warn({ err, bookingId }, 'request notification failed'));
+}
+
+/** NOTIF-01: tell the people involved after a booking status change. Never throws. */
+function announce(l: TLoaded, to: TBookingStatus, actorId: string | null) {
+  const { b, creator } = l;
+  const p = { bookingId: b.id };
+  const client = b.clientId;
+  const maker = creator.userId;
+  switch (to) {
+    case 'ACCEPTED':
+      return tell(client, 'booking.accepted', p, 'Booking accepted', 'Your creator accepted. Your session code is in the booking.');
+    case 'DECLINED':
+      return tell(client, 'booking.declined', p, 'Booking declined', 'The creator could not take this booking. You were not charged.');
+    case 'EXPIRED':
+      tell(client, 'booking.expired', p, 'Request expired', 'No answer in time. You were not charged.');
+      return tell(maker, 'booking.expired', p, 'Request expired', 'A booking request expired before you answered.');
+    case 'ON_THE_WAY':
+      return tell(client, 'booking.on_the_way', p, 'Your creator is on the way', 'Have your session code ready.');
+    case 'STARTED':
+      return tell(client, 'booking.started', p, 'Session started', 'Your session has started.');
+    case 'DELIVERED':
+      return tell(client, 'booking.delivered', p, 'Delivered', 'Your files are ready. Approve them or report a problem before payment releases.');
+    case 'CANCELLED_BY_CLIENT':
+      // A hold that never went through was never shown to the creator.
+      if (b.status !== 'REQUESTED') tell(maker, 'booking.cancelled', p, 'Booking cancelled', 'The client cancelled this booking.');
+      return;
+    case 'CANCELLED_BY_CREATOR':
+      return tell(client, 'booking.cancelled', p, 'Booking cancelled', 'The creator cancelled. Your refund is on its way.');
+    case 'RELEASED':
+      tell(client, 'payment.released', p, 'Payment released', 'Payment was released to the creator. You can leave a review.');
+      return tell(maker, 'payment.released', p, 'Payment released', 'The booking is complete. Your payout is scheduled.');
+    case 'REFUNDED':
+      tell(client, 'payment.dispute_resolved', p, 'Report decided', 'We refunded this booking.');
+      return tell(maker, 'payment.dispute_resolved', p, 'Report decided', 'This booking was refunded after a report.');
+    case 'DISPUTED': {
+      const other = actorId === client ? maker : client;
+      return tell(other, 'payment.dispute_opened', p, 'Problem reported', 'A problem was reported on this booking. Payment is paused while we look into it.');
+    }
+    default:
+      return;
+  }
 }
 
 /** Status change guarded by the current status (safe against races and job re-runs), plus a BookingEvent. */
@@ -167,6 +213,14 @@ async function finish(
     if (extra.countCancel) await tx.creatorProfile.update({ where: { id: creator.id }, data: { cancelCount: { increment: 1 } } });
     if (extra.countComplete) await tx.creatorProfile.update({ where: { id: creator.id }, data: { completedCount: { increment: 1 } } });
   });
+  announce(l, to, actorId);
+  // PAY-08: email receipts (best effort, never throws).
+  void emailBookingReceipts(b.id, to, s.toCardCents + s.toCreditCents);
+  // CHAT-03: cancellation row, then the chat locks (CHAT_OPEN_STATUSES excludes cancelled).
+  if (to === 'CANCELLED_BY_CLIENT' || to === 'CANCELLED_BY_CREATOR') {
+    const who = to === 'CANCELLED_BY_CLIENT' ? SYSTEM_TEXT.cancelledByClient : SYSTEM_TEXT.cancelledByCreator;
+    await systemNote(b.id, who, SYSTEM_TEXT.chatLocked);
+  }
 }
 
 async function fullRefund(l: TLoaded, to: TBookingStatus, tier: TCancelTier, actorId: string | null, countCancel = false) {
@@ -198,10 +252,15 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: offer.creatorId } });
   if (!creator || creator.status !== 'APPROVED') throw new AppError(httpStatus.BAD_REQUEST, 'Creator is not taking bookings');
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot book yourself');
+  // CRTR-09: a creator on vacation cannot receive requests.
+  if (creator.vacationUntil && creator.vacationUntil.getTime() > now.getTime()) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'This creator is on vacation');
+  }
 
   const startsAt = new Date(input.startsAt);
   if (startsAt.getTime() <= now.getTime()) throw new AppError(httpStatus.BAD_REQUEST, 'Start time must be in the future');
   if (checkContact(input.brief).blocked || checkContact(input.placeText).blocked) {
+    await recordViolation(clientId, 'NOTE', [...checkContact(input.brief).reasons, ...checkContact(input.placeText).reasons]);
     throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   }
 
@@ -365,6 +424,7 @@ export async function openDispute(actorId: string | null, bookingId: string, rea
     if ((opts.now ?? new Date()).getTime() > windowEnd) throw new AppError(httpStatus.BAD_REQUEST, 'The report window has closed');
   }
   await prisma.$transaction((tx) => transition(tx, l.b, 'DISPUTED', actorId, {}, { reason }));
+  announce(l, 'DISPUTED', opts.asClientId ?? actorId);
 }
 
 // ---------- creator actions ----------
@@ -406,6 +466,7 @@ export async function accept(creatorUserId: string, bookingId: string, now = new
         { bookingId, kind: 'HOLD', amountCents: l.b.priceCents, currency: l.b.currency, idempotencyKey: `${bookingId}:hold` },
       ]);
     });
+    announce(l, 'ACCEPTED', creatorUserId);
   } catch (err) {
     // Lost a race (e.g. expired meanwhile): give the captured money back.
     if (cardCents > 0 && l.b.paymentIntentId) {
@@ -434,6 +495,8 @@ export async function onTheWay(creatorUserId: string, bookingId: string) {
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
   await prisma.$transaction((tx) => transition(tx, l.b, 'ON_THE_WAY', creatorUserId));
+  announce(l, 'ON_THE_WAY', creatorUserId);
+  await systemNote(bookingId, SYSTEM_TEXT.onTheWay);
 }
 
 /** R6: creator enters the client's 4-digit code to start. Locks after CHECKIN_MAX_ATTEMPTS wrong tries. */
@@ -445,14 +508,25 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   if (l.b.checkInLockedAt || l.b.codeAttempts >= max) throw new AppError(httpStatus.LOCKED, 'Check-in is locked. Contact support.');
   if (!sameCode(code, l.b.sessionCode)) {
     const left = Math.max(0, max - l.b.codeAttempts - 1);
-    await prisma.booking.updateMany({
+    const res = await prisma.booking.updateMany({
       where: { id: bookingId, codeAttempts: l.b.codeAttempts },
       data: { codeAttempts: { increment: 1 }, ...(left === 0 ? { checkInLockedAt: now } : {}) },
     });
-    if (left === 0) throw new AppError(httpStatus.LOCKED, 'Wrong code. Check-in is locked. Contact support.');
+    // Another try landed at the same moment: do not report a stale count.
+    if (res.count !== 1) throw new AppError(httpStatus.CONFLICT, 'Check-in changed, try again');
+    if (left === 0) {
+      await systemNote(bookingId, SYSTEM_TEXT.checkInLocked(max));
+      const p = { bookingId };
+      const body = 'Check-in is locked after too many wrong codes. Contact support from Help in the app.';
+      tell(l.b.clientId, 'safety.checkin_locked', p, 'Check-in locked', body);
+      tell(creatorUserId, 'safety.checkin_locked', p, 'Check-in locked', body);
+      throw new AppError(httpStatus.LOCKED, 'Wrong code. Check-in is locked. Contact support.');
+    }
     throw new AppError(httpStatus.BAD_REQUEST, `Wrong code. ${left} tries left.`);
   }
   await prisma.$transaction((tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now }));
+  announce(l, 'STARTED', creatorUserId);
+  await systemNote(bookingId, SYSTEM_TEXT.checkedIn, SYSTEM_TEXT.started);
 }
 
 export async function deliver(creatorUserId: string, bookingId: string, input: TDeliverInput, now = new Date()) {
@@ -468,6 +542,9 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
       await tx.delivery.create({ data: { bookingId, fileUrl: f.fileUrl, previewUrl: f.previewUrl ?? null } });
     }
   });
+  moderateUploads(creatorUserId, files.map((f) => f.fileUrl), 'delivery');
+  announce(l, 'DELIVERED', creatorUserId);
+  await systemNote(bookingId, SYSTEM_TEXT.delivered);
 }
 
 // ---------- money exits (also used by admin and jobs) ----------

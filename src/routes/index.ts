@@ -11,6 +11,7 @@ import { ReviewRoutes } from '../modules/Review/review.route';
 import { ReportRoutes } from '../modules/Report/report.route';
 import { BlockRoutes } from '../modules/Block/block.route';
 import { StrikeRoutes } from '../modules/Strike/strike.route';
+import { SafetyRoutes } from '../modules/Safety/safety.route';
 import { AdminRoutes } from '../modules/Admin/admin.route';
 import { ProfileRoutes } from '../modules/Profile/profile.route';
 import { CreatorProfileRoutes } from '../modules/CreatorProfile/creatorProfile.route';
@@ -26,7 +27,10 @@ import { CreatorSetupRoutes } from '../modules/CreatorSetup/creatorSetup.route';
 import { PlusRoutes } from '../modules/Plus/plus.route';
 import { MeetupRoutes } from '../modules/Meetup/meetup.route';
 import { WorkshopRoutes } from '../modules/Workshop/workshop.route';
+import { ContentRoutes } from '../modules/Content/content.route';
 import { InviteRoutes } from '../modules/Invite/invite.route';
+import { PublicRoutes } from '../modules/Public/public.route';
+import { AppVersionRoutes } from '../modules/AppVersion/appVersion.route';
 
 type TModuleRoutes = {
   path: string;
@@ -54,6 +58,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/reports', route: ReportRoutes },
   { path: '/blocks', route: BlockRoutes },
   { path: '/strikes', route: StrikeRoutes },
+  { path: '/safety', route: SafetyRoutes },
   { path: '/admin', route: AdminRoutes },
   { path: '/', route: ProfileRoutes },
   { path: '/creator', route: CreatorProfileRoutes },
@@ -70,6 +75,9 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/meetups', route: MeetupRoutes },
   { path: '/workshops', route: WorkshopRoutes },
   { path: '/invites', route: InviteRoutes },
+  { path: '/content', route: ContentRoutes },
+  { path: '/public', route: PublicRoutes },
+  { path: '/app', route: AppVersionRoutes },
 ];
 
 moduleRoutes.forEach((route) => router.use(route.path, route.route));

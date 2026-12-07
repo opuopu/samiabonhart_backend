@@ -10,6 +10,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import { logger } from './lib/logger';
+import * as Sentry from '@sentry/node';
 import { registerDisputeExecutor } from './modules/Booking/booking.dispute';
 
 registerDisputeExecutor();
@@ -57,6 +58,8 @@ app.get('/', (req, res) => {
   });
 });
 
+// Report errors to Sentry (only when SENTRY_DSN is set), then answer the client.
+if (config.sentry_dsn) Sentry.setupExpressErrorHandler(app);
 app.use(globalErrorHandler);
 
 //Not Found

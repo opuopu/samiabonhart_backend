@@ -5,6 +5,7 @@ import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { getOwnCreator } from '../CreatorProfile/creatorProfile.service';
 import { isOwnMediaUrl } from '../Upload/upload.service';
+import { moderateUploads, visibleOnly } from '../Moderation/moderation.service';
 
 const add = async (userId: string, input: { mediaUrl: string; kind: 'IMAGE' | 'VIDEO' }) => {
   const creator = await getOwnCreator(userId);
@@ -18,7 +19,9 @@ const add = async (userId: string, input: { mediaUrl: string; kind: 'IMAGE' | 'V
       throw new AppError(httpStatus.FORBIDDEN, `Free profiles can show ${limit} items. Get Makora Plus to add more.`);
     }
   }
-  return prisma.portfolioItem.create({ data: { ...input, creatorId: creator.id, sort: count } });
+  const item = await prisma.portfolioItem.create({ data: { ...input, creatorId: creator.id, sort: count } });
+  moderateUploads(userId, [item.mediaUrl], 'portfolio');
+  return item;
 };
 
 const getOwned = async (userId: string, itemId: string) => {
@@ -40,9 +43,13 @@ const remove = async (userId: string, itemId: string) => {
   return { removed: true };
 };
 
-const listForCreator = (creatorId: string) =>
+const listAll = (creatorId: string) =>
   prisma.portfolioItem.findMany({ where: { creatorId }, orderBy: [{ sort: 'asc' }, { createdAt: 'asc' }] });
 
-const listMine = async (userId: string) => listForCreator((await getOwnCreator(userId)).id);
+/** Public list: flagged or removed media is hidden until an admin approves it (SAFE-04). */
+const listForCreator = async (creatorId: string) => visibleOnly(await listAll(creatorId), (i) => i.mediaUrl);
+
+/** The owner still sees everything they uploaded. */
+const listMine = async (userId: string) => listAll((await getOwnCreator(userId)).id);
 
 export const PortfolioService = { add, updateSort, remove, listForCreator, listMine };

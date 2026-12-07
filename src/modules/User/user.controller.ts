@@ -1,6 +1,8 @@
 import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
+import { currentUserId } from '../Booking/booking.controller';
+import { deleteMyAccount, tokenIssuedAt } from './user.account';
 import { UserService } from './user.service';
 
 const createUser = catchAsync(async (req, res) => {
@@ -62,7 +64,15 @@ const deleteUserById = catchAsync(async (req, res) => {
   });
 });
 
+const deleteMe = catchAsync(async (req, res) => {
+  const result = await deleteMyAccount(await currentUserId(req), req.body ?? {}, {
+    tokenIssuedAt: tokenIssuedAt(req.headers.authorization),
+  });
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Your account is deleted', data: result });
+});
+
 export const UserController = {
+  deleteMe,
   createUser,
   findUserById,
   getAllUsers,

@@ -12,10 +12,16 @@ export const creatorsQuerySchema = z.object({
   lng: num(-180, 180),
   radiusMi: num(1, 1000).optional(),
   mode: z.enum(['FORME', 'WITHME', 'TEACH']).optional(),
+  /** Only creators with an active offer for this goal. */
+  goal: z.enum(['PHOTO', 'REEL', 'TREND', 'VIRAL', 'EDIT', 'BIZ']).optional(),
   minPriceCents: z.coerce.number().int().min(0).optional(),
   maxPriceCents: z.coerce.number().int().min(0).optional(),
   availableNow: bool.optional(),
   minRating: num(0, 5).optional(),
+  /** Miles. Narrows the radius for this search. */
+  maxDistance: num(1, 1000).optional(),
+  trustedOnly: bool.optional(),
+  availableToday: bool.optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 
@@ -31,4 +37,8 @@ export const availabilityQuerySchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
     .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), 'Not a real date'),
+});
+
+export const emptyStateSeenSchema = z.object({
+  placeName: z.string().trim().max(120).optional(),
 });

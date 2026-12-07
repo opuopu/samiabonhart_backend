@@ -10,6 +10,7 @@ router.get('/creators', anyUser, DiscoveryController.creators);
 router.get('/creators/:id', anyUser, DiscoveryController.getCreator);
 router.get('/creators/:id/availability', anyUser, DiscoveryController.availability);
 router.get('/search', anyUser, DiscoveryController.search);
+router.post(['/empty-state-seen', '/discovery/empty-state-seen'], anyUser, DiscoveryController.emptyStateSeen);
 router.get('/cities', anyUser, DiscoveryController.cities);
 
 export const DiscoveryRoutes = router;

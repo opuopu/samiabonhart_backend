@@ -1,6 +1,8 @@
 import { logger } from '../lib/logger';
+import { purgeIdempotencyKeys } from '../middlewares/idempotency';
 import { runTrustedJob } from '../modules/Trusted/trusted.service';
-import { runAutoRelease, runExpiry, runPayouts } from './bookingJobs';
+import { expireSeatHolds, settleSeats } from '../modules/SeatPayment/seatPayment.service';
+import { runAutoRelease, runAutoReleaseReminders, runExpiry, runPayouts } from './bookingJobs';
 
 type TJob = { name: string; run: () => Promise<number>; everyMs?: number };
 
@@ -8,8 +10,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const JOBS: TJob[] = [
   { name: 'booking-expiry', run: () => runExpiry() },
+  { name: 'booking-auto-release-reminder', run: () => runAutoReleaseReminders() },
   { name: 'booking-auto-release', run: () => runAutoRelease() },
+  { name: 'seat-hold-expiry', run: () => expireSeatHolds() },
+  { name: 'seat-settlement', everyMs: 15 * 60 * 1000, run: () => settleSeats() },
   { name: 'creator-payouts', run: () => runPayouts() },
+  { name: 'idempotency-purge', everyMs: 60 * 60 * 1000, run: () => purgeIdempotencyKeys() },
   { name: 'trusted-refresh', everyMs: DAY_MS, run: async () => (await runTrustedJob()).changed },
 ];
 

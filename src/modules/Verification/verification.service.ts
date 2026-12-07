@@ -1,8 +1,10 @@
+import { notifyCreatorJoined } from '../Discovery/discovery.emptyState';
 import { Buffer } from 'buffer';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
+import { tell } from '../../lib/tell';
 import { onceForEvent } from '../../lib/webhookEvent';
 import {
   FAIL_REASONS,
@@ -188,6 +190,17 @@ const applyPersonaEvent = async (
       });
     }
     return 'updated' as const;
+  }).then((out) => {
+    if (out === 'updated' && status === 'APPROVED') void notifyCreatorJoined(row.userId);
+    // NOTIF-01: tell the user the result once (only when the decision is new).
+    if (out === 'updated' && status !== row.status) {
+      if (status === 'APPROVED') {
+        tell(row.userId, 'verification.result', { status: 'VERIFIED' }, 'ID verified', 'Your ID is verified. You now have the blue check.');
+      } else if (status === 'DECLINED' || status === 'NEEDS_RETRY') {
+        tell(row.userId, 'verification.result', { status: 'NEEDS_RETRY' }, 'ID check needs another try', failReason ?? FAIL_REASONS.NEEDS_RETRY ?? 'Please try again.');
+      }
+    }
+    return out;
   });
 };
 

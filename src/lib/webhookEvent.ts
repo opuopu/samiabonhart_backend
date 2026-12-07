@@ -1,6 +1,6 @@
 import { prisma } from './prisma';
 
-export type TWebhookProvider = 'stripe' | 'persona' | 'revenuecat';
+export type TWebhookProvider = 'stripe' | 'persona' | 'revenuecat' | 'job';
 
 const isUniqueViolation = (err: unknown) => (err as { code?: string } | null)?.code === 'P2002';
 

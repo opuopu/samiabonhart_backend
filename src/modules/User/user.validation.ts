@@ -25,3 +25,12 @@ export const UserValidations = {
   createUserValidationSchema,
   updateUserValidationSchema,
 };
+
+export const deleteMeSchema = z.object({
+  body: z
+    .object({
+      password: z.string().min(1).max(200).optional(),
+      reason: z.string().max(500).optional(),
+    })
+    .default({}),
+});

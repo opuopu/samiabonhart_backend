@@ -7,6 +7,10 @@ export interface PaymentProvider {
     amountCents: number;
     currency: string;
     idempotencyKey: string;
+    /** Default manual (card hold). Tips are captured at once. */
+    captureMethod?: 'manual' | 'automatic';
+    /** Extra metadata, e.g. { kind: 'tip' }. */
+    metadata?: Record<string, string>;
   }): Promise<{ id: string; clientSecret: string | null }>;
   /** Read an intent's client secret again (client retries the payment sheet). */
   getClientSecret(paymentIntentId: string): Promise<{ clientSecret: string | null; status: string }>;
@@ -39,14 +43,21 @@ export class StripeProvider implements PaymentProvider {
     this.stripe = new Stripe(secretKey);
   }
 
-  async createPaymentIntent(input: { bookingId: string; amountCents: number; currency: string; idempotencyKey: string }) {
+  async createPaymentIntent(input: {
+    bookingId: string;
+    amountCents: number;
+    currency: string;
+    idempotencyKey: string;
+    captureMethod?: 'manual' | 'automatic';
+    metadata?: Record<string, string>;
+  }) {
     const pi = await this.stripe.paymentIntents.create(
       {
         amount: input.amountCents,
         currency: input.currency,
-        capture_method: 'manual',
+        capture_method: input.captureMethod ?? 'manual',
         transfer_group: input.bookingId,
-        metadata: { bookingId: input.bookingId },
+        metadata: { ...input.metadata, bookingId: input.bookingId },
         automatic_payment_methods: { enabled: true },
       },
       { idempotencyKey: input.idempotencyKey },

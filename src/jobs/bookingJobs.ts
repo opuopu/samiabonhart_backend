@@ -1,9 +1,13 @@
 import { logger } from '../lib/logger';
+import { notify } from '../lib/notify';
+import { tell } from '../lib/tell';
+import { onceForEvent } from '../lib/webhookEvent';
 import { prisma } from '../lib/prisma';
 import { LEDGER_STATUS } from '../modules/Booking/booking.constant';
 import { rule } from '../modules/Booking/booking.rules';
 import { expireBooking, releaseBooking } from '../modules/Booking/booking.service';
 import { getPaymentProvider } from '../modules/Payment/payment.provider';
+import { seatTransferInfo } from '../modules/SeatPayment/seatPayment.service';
 
 // Every job is safe to run twice: status changes are guarded by the current status,
 // ledger lines by idempotency keys, and transfers by a claim plus a Stripe idempotency key.
@@ -49,6 +53,59 @@ export async function runAutoRelease(now = new Date()): Promise<number> {
   return done;
 }
 
+/**
+ * SYS-05: remind the client once, AUTO_RELEASE_REMINDER_HOURS before auto-release, that payment
+ * is about to release. One WebhookEvent row per booking makes a re-run (or a second instance) a no-op.
+ */
+export async function runAutoReleaseReminders(now = new Date()): Promise<number> {
+  const releaseAfter = await rule('AUTO_RELEASE_HOURS');
+  const remindBefore = Math.min(await rule('AUTO_RELEASE_REMINDER_HOURS'), releaseAfter);
+  const from = new Date(now.getTime() - (releaseAfter - remindBefore) * 3_600_000); // reminder is due
+  const releaseCutoff = new Date(now.getTime() - releaseAfter * 3_600_000); // already due for release: no reminder
+  const due = await prisma.booking.findMany({
+    where: { status: 'DELIVERED', deliveredAt: { lte: from, gt: releaseCutoff } },
+    select: { id: true, clientId: true, deliveredAt: true },
+    take: BATCH,
+  });
+  let done = 0;
+  for (const b of due) {
+    try {
+      const out = await onceForEvent('job', `auto_release_reminder:${b.id}`, () =>
+        notify(
+          b.clientId,
+          'payment.auto_release_reminder',
+          { bookingId: b.id, releasesAt: new Date((b.deliveredAt as Date).getTime() + releaseAfter * 3_600_000).toISOString() },
+          {
+            title: 'Payment releases soon',
+            body: 'Payment will release to your creator automatically soon. Approve it now, or report a problem before then.',
+          },
+        ),
+      );
+      if (!out.duplicate) done++;
+    } catch (err) {
+      logger.warn({ err, bookingId: b.id }, 'auto-release reminder skipped');
+    }
+  }
+  return done;
+}
+
+/**
+ * Stripe transfer group for a due TRANSFER line, or null when it must wait (disputed or charged back).
+ * Paid meetup and workshop seats have no booking; their group comes from the ledger key.
+ */
+async function payoutGroup(entry: { bookingId: string | null; idempotencyKey: string | null }): Promise<string | null> {
+  if (!entry.bookingId) {
+    const seat = seatTransferInfo(entry.idempotencyKey);
+    if (!seat) return null;
+    const chargeback = await prisma.ledgerEntry.findFirst({ where: { idempotencyKey: seat.chargebackKey } });
+    return chargeback ? null : seat.transferGroup;
+  }
+  const booking = await prisma.booking.findUnique({ where: { id: entry.bookingId } });
+  if (!booking || booking.status === 'DISPUTED') return null;
+  const chargeback = await prisma.ledgerEntry.findFirst({ where: { bookingId: booking.id, kind: 'CHARGEBACK' } });
+  return chargeback ? null : booking.id;
+}
+
 /** Scheduled creator transfers that are due → Stripe transfer. Disputed or charged-back bookings wait. */
 export async function runPayouts(now = new Date()): Promise<number> {
   const due = await prisma.ledgerEntry.findMany({
@@ -58,11 +115,9 @@ export async function runPayouts(now = new Date()): Promise<number> {
   const provider = getPaymentProvider();
   let done = 0;
   for (const entry of due) {
-    if (!entry.bookingId || !entry.userId) continue;
-    const booking = await prisma.booking.findUnique({ where: { id: entry.bookingId } });
-    if (!booking || booking.status === 'DISPUTED') continue;
-    const chargeback = await prisma.ledgerEntry.findFirst({ where: { bookingId: booking.id, kind: 'CHARGEBACK' } });
-    if (chargeback) continue;
+    if (!entry.userId) continue;
+    const group = await payoutGroup(entry);
+    if (!group) continue;
     const creator = await prisma.creatorProfile.findUnique({ where: { userId: entry.userId } });
     if (!creator?.payoutAccountRef || !creator.payoutReady) continue;
 
@@ -77,11 +132,13 @@ export async function runPayouts(now = new Date()): Promise<number> {
         destination: creator.payoutAccountRef,
         amountCents: entry.amountCents,
         currency: entry.currency,
-        transferGroup: booking.id,
+        transferGroup: group,
         idempotencyKey: `transfer:${entry.id}`,
       });
       await prisma.ledgerEntry.update({ where: { id: entry.id }, data: { status: LEDGER_STATUS.done, providerRef: t.id } });
       done++;
+      const ref = entry.bookingId ? { bookingId: entry.bookingId } : { transferGroup: group };
+      tell(entry.userId, 'payout.sent', { ...ref, amountCents: entry.amountCents }, 'Payout sent', entry.bookingId ? 'A payout for a completed booking is on its way to your account.' : 'A payout for your paid event is on its way to your account.');
     } catch (err) {
       logger.error({ err, ledgerId: entry.id }, 'transfer failed, will retry');
       await prisma.ledgerEntry.update({ where: { id: entry.id }, data: { status: LEDGER_STATUS.scheduled } });

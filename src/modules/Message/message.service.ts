@@ -5,6 +5,7 @@ import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { notify } from '../../lib/notify';
 import { emitToRoom, threadRoom, userRoom } from '../../realtime/io';
+import { recordViolation } from '../Strike/violation.service';
 import {
   CHAT_OPEN_STATUSES, PRE_TRIP_STATUSES, QUICK_REPLIES,
 } from './message.constant';
@@ -76,7 +77,7 @@ export async function sendMessage(bookingId: string, senderId: string, text: str
   const check = checkContact(text);
   if (check.blocked) {
     // Not stored, not delivered. Count the attempt (R8).
-    await prisma.user.update({ where: { id: senderId }, data: { violationCount: { increment: 1 } } });
+    await recordViolation(senderId, 'CHAT', check.reasons);
     emitToRoom(userRoom(senderId), 'message:blocked', { bookingId, reasons: check.reasons });
     return { sent: false as const, reasons: check.reasons, notice: CONTACT_BLOCKED_MESSAGE };
   }
@@ -229,7 +230,7 @@ export async function sendConversationMessage(conversationId: string, senderId: 
   }
   const check = checkContact(text);
   if (check.blocked) {
-    await prisma.user.update({ where: { id: senderId }, data: { violationCount: { increment: 1 } } });
+    await recordViolation(senderId, 'CHAT', check.reasons);
     emitToRoom(userRoom(senderId), 'message:blocked', { conversationId, reasons: check.reasons });
     return { sent: false as const, reasons: check.reasons, notice: CONTACT_BLOCKED_MESSAGE };
   }

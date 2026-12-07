@@ -9,11 +9,36 @@ import {
   CHAT_OPEN_STATUSES, PRE_TRIP_STATUSES, QUICK_REPLIES,
 } from './message.constant';
 
+const COUNTERPART_SELECT = {
+  id: true, displayName: true, handle: true, avatarUrl: true,
+  creator: { select: { displayName: true } },
+} as const;
+
+type CounterpartRow = {
+  id: string; displayName: string | null; handle: string; avatarUrl: string | null;
+  creator: { displayName: string } | null;
+};
+
+/** Public card of the other person. Never email, phone or place. */
+function toCounterpart(u: CounterpartRow) {
+  return {
+    userId: u.id,
+    displayName: u.displayName ?? u.creator?.displayName ?? u.handle,
+    handle: u.handle,
+    avatarUrl: u.avatarUrl,
+  };
+}
+
 /** Load the booking and make sure the user is the client or the creator. */
 export async function getThread(bookingId: string, userId: string) {
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
-    select: { id: true, status: true, clientId: true, creator: { select: { userId: true } } },
+    select: {
+      id: true, status: true, clientId: true,
+      offer: { select: { title: true } },
+      client: { select: COUNTERPART_SELECT },
+      creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
+    },
   });
   if (!booking) throw new AppError(httpStatus.NOT_FOUND, 'Thread not found');
   const creatorUserId = booking.creator.userId;
@@ -21,7 +46,8 @@ export async function getThread(bookingId: string, userId: string) {
     throw new AppError(httpStatus.FORBIDDEN, 'You are not part of this thread');
   }
   const otherId = userId === booking.clientId ? creatorUserId : booking.clientId;
-  return { booking, otherId };
+  const other = userId === booking.clientId ? booking.creator.user : booking.client;
+  return { booking, otherId, counterpart: toCounterpart(other) };
 }
 
 async function isBlockedEitherWay(a: string, b: string) {
@@ -76,8 +102,9 @@ export async function postSystemMessage(bookingId: string, body: string) {
 export async function listMessages(
   bookingId: string, userId: string, opts: { cursor?: string; limit: number },
 ) {
-  await getThread(bookingId, userId);
-  return pageMessages({ bookingId }, userId, opts);
+  const { booking, counterpart } = await getThread(bookingId, userId);
+  const page = await pageMessages({ bookingId }, userId, opts);
+  return { ...page, counterpart, offerTitle: booking.offer.title, status: booking.status };
 }
 
 /** Shared by booking threads and conversations. */
@@ -127,6 +154,9 @@ export async function listInbox(userId: string) {
     },
     select: {
       id: true, status: true, clientId: true,
+      offer: { select: { title: true } },
+      client: { select: COUNTERPART_SELECT },
+      creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
       messages: { orderBy: { createdAt: 'desc' }, take: 1 },
     },
     orderBy: { updatedAt: 'desc' },
@@ -137,7 +167,11 @@ export async function listInbox(userId: string) {
       const unread = await prisma.message.count({
         where: { bookingId: b.id, blocked: false, senderId: { not: userId }, readAt: null },
       });
-      return { kind: 'booking' as const, bookingId: b.id, status: b.status, lastMessage: b.messages[0] ?? null, unread };
+      const other = userId === b.clientId ? b.creator.user : b.client;
+      return {
+        kind: 'booking' as const, bookingId: b.id, status: b.status, offerTitle: b.offer.title,
+        counterpart: toCounterpart(other), lastMessage: b.messages[0] ?? null, unread,
+      };
     }),
   );
   const conversations = await listConversations(userId);
@@ -149,13 +183,22 @@ export async function listInbox(userId: string) {
 async function getConversation(id: string, userId: string) {
   const c = await prisma.conversation.findUnique({
     where: { id },
-    select: { id: true, clientId: true, creator: { select: { userId: true } } },
+    select: {
+      id: true, clientId: true,
+      client: { select: COUNTERPART_SELECT },
+      creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
+    },
   });
   if (!c) throw new AppError(httpStatus.NOT_FOUND, 'Conversation not found');
   if (userId !== c.clientId && userId !== c.creator.userId) {
     throw new AppError(httpStatus.FORBIDDEN, 'You are not part of this conversation');
   }
-  return { id: c.id, otherId: userId === c.clientId ? c.creator.userId : c.clientId };
+  const isClient = userId === c.clientId;
+  return {
+    id: c.id,
+    otherId: isClient ? c.creator.userId : c.clientId,
+    counterpart: toCounterpart(isClient ? c.creator.user : c.client),
+  };
 }
 
 export const conversationRoom = (id: string) => threadRoom(`c:${id}`);
@@ -202,8 +245,8 @@ export async function sendConversationMessage(conversationId: string, senderId: 
 export async function listConversationMessages(
   conversationId: string, userId: string, opts: { cursor?: string; limit: number },
 ) {
-  await getConversation(conversationId, userId);
-  return pageMessages({ conversationId }, userId, opts);
+  const { counterpart } = await getConversation(conversationId, userId);
+  return { ...(await pageMessages({ conversationId }, userId, opts)), counterpart };
 }
 
 export async function markConversationRead(conversationId: string, userId: string) {
@@ -222,6 +265,8 @@ export async function listConversations(userId: string) {
     where: { OR: [{ clientId: userId }, { creator: { userId } }] },
     select: {
       id: true, clientId: true, creatorId: true,
+      client: { select: COUNTERPART_SELECT },
+      creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
       messages: { orderBy: { createdAt: 'desc' }, take: 1 },
     },
     orderBy: { updatedAt: 'desc' },
@@ -234,6 +279,7 @@ export async function listConversations(userId: string) {
       });
       return {
         kind: 'conversation' as const, conversationId: c.id, clientId: c.clientId, creatorId: c.creatorId,
+        counterpart: toCounterpart(userId === c.clientId ? c.creator.user : c.client),
         lastMessage: c.messages[0] ?? null, unread,
       };
     }),

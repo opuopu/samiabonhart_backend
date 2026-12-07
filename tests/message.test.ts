@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
-  booking: { findUnique: vi.fn() },
+  booking: { findUnique: vi.fn(), findMany: vi.fn() },
+  conversation: { findMany: vi.fn() },
   block: { findFirst: vi.fn() },
-  message: { create: vi.fn() },
+  message: { create: vi.fn(), count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   user: { update: vi.fn() },
 }));
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
@@ -11,10 +12,16 @@ vi.mock('../src/lib/plus', () => ({ isPlus: vi.fn().mockResolvedValue(false) }))
 vi.mock('../src/lib/notify', () => ({ notify: vi.fn().mockResolvedValue(null) }));
 
 import { isPlus } from '../src/lib/plus';
-import { sendMessage } from '../src/modules/Message/message.service';
+import { listInbox, listMessages, sendMessage } from '../src/modules/Message/message.service';
 
 const booking = (status: string) => ({
-  id: 'b1', status, clientId: 'client', creator: { userId: 'creator' },
+  id: 'b1', status, clientId: 'client',
+  offer: { title: 'Reel shoot' },
+  client: { id: 'client', displayName: 'Cli', handle: 'cli', avatarUrl: null, creator: null },
+  creator: {
+    userId: 'creator',
+    user: { id: 'creator', displayName: null, handle: 'cre', avatarUrl: 'a.png', creator: { displayName: 'Cree' } },
+  },
 });
 
 beforeEach(() => {
@@ -61,5 +68,28 @@ describe('sendMessage', () => {
   it('closed chat rejects messages', async () => {
     db.booking.findUnique.mockResolvedValue(booking('CANCELLED_BY_CLIENT'));
     await expect(sendMessage('b1', 'client', 'hello')).rejects.toThrow('closed');
+  });
+});
+
+describe('counterpart', () => {
+  it('inbox rows carry the other person, offer title and status', async () => {
+    db.booking.findMany.mockResolvedValue([{ ...booking('ACCEPTED'), messages: [] }]);
+    db.conversation.findMany.mockResolvedValue([]);
+    db.message.count.mockResolvedValue(0);
+    const [row] = await listInbox('client') as any[];
+    expect(row.counterpart).toEqual({ userId: 'creator', displayName: 'Cree', handle: 'cre', avatarUrl: 'a.png' });
+    expect(row.offerTitle).toBe('Reel shoot');
+    expect(row.status).toBe('ACCEPTED');
+    const [asCreator] = await listInbox('creator') as any[];
+    expect(asCreator.counterpart.userId).toBe('client');
+    expect(JSON.stringify(row)).not.toMatch(/email|phone|place/i);
+  });
+
+  it('thread detail includes counterpart', async () => {
+    db.message.findMany.mockResolvedValue([]);
+    db.message.findFirst.mockResolvedValue(null);
+    const r = await listMessages('b1', 'creator', { limit: 20 });
+    expect(r.counterpart.handle).toBe('cli');
+    expect(r.offerTitle).toBe('Reel shoot');
   });
 });

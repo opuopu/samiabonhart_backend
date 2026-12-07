@@ -32,8 +32,8 @@ export const promoUpdateSchema = z.object({
 });
 export const ruleSchema = z.object({ body: z.object({ value: z.unknown().refine((v) => v !== undefined, 'value is required'), note: z.string().max(300).optional() }) });
 export const cityCreateSchema = z.object({
-  body: z.object({ name: z.string().min(1), country: z.string().min(2), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional() }),
+  body: z.object({ name: z.string().min(1), country: z.string().min(2), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }),
 });
 export const cityUpdateSchema = z.object({
-  body: z.object({ name: z.string().min(1).optional(), country: z.string().min(2).optional(), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional() }),
+  body: z.object({ name: z.string().min(1).optional(), country: z.string().min(2).optional(), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }),
 });

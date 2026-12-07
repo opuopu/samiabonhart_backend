@@ -206,9 +206,9 @@ export const AdminService = {
 
   // ----- cities -----
   listCities: () => prisma.city.findMany({ orderBy: { name: 'asc' } }),
-  createCity: (adminId: string, d: { name: string; country: string; active?: boolean; currency?: string; units?: string }) =>
+  createCity: (adminId: string, d: { name: string; country: string; active?: boolean; currency?: string; units?: string; lat?: number; lng?: number }) =>
     withAudit(adminId, 'CITY_CREATE', `city:${d.name}`, { ...d }, (tx) => tx.city.create({ data: d })),
-  updateCity: (adminId: string, id: string, d: { name?: string; country?: string; active?: boolean; currency?: string; units?: string }) =>
+  updateCity: (adminId: string, id: string, d: { name?: string; country?: string; active?: boolean; currency?: string; units?: string; lat?: number; lng?: number }) =>
     withAudit(adminId, 'CITY_UPDATE', `city:${id}`, { ...d }, (tx) => tx.city.update({ where: { id }, data: d })),
 
   // ----- audit log -----

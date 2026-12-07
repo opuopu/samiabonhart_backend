@@ -10,6 +10,7 @@ function matchValue(actual: any, cond: any): boolean {
       const a = actual instanceof Date ? actual.getTime() : actual;
       const b = v instanceof Date ? v.getTime() : v;
       if (op === 'in' && !(v as any[]).includes(actual)) return false;
+      if (op === 'notIn' && (v as any[]).includes(actual)) return false;
       if (op === 'lte' && !(a != null && a <= (b as any))) return false;
       if (op === 'lt' && !(a != null && a < (b as any))) return false;
       if (op === 'gte' && !(a != null && a >= (b as any))) return false;
@@ -125,11 +126,16 @@ export function makeDb() {
 
 export type FakeDb = ReturnType<typeof makeDb>;
 
-export function makeProvider(): PaymentProvider & { calls: { name: string; args: any }[]; failCapture: boolean } {
+export function makeProvider(): PaymentProvider & { calls: { name: string; args: any }[]; failCapture: boolean; piStatus: string } {
   const calls: { name: string; args: any }[] = [];
   const p = {
     calls,
     failCapture: false,
+    piStatus: 'requires_payment_method',
+    async getClientSecret(id: string) {
+      calls.push({ name: 'getClientSecret', args: { id } });
+      return { clientSecret: `secret_${id}`, status: p.piStatus };
+    },
     async createPaymentIntent(args: any) {
       calls.push({ name: 'createPaymentIntent', args });
       return { id: `pi_${args.bookingId}`, clientSecret: 'secret' };

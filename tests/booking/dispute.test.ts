@@ -3,6 +3,7 @@ import { inHours, makeDb, makeProvider, seed } from './fakes';
 
 const h = vi.hoisted(() => ({ db: null as any }));
 vi.mock('../../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
+vi.mock('../../src/lib/notify', () => ({ notify: vi.fn().mockResolvedValue(null) }));
 
 import { clearBusinessRuleCache } from '../../src/lib/businessRules';
 import { AdminService, setDisputeExecutor } from '../../src/modules/Admin/admin.service';
@@ -34,6 +35,7 @@ async function disputed() {
   const { booking } = await S.requestBooking(CLIENT, {
     offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', placeText: 'Cafe', agree: true,
   } as any);
+  await S.confirmCardHold(`pi_${booking.id}`, 6000); // Stripe webhook: card hold confirmed
   await S.accept(CREATOR, booking.id);
   await S.checkIn(CREATOR, booking.id, row(booking.id).sessionCode);
   await S.deliver(CREATOR, booking.id, { files: [{ fileUrl: 'https://cdn.test/a.jpg' }] });

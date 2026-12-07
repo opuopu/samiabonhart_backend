@@ -3,6 +3,7 @@ import { inHours, makeDb, makeProvider, seed } from './fakes';
 
 const h = vi.hoisted(() => ({ db: null as any }));
 vi.mock('../../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
+vi.mock('../../src/lib/notify', () => ({ notify: vi.fn().mockResolvedValue(null) }));
 
 import { runAutoRelease, runExpiry, runPayouts } from '../../src/jobs/bookingJobs';
 import { clearBusinessRuleCache } from '../../src/lib/businessRules';
@@ -23,8 +24,12 @@ beforeEach(async () => {
   await seed(h.db);
 });
 
-const book = (extra: Record<string, unknown> = {}) =>
-  S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true, ...extra } as any);
+const book = async (extra: Record<string, unknown> = {}) => {
+  const res = await S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true, ...extra } as any);
+  // Stripe webhook: card hold confirmed.
+  if (res.cardCents > 0) await S.confirmCardHold(`pi_${res.booking.id}`, res.cardCents);
+  return res;
+};
 
 async function deliveredBooking() {
   const { booking } = await book();

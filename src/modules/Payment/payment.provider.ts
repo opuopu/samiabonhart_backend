@@ -8,6 +8,8 @@ export interface PaymentProvider {
     currency: string;
     idempotencyKey: string;
   }): Promise<{ id: string; clientSecret: string | null }>;
+  /** Read an intent's client secret again (client retries the payment sheet). */
+  getClientSecret(paymentIntentId: string): Promise<{ clientSecret: string | null; status: string }>;
   capture(paymentIntentId: string, idempotencyKey: string): Promise<void>;
   cancel(paymentIntentId: string, idempotencyKey: string): Promise<void>;
   refund(input: { paymentIntentId: string; amountCents: number; idempotencyKey: string }): Promise<{ id: string }>;
@@ -50,6 +52,11 @@ export class StripeProvider implements PaymentProvider {
       { idempotencyKey: input.idempotencyKey },
     );
     return { id: pi.id, clientSecret: pi.client_secret };
+  }
+
+  async getClientSecret(paymentIntentId: string) {
+    const pi = await this.stripe.paymentIntents.retrieve(paymentIntentId);
+    return { clientSecret: pi.client_secret, status: pi.status };
   }
 
   async capture(paymentIntentId: string, idempotencyKey: string) {
@@ -126,6 +133,11 @@ export function getPaymentProvider(): PaymentProvider {
     );
   }
   return provider;
+}
+
+/** True when card payments can run: a provider is set, or the Stripe keys are present. */
+export function isPaymentConfigured(): boolean {
+  return !!provider || !!(process.env.STRIPE_SECRET_KEY && process.env.STRIPE_WEBHOOK_SECRET);
 }
 
 /** Swap the provider (tests use a fake; never real Stripe calls). */

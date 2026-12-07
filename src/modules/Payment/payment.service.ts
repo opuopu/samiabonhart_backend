@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma';
 import { onceForEvent } from '../../lib/webhookEvent';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { canTransition } from '../Booking/booking.machine';
+import { cancelUnpaidBooking, confirmCardHold } from '../Booking/booking.service';
 import { writeLedger } from './payment.ledger';
 import { getPaymentProvider } from './payment.provider';
 
@@ -95,6 +96,26 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
         }
         return true;
       });
+    }
+
+    case 'payment_intent.amount_capturable_updated': {
+      // Card authorised (manual capture): the request now goes to the creator.
+      const pi = event.data.object as Stripe.PaymentIntent;
+      return confirmCardHold(pi.id, pi.amount_capturable);
+    }
+
+    case 'payment_intent.payment_failed': {
+      // The intent stays usable: the client can try another card (GET /bookings/:id/payment-secret).
+      // An unpaid request is cleaned up by the expiry job.
+      const pi = event.data.object as Stripe.PaymentIntent;
+      logger.info({ paymentIntentId: pi.id }, 'card hold attempt failed');
+      return false;
+    }
+
+    case 'payment_intent.canceled': {
+      // Card hold cancelled before accept: cancel the request, credit comes back.
+      const pi = event.data.object as Stripe.PaymentIntent;
+      return cancelUnpaidBooking(pi.id, event.type);
     }
 
     case 'payout.paid':

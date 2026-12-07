@@ -14,6 +14,7 @@ const creator = auth(USER_ROLE.creator, USER_ROLE.both);
 router.post('/', anyUser, validateRequest(V.request), C.request);
 router.get('/', anyUser, C.list);
 router.get('/:id', anyUser, C.get);
+router.get('/:id/payment-secret', anyUser, C.paymentSecret);
 router.get('/:id/cancel-quote', anyUser, C.cancelQuote);
 router.post('/:id/cancel', anyUser, C.cancel);
 router.post('/:id/no-show', anyUser, C.noShow);

@@ -38,6 +38,9 @@ export const BookingController = {
   get: catchAsync(async (req, res) => {
     ok(res, 'Booking', await BookingService.getBooking(await currentUserId(req), req.params.id));
   }),
+  paymentSecret: catchAsync(async (req, res) => {
+    ok(res, 'Payment secret', await BookingService.getPaymentSecret(await currentUserId(req), req.params.id));
+  }),
   cancelQuote: catchAsync(async (req, res) => {
     ok(res, 'Cancellation quote', await BookingService.quoteClientCancel(await currentUserId(req), req.params.id));
   }),

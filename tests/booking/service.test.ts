@@ -3,6 +3,7 @@ import { inHours, makeDb, makeProvider, seed } from './fakes';
 
 const h = vi.hoisted(() => ({ db: null as any }));
 vi.mock('../../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
+vi.mock('../../src/lib/notify', () => ({ notify: vi.fn().mockResolvedValue(null) }));
 
 import { clearBusinessRuleCache } from '../../src/lib/businessRules';
 import * as S from '../../src/modules/Booking/booking.service';
@@ -30,6 +31,8 @@ async function book(startsInHours = 72, extra: Record<string, unknown> = {}) {
     agree: true,
     ...extra,
   } as any);
+  // Stripe webhook: card hold confirmed.
+  if (res.cardCents > 0) await S.confirmCardHold(`pi_${res.booking.id}`, res.cardCents);
   return res;
 }
 const row = (id: string) => h.db.booking.rows.find((b: any) => b.id === id);
@@ -129,7 +132,8 @@ describe('accept guards', () => {
     provider.failCapture = true;
     await expect(S.accept(CREATOR, booking.id)).rejects.toMatchObject({ statusCode: 402 });
     expect(row(booking.id).status).toBe('REQUESTED');
-    expect(ledger(booking.id)).toHaveLength(0);
+    // Only the card-hold memo line; no charge was recorded.
+    expect(ledger(booking.id).map((e: any) => e.idempotencyKey)).toEqual([`${booking.id}:card_hold`]);
   });
 });
 

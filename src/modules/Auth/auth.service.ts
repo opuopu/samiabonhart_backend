@@ -1,124 +1,430 @@
+import bcryptJs from 'bcryptjs';
+import crypto from 'crypto';
 import httpStatus from 'http-status';
+import jwt from 'jsonwebtoken';
 import config from '../../config';
 import AppError from '../../errors/AppError';
-
-import bcryptJs from 'bcryptjs';
+import { sendEmail } from '../../lib/email';
 import { prisma } from '../../lib/prisma';
-import { USER_ROLE } from '../User/user.utils';
-import { createToken, verifyToken } from './auth.utils';
+import {
+  CODE_MAX_ATTEMPTS,
+  CODE_PURPOSE,
+  CODE_RESEND_COOLDOWN_MS,
+  CODE_TTL_MS,
+  TCodePurpose,
+} from './auth.constant';
+import { TSocialIdentity, verifyAppleIdToken, verifyGoogleIdToken } from './auth.social';
+import { authDb } from './auth.store';
+import {
+  checkHandleRules,
+  codeMatches,
+  createAccessToken,
+  createRefreshJwt,
+  generateCode,
+  hashCode,
+  isAdult,
+  isPlaceholderHandle,
+  normalizeHandle,
+  parseDateOnly,
+  placeholderHandle,
+  sha256,
+  verifyToken,
+} from './auth.utils';
 
-export type TLoginUser = {
-  name?: string;
-  handle?: string;
+type TUser = {
+  id: string;
   email: string;
-  password?: string;
-  img?: string;
+  passwordHash: string | null;
+  handle: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  role: string;
+  emailVerifiedAt: Date | null;
+  birthday: Date | null;
+  acceptedTermsAt: Date | null;
+  termsVersion: string | null;
+  deletedAt: Date | null;
 };
 
-const loginUser = async (payload: TLoginUser) => {
-  // checking if the user exists
-  const user = await prisma.user.findUnique({
-    where: { email: payload.email.toLowerCase() },
-  });
+const hashPassword = (password: string) =>
+  bcryptJs.hash(password, Number(config.bcrypt_salt_rounds));
 
-  if (!user) {
-    throw new AppError(httpStatus.NOT_FOUND, 'This user is not found!');
-  }
-
-  // checking if the password is correct
-  if (!payload.password || !user.passwordHash) {
-    throw new AppError(httpStatus.BAD_REQUEST, 'Password is required!');
-  }
-
-  const isPasswordMatched = await bcryptJs.compare(
-    payload.password,
-    user.passwordHash,
-  );
-
-  if (!isPasswordMatched) {
-    throw new AppError(httpStatus.UNAUTHORIZED, 'Password Incorrect!');
-  }
-
-  const jwtPayload = {
-    email: user.email,
-    role: user.role,
-    id: user.id,
-  };
-
-  const accessToken = createToken(
-    jwtPayload,
-    config.jwt_access_secret as string,
-    config.jwt_access_expires_in as string,
-  );
-
-  const refreshToken = createToken(
-    jwtPayload,
-    config.jwt_refresh_secret as string,
-    config.jwt_refresh_expires_in as string,
-  );
-
+export const toPublicUser = (u: TUser) => {
+  const needsHandle = isPlaceholderHandle(u.handle);
   return {
-    accessToken,
-    refreshToken,
+    id: u.id,
+    email: u.email,
+    handle: needsHandle ? null : u.handle,
+    displayName: u.displayName,
+    avatarUrl: u.avatarUrl,
+    role: u.role,
+    emailVerified: !!u.emailVerifiedAt,
+    termsVersion: u.termsVersion,
+    acceptedTermsAt: u.acceptedTermsAt,
+    onboarding: {
+      needsHandle,
+      needsBirthday: !u.birthday,
+      needsTerms: !u.acceptedTermsAt,
+    },
   };
 };
 
-const refreshToken = async (token: string) => {
-  // checking if the given token is valid
-  const decoded = verifyToken(token, config.jwt_refresh_secret as string);
+// ---------------- Codes ----------------
 
-  const { email } = decoded;
+const CODE_SUBJECT: Record<TCodePurpose, string> = {
+  VERIFY_EMAIL: 'Your Makora verification code',
+  RESET_PASSWORD: 'Your Makora password reset code',
+};
 
-  // checking if the user exists
-  const user = await prisma.user.findUnique({
-    where: { email: email },
+const issueCode = async (email: string, purpose: TCodePurpose) => {
+  const latest = await authDb.authCode.findFirst({
+    where: { email, purpose, usedAt: null },
+    orderBy: { createdAt: 'desc' },
   });
-
-  if (!user) {
-    throw new AppError(httpStatus.NOT_FOUND, 'This user is not found!');
+  if (latest && Date.now() - latest.createdAt.getTime() < CODE_RESEND_COOLDOWN_MS) {
+    throw new AppError(httpStatus.TOO_MANY_REQUESTS, 'Please wait a minute before asking for a new code.');
   }
-
-  const jwtPayload = {
-    email: user.email,
-    role: user.role,
-  };
-
-  const accessToken = createToken(
-    jwtPayload,
-    config.jwt_access_secret as string,
-    config.jwt_access_expires_in as string,
-  );
-
-  return {
-    accessToken,
-  };
-};
-
-const registerUser = async (userData: TLoginUser) => {
-  // hashing password
-  const hashedPassword = await bcryptJs.hash(
-    userData.password as string,
-    Number(config.bcrypt_salt_rounds),
-  );
-
-  const user = await prisma.user.create({
+  // Only the newest code works.
+  await authDb.authCode.updateMany({
+    where: { email, purpose, usedAt: null },
+    data: { usedAt: new Date() },
+  });
+  const code = generateCode();
+  await authDb.authCode.create({
     data: {
-      displayName: userData.name || null,
-      handle:
-        (userData.handle || userData.email.split('@')[0].replace(/[^a-z0-9_.]/gi, '')).toLowerCase() +
-        (userData.handle ? '' : Math.random().toString(36).slice(2, 6)),
-      email: userData.email.toLowerCase(),
-      passwordHash: hashedPassword,
-      avatarUrl: userData.img,
-      role: USER_ROLE.client,
+      email,
+      purpose,
+      codeHash: hashCode(email, code),
+      expiresAt: new Date(Date.now() + CODE_TTL_MS),
     },
   });
+  await sendEmail({
+    to: email,
+    subject: CODE_SUBJECT[purpose],
+    text: `Your code is ${code}. It expires in ${CODE_TTL_MS / 60000} minutes. If you did not ask for it, ignore this email.`,
+  });
+};
 
+/** Checks a code and marks it used. Wrong guesses count toward the limit. */
+export const consumeCode = async (email: string, purpose: TCodePurpose, code: string) => {
+  const row = await authDb.authCode.findFirst({
+    where: { email, purpose, usedAt: null },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!row) throw new AppError(httpStatus.BAD_REQUEST, 'Code is invalid or expired.');
+  if (row.expiresAt.getTime() <= Date.now()) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Code has expired. Ask for a new one.');
+  }
+  if (row.attempts >= CODE_MAX_ATTEMPTS) {
+    throw new AppError(httpStatus.TOO_MANY_REQUESTS, 'Too many attempts. Ask for a new code.');
+  }
+  if (!codeMatches(email, code, row.codeHash)) {
+    await authDb.authCode.update({ where: { id: row.id }, data: { attempts: { increment: 1 } } });
+    throw new AppError(httpStatus.BAD_REQUEST, 'Code is invalid or expired.');
+  }
+  // Conditional update so the same code cannot be used twice in parallel.
+  const { count } = await authDb.authCode.updateMany({
+    where: { id: row.id, usedAt: null },
+    data: { usedAt: new Date() },
+  });
+  if (count !== 1) throw new AppError(httpStatus.BAD_REQUEST, 'Code is invalid or expired.');
+};
+
+// ---------------- Sessions ----------------
+
+const refreshExpiry = (token: string) => {
+  const decoded = jwt.decode(token) as { exp?: number } | null;
+  return new Date((decoded?.exp ?? Math.floor(Date.now() / 1000) + 30 * 86400) * 1000);
+};
+
+const issueSession = async (user: TUser, familyId: string = crypto.randomUUID()) => {
+  const jti = crypto.randomUUID();
+  const refreshToken = createRefreshJwt({ sub: user.id, jti, fam: familyId });
+  await authDb.refreshToken.create({
+    data: {
+      id: jti,
+      userId: user.id,
+      familyId,
+      tokenHash: sha256(refreshToken),
+      expiresAt: refreshExpiry(refreshToken),
+    },
+  });
+  const accessToken = createAccessToken({ id: user.id, email: user.email, role: user.role });
+  return { accessToken, refreshToken, user: toPublicUser(user) };
+};
+
+const unauthorized = () =>
+  new AppError(httpStatus.UNAUTHORIZED, 'Session expired. Please log in again.');
+
+const revokeFamily = (familyId: string) =>
+  authDb.refreshToken.updateMany({
+    where: { familyId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+
+const refreshSession = async (token: string | undefined) => {
+  if (!token) throw unauthorized();
+  let decoded;
+  try {
+    decoded = verifyToken(token, config.jwt_refresh_secret as string);
+  } catch {
+    throw unauthorized();
+  }
+  const { jti, fam, sub } = decoded as { jti?: string; fam?: string; sub?: string };
+  if (!jti || !fam || !sub) throw unauthorized();
+
+  const row = await authDb.refreshToken.findUnique({ where: { id: jti } });
+  if (!row || row.tokenHash !== sha256(token) || row.userId !== sub) throw unauthorized();
+  if (row.revokedAt) {
+    // A used token came back: someone may have stolen it. End the whole chain.
+    await revokeFamily(row.familyId);
+    throw unauthorized();
+  }
+  if (row.expiresAt.getTime() <= Date.now()) throw unauthorized();
+
+  const { count } = await authDb.refreshToken.updateMany({
+    where: { id: jti, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+  if (count !== 1) {
+    await revokeFamily(row.familyId);
+    throw unauthorized();
+  }
+
+  const user = (await prisma.user.findUnique({ where: { id: sub } })) as TUser | null;
+  if (!user || user.deletedAt) throw unauthorized();
+  return issueSession(user, row.familyId);
+};
+
+const logout = async (token: string | undefined) => {
+  if (!token) return;
+  const decoded = jwt.decode(token) as { jti?: string } | null;
+  if (!decoded?.jti) return;
+  const row = await authDb.refreshToken.findUnique({ where: { id: decoded.jti } });
+  if (row && row.tokenHash === sha256(token)) await revokeFamily(row.familyId);
+};
+
+// ---------------- Email + password ----------------
+
+const findByEmail = async (email: string) =>
+  (await prisma.user.findUnique({ where: { email: email.toLowerCase() } })) as TUser | null;
+
+const signUp = async ({ email, password }: { email: string; password: string }) => {
+  const normalized = email.toLowerCase();
+  const existing = await findByEmail(normalized);
+  if (existing && (existing.emailVerifiedAt || existing.deletedAt)) {
+    throw new AppError(httpStatus.CONFLICT, 'An account with this email already exists.');
+  }
+  const passwordHash = await hashPassword(password);
+  if (existing) {
+    await prisma.user.update({ where: { id: existing.id }, data: { passwordHash } });
+  } else {
+    await prisma.user.create({
+      data: { email: normalized, passwordHash, handle: placeholderHandle() },
+    });
+  }
+  await issueCode(normalized, CODE_PURPOSE.verifyEmail);
+  return { email: normalized };
+};
+
+const verifyEmail = async ({ email, code }: { email: string; code: string }) => {
+  const normalized = email.toLowerCase();
+  const user = await findByEmail(normalized);
+  if (!user || user.deletedAt) throw new AppError(httpStatus.BAD_REQUEST, 'Code is invalid or expired.');
+  await consumeCode(normalized, CODE_PURPOSE.verifyEmail, code);
+  const updated = (await prisma.user.update({
+    where: { id: user.id },
+    data: { emailVerifiedAt: user.emailVerifiedAt ?? new Date() },
+  })) as TUser;
+  return issueSession(updated);
+};
+
+const resendCode = async ({ email, purpose }: { email: string; purpose: TCodePurpose }) => {
+  const normalized = email.toLowerCase();
+  const user = await findByEmail(normalized);
+  // Same answer either way so the endpoint does not reveal who has an account.
+  if (!user || user.deletedAt) return;
+  if (purpose === CODE_PURPOSE.verifyEmail && user.emailVerifiedAt) return;
+  await issueCode(normalized, purpose);
+};
+
+const login = async ({ email, password }: { email: string; password: string }) => {
+  const user = await findByEmail(email);
+  const ok =
+    !!user && !user.deletedAt && !!user.passwordHash &&
+    (await bcryptJs.compare(password, user.passwordHash));
+  if (!user || !ok) throw new AppError(httpStatus.UNAUTHORIZED, 'Email or password is wrong.');
+  if (!user.emailVerifiedAt) {
+    throw new AppError(httpStatus.FORBIDDEN, 'Please verify your email first.');
+  }
+  return issueSession(user);
+};
+
+const forgotPassword = async ({ email }: { email: string }) =>
+  resendCode({ email, purpose: CODE_PURPOSE.resetPassword });
+
+const resetPassword = async ({
+  email,
+  code,
+  password,
+}: {
+  email: string;
+  code: string;
+  password: string;
+}) => {
+  const normalized = email.toLowerCase();
+  const user = await findByEmail(normalized);
+  if (!user || user.deletedAt) throw new AppError(httpStatus.BAD_REQUEST, 'Code is invalid or expired.');
+  await consumeCode(normalized, CODE_PURPOSE.resetPassword, code);
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordHash: await hashPassword(password),
+      emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+    },
+  });
+  // Log out every device.
+  await authDb.refreshToken.updateMany({
+    where: { userId: user.id, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+};
+
+// ---------------- Apple / Google ----------------
+
+const socialSignIn = async (provider: 'apple' | 'google', identity: TSocialIdentity) => {
+  const subField = provider === 'apple' ? 'appleSub' : 'googleSub';
+  let user = (await prisma.user.findUnique({
+    where: { [subField]: identity.sub } as { appleSub: string },
+  })) as TUser | null;
+  let isNew = false;
+
+  if (!user) {
+    if (!identity.email || !identity.emailVerified) {
+      throw new AppError(httpStatus.BAD_REQUEST, 'A verified email is needed to sign in.');
+    }
+    const byEmail = await findByEmail(identity.email);
+    if (byEmail) {
+      user = (await prisma.user.update({
+        where: { id: byEmail.id },
+        data: { [subField]: identity.sub, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() },
+      })) as TUser;
+    } else {
+      user = (await prisma.user.create({
+        data: {
+          email: identity.email,
+          handle: placeholderHandle(),
+          emailVerifiedAt: new Date(),
+          [subField]: identity.sub,
+        },
+      })) as TUser;
+      isNew = true;
+    }
+  }
+  if (user.deletedAt) throw new AppError(httpStatus.FORBIDDEN, 'This account was deleted.');
+  return { ...(await issueSession(user)), isNew };
+};
+
+const appleSignIn = async ({ idToken, nonce }: { idToken: string; nonce?: string }) =>
+  socialSignIn('apple', await verifyAppleIdToken(idToken, nonce));
+
+const googleSignIn = async ({ idToken }: { idToken: string }) =>
+  socialSignIn('google', await verifyGoogleIdToken(idToken));
+
+// ---------------- Profile basics ----------------
+
+const getUser = async (userId: string) => {
+  const user = (await prisma.user.findUnique({ where: { id: userId } })) as TUser | null;
+  if (!user || user.deletedAt) throw new AppError(httpStatus.NOT_FOUND, 'User not found.');
   return user;
 };
 
+const me = async (userId: string) => toPublicUser(await getUser(userId));
+
+const suggestHandles = async (base: string) => {
+  const stem = base.replace(/[^a-z0-9._]/g, '').replace(/^\.+|\.+$/g, '').slice(0, 15) || 'user';
+  const candidates = [
+    `${stem}_`,
+    `${stem}.co`,
+    ...Array.from({ length: 4 }, () => `${stem}${crypto.randomInt(10, 9999)}`),
+  ].filter((h) => checkHandleRules(h).ok);
+  const taken = (await prisma.user.findMany({
+    where: { handle: { in: candidates } },
+    select: { handle: true },
+  })) as { handle: string }[];
+  const takenSet = new Set(taken.map((t) => t.handle));
+  return candidates.filter((h) => !takenSet.has(h)).slice(0, 3);
+};
+
+const checkHandle = async (raw: string, userId?: string) => {
+  const handle = normalizeHandle(raw);
+  const rules = checkHandleRules(handle);
+  if (!rules.ok) return { handle, available: false, reason: rules.reason, suggestions: [] as string[] };
+  const owner = (await prisma.user.findUnique({ where: { handle } })) as TUser | null;
+  if (owner && owner.id !== userId) {
+    return { handle, available: false, reason: 'This handle is taken.', suggestions: await suggestHandles(handle) };
+  }
+  return { handle, available: true, reason: null, suggestions: [] as string[] };
+};
+
+const setHandle = async (userId: string, raw: string) => {
+  const result = await checkHandle(raw, userId);
+  if (!result.available) {
+    const status = result.reason === 'This handle is taken.' ? httpStatus.CONFLICT : httpStatus.BAD_REQUEST;
+    throw new AppError(status, result.reason as string);
+  }
+  await getUser(userId);
+  const user = (await prisma.user.update({ where: { id: userId }, data: { handle: result.handle } })) as TUser;
+  return toPublicUser(user);
+};
+
+const setRole = async (userId: string, role: 'CLIENT' | 'CREATOR' | 'BOTH') => {
+  const current = await getUser(userId);
+  if (current.role === 'ADMIN') throw new AppError(httpStatus.FORBIDDEN, 'Admin role cannot be changed here.');
+  const user = (await prisma.user.update({ where: { id: userId }, data: { role } })) as TUser;
+  return toPublicUser(user);
+};
+
+const setBirthday = async (userId: string, birthday: string) => {
+  const date = parseDateOnly(birthday);
+  if (!date || date.getTime() > Date.now()) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Enter a valid date of birth.');
+  }
+  if (!isAdult(date)) {
+    throw new AppError(httpStatus.FORBIDDEN, 'You must be 18 or older to use Makora.');
+  }
+  const current = await getUser(userId);
+  if (current.birthday && current.birthday.getTime() !== date.getTime()) {
+    throw new AppError(httpStatus.CONFLICT, 'Date of birth is already set. Contact support to change it.');
+  }
+  const user = (await prisma.user.update({ where: { id: userId }, data: { birthday: date } })) as TUser;
+  return toPublicUser(user);
+};
+
+const acceptTerms = async (userId: string, termsVersion: string) => {
+  await getUser(userId);
+  const user = (await prisma.user.update({
+    where: { id: userId },
+    data: { termsVersion, acceptedTermsAt: new Date() },
+  })) as TUser;
+  return toPublicUser(user);
+};
+
 export const AuthServices = {
-  loginUser,
-  refreshToken,
-  registerUser,
+  signUp,
+  verifyEmail,
+  resendCode,
+  login,
+  forgotPassword,
+  resetPassword,
+  appleSignIn,
+  googleSignIn,
+  refreshSession,
+  logout,
+  me,
+  checkHandle,
+  setHandle,
+  setRole,
+  setBirthday,
+  acceptTerms,
 };

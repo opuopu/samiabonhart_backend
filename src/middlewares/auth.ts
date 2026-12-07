@@ -1,46 +1,63 @@
-import { USER_ROLE } from './../modules/User/user.utils';
 import { NextFunction, Request, Response } from 'express';
 import httpStatus from 'http-status';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import config from '../config';
 import AppError from '../errors/AppError';
-import catchAsync from '../utils/catchAsync';
 import { prisma } from '../lib/prisma';
+import catchAsync from '../utils/catchAsync';
+import { USER_ROLE } from './../modules/User/user.utils';
 
-const auth = (...requiredRoles: (typeof USER_ROLE)[keyof typeof USER_ROLE][]) => {
-  return catchAsync(async (req: Request, res: Response, next: NextFunction) => {
-    const token = req.headers.authorization;
+type TRole = (typeof USER_ROLE)[keyof typeof USER_ROLE];
 
-    // checking if the token is missing
-    if (!token) {
-      throw new AppError(httpStatus.UNAUTHORIZED, 'You are not authorized!');
+const readBearer = (req: Request): string | null => {
+  const header = req.headers.authorization;
+  if (!header) return null;
+  return header.startsWith('Bearer ') ? header.slice(7).trim() : header.trim();
+};
+
+/** Verifies the access token and loads the user. Returns null when there is no usable token. */
+const resolveUser = async (token: string) => {
+  let decoded: JwtPayload;
+  try {
+    decoded = jwt.verify(token, config.jwt_access_secret as string) as JwtPayload;
+  } catch {
+    return null;
+  }
+  if (!decoded.id) return null;
+  const user = await prisma.user.findUnique({
+    where: { id: decoded.id as string },
+    select: { id: true, email: true, role: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt) return null;
+  return { id: user.id, email: user.email, role: user.role as string };
+};
+
+/** BOTH covers CLIENT and CREATOR routes. */
+const hasRole = (role: string, required: TRole[]) =>
+  required.length === 0 ||
+  required.includes(role as TRole) ||
+  (role === USER_ROLE.both &&
+    (required.includes(USER_ROLE.client) || required.includes(USER_ROLE.creator)));
+
+/** Require a logged-in user. With roles given, the user must have one of them. */
+const auth = (...requiredRoles: TRole[]) =>
+  catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+    const token = readBearer(req);
+    const user = token ? await resolveUser(token) : null;
+    if (!user) throw new AppError(httpStatus.UNAUTHORIZED, 'You are not authorized!');
+    if (!hasRole(user.role, requiredRoles)) {
+      throw new AppError(httpStatus.FORBIDDEN, 'You do not have access to this.');
     }
-
-    // checking if the given token is valid
-    const decoded = jwt.verify(
-      token,
-      config.jwt_access_secret as string,
-    ) as JwtPayload;
-
-    const { role, email } = decoded;
-
-    // checking if the user is exist
-    const user = await prisma.user.findUnique({ where: { email } });
-
-    if (!user) {
-      throw new AppError(httpStatus.NOT_FOUND, 'This user is not found !');
-    }
-
-    if (requiredRoles && !requiredRoles.includes(role)) {
-      throw new AppError(
-        httpStatus.UNAUTHORIZED,
-        'You are not authorized!',
-      );
-    }
-
-    req.user = decoded as JwtPayload & { role: string };
+    req.user = user;
     next();
   });
-};
+
+/** Sets req.user when a valid token is sent; otherwise continues as a guest. */
+export const optionalAuth = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
+  const token = readBearer(req);
+  const user = token ? await resolveUser(token) : null;
+  if (user) req.user = user;
+  next();
+});
 
 export default auth;

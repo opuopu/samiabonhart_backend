@@ -2,6 +2,7 @@ import { Server } from 'http';
 import app from './app';
 import config from './config';
 import { prisma } from './lib/prisma';
+import { initRealtime } from './realtime';
 
 let server: Server;
 
@@ -14,6 +15,7 @@ async function main() {
     server = app.listen(config.port, () => {
       console.log(`🚀 Server is listening on port ${config.port}`);
     });
+    initRealtime(server);
   } catch (err) {
     console.error('❌ Failed to start server:', err);
     await prisma.$disconnect();

@@ -1,0 +1,257 @@
+import { Prisma } from '../../../generated/prisma/client';
+import AppError from '../../errors/AppError';
+import { getBusinessRule } from '../../lib/businessRules';
+import { prisma } from '../../lib/prisma';
+import { isPlus } from '../../lib/plus';
+import {
+  MILES_TO_METERS,
+  DEFAULT_PAGE_LIMIT,
+  MIN_FEATURED_RATING,
+  UpgradeRequiredError,
+} from './discovery.constant';
+import { CreatorsQuery } from './discovery.validation';
+
+type Row = {
+  id: string;
+  displayName: string;
+  handle: string;
+  avatarUrl: string | null;
+  skills: string[];
+  distanceM: number;
+  ratingAvg: number | null;
+  ratingCount: number;
+  online: boolean;
+  featured: boolean;
+  fromPriceCents: number | null;
+  total: bigint | number;
+};
+
+export type Teaser = {
+  locked: true;
+  blurredPhoto: true;
+  role: string;
+  distanceMi: number;
+};
+
+const toMi = (m: number) => m / MILES_TO_METERS;
+/** Distance shown to the app: whole miles, never below 1. */
+const roundMi = (m: number) => Math.max(1, Math.round(toMi(m)));
+
+export function haversineMi(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const r = (d: number) => (d * Math.PI) / 180;
+  const h =
+    Math.sin(r(bLat - aLat) / 2) ** 2 +
+    Math.cos(r(aLat)) * Math.cos(r(bLat)) * Math.sin(r(bLng - aLng) / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+}
+
+async function getLimits(userId: string) {
+  const [plus, free, plusMax] = await Promise.all([
+    isPlus(userId),
+    getBusinessRule<number>('FREE_MAX_RADIUS_MI'),
+    getBusinessRule<number>('PLUS_MAX_RADIUS_MI'),
+  ]);
+  return { plus, free, plusMax };
+}
+
+async function getTeaserMax(): Promise<number> {
+  return getBusinessRule<number>('TEASER_MAX_COUNT');
+}
+
+/**
+ * A search centre far from the user's saved home point counts as "another city".
+ * Free users get 402 for it. Plus users may look anywhere.
+ */
+async function assertCentreAllowed(
+  userId: string,
+  plus: boolean,
+  free: number,
+  lat: number,
+  lng: number,
+) {
+  if (plus) return;
+  const me = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { lat: true, lng: true },
+  });
+  if (me?.lat == null || me?.lng == null) return;
+  if (haversineMi(me.lat, me.lng, lat, lng) > free) throw new UpgradeRequiredError();
+}
+
+function filters(q: CreatorsQuery, viewerId: string, text?: string): Prisma.Sql[] {
+  const f: Prisma.Sql[] = [
+    Prisma.sql`cp."status" = 'APPROVED'`,
+    Prisma.sql`cp."idStatus" = 'VERIFIED'`,
+    Prisma.sql`u."deletedAt" IS NULL`,
+    Prisma.sql`u."id" <> ${viewerId}`,
+    Prisma.sql`NOT EXISTS (SELECT 1 FROM "blocks" b WHERE (b."blockerId" = ${viewerId} AND b."blockedId" = u."id") OR (b."blockerId" = u."id" AND b."blockedId" = ${viewerId}))`,
+  ];
+  if (q.mode)
+    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND o."mode" = ${q.mode}::"Mode")`);
+  if (q.minPriceCents != null)
+    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND o."priceCents" >= ${q.minPriceCents})`);
+  if (q.maxPriceCents != null)
+    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND o."priceCents" <= ${q.maxPriceCents})`);
+  if (q.availableNow) f.push(Prisma.sql`cp."online" = true`);
+  if (q.minRating != null)
+    f.push(Prisma.sql`cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${q.minRating}`);
+  if (text) {
+    const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    f.push(
+      Prisma.sql`(u."displayName" ILIKE ${like} OR u."handle" ILIKE ${like} OR cp."displayName" ILIKE ${like} OR EXISTS (SELECT 1 FROM unnest(cp."skills") s WHERE s ILIKE ${like}))`,
+    );
+  }
+  return f;
+}
+
+function ring(
+  q: CreatorsQuery,
+  viewerId: string,
+  minM: number,
+  maxM: number,
+  limit: number,
+  text?: string,
+): Promise<Row[]> {
+  const where = Prisma.join(filters(q, viewerId, text), ' AND ');
+  const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
+  return prisma.$queryRaw<Row[]>(Prisma.sql`
+    SELECT u."id", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl",
+      cp."skills", ST_Distance(u."location", ${point}) AS "distanceM",
+      CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
+      cp."ratingCount", cp."online",
+      (cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${MIN_FEATURED_RATING}
+        AND EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND s."status" IN ('TRIAL','ACTIVE','GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > now()))) AS "featured",
+      (SELECT MIN(o."priceCents") FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active") AS "fromPriceCents",
+      COUNT(*) OVER() AS "total"
+    FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id"
+    WHERE u."location" IS NOT NULL
+      AND ST_DWithin(u."location", ${point}, ${maxM})
+      AND ST_Distance(u."location", ${point}) > ${minM}
+      AND ${where}
+    ORDER BY "featured" DESC, "distanceM" ASC
+    LIMIT ${limit}`);
+}
+
+function toCreator(r: Row) {
+  return {
+    id: r.id,
+    name: r.displayName,
+    handle: r.handle,
+    photoUrl: r.avatarUrl,
+    skills: r.skills,
+    distanceMi: roundMi(r.distanceM),
+    rating: r.ratingAvg == null ? null : Math.round(r.ratingAvg * 10) / 10,
+    ratingCount: r.ratingCount,
+    availableNow: r.online,
+    fromPriceCents: r.fromPriceCents,
+    featured: r.featured, // app shows the "Featured" label
+  };
+}
+
+/** Teaser: no id, name, photo or handle. Only role, rounded distance and a blur flag. */
+export function toTeaser(r: Row): Teaser {
+  return {
+    locked: true,
+    blurredPhoto: true,
+    role: r.skills?.[0] ?? 'Creator',
+    distanceMi: roundMi(r.distanceM),
+  };
+}
+
+async function run(userId: string, q: CreatorsQuery, text?: string) {
+  const { plus, free, plusMax } = await getLimits(userId);
+  await assertCentreAllowed(userId, plus, free, q.lat, q.lng);
+
+  const cap = plus ? plusMax : free;
+  const radius = Math.min(q.radiusMi ?? free, cap);
+  const limit = q.limit ?? DEFAULT_PAGE_LIMIT;
+
+  const rows = await ring(q, userId, -1, radius * MILES_TO_METERS, limit, text);
+  const result: {
+    creators: ReturnType<typeof toCreator>[];
+    teasers: Teaser[];
+    teaserCount: number;
+    radiusMi: number;
+    plus: boolean;
+  } = { creators: rows.map(toCreator), teasers: [], teaserCount: 0, radiusMi: radius, plus };
+
+  if (!plus) {
+    const teaserMax = await getTeaserMax();
+    const locked = await ring(q, userId, free * MILES_TO_METERS, plusMax * MILES_TO_METERS, teaserMax, text);
+    result.teasers = locked.map(toTeaser);
+    result.teaserCount = locked.length ? Number(locked[0].total) : 0;
+  }
+  return result;
+}
+
+const creators = (userId: string, q: CreatorsQuery) => run(userId, q);
+const search = (userId: string, q: CreatorsQuery & { q: string }) => run(userId, q, q.q);
+
+/** Full creator profile. Free users: 402 when the creator is beyond the free radius. */
+async function getCreator(viewerId: string, creatorUserId: string) {
+  const [plus, free] = await Promise.all([isPlus(viewerId), getBusinessRule<number>('FREE_MAX_RADIUS_MI')]);
+
+  const blocked = await prisma.block.findFirst({
+    where: {
+      OR: [
+        { blockerId: viewerId, blockedId: creatorUserId },
+        { blockerId: creatorUserId, blockedId: viewerId },
+      ],
+    },
+    select: { blockerId: true },
+  });
+  const user = blocked
+    ? null
+    : await prisma.user.findFirst({
+        where: {
+          id: creatorUserId,
+          deletedAt: null,
+          creator: { is: { status: 'APPROVED', idStatus: 'VERIFIED' } },
+        },
+        select: {
+          id: true, handle: true, displayName: true, avatarUrl: true, lat: true, lng: true,
+          creator: {
+            select: {
+              displayName: true, bio: true, city: true, skills: true, level: true, online: true,
+              ratingSum: true, ratingCount: true, completedCount: true, trusted: true,
+              offers: {
+                where: { active: true },
+                select: { id: true, title: true, mode: true, durationMin: true, priceCents: true, currency: true },
+              },
+            },
+          },
+        },
+      });
+  if (!user || !user.creator) throw new AppError(404, 'Creator not found');
+
+  if (!plus && viewerId !== user.id) {
+    const me = await prisma.user.findUnique({ where: { id: viewerId }, select: { lat: true, lng: true } });
+    if (me?.lat != null && me?.lng != null && user.lat != null && user.lng != null) {
+      if (haversineMi(me.lat, me.lng, user.lat, user.lng) > free) throw new UpgradeRequiredError();
+    }
+  }
+
+  const c = user.creator;
+  return {
+    id: user.id,
+    name: c.displayName,
+    handle: user.handle,
+    photoUrl: user.avatarUrl,
+    bio: c.bio,
+    city: c.city,
+    skills: c.skills,
+    level: c.level,
+    availableNow: c.online,
+    rating: c.ratingCount > 0 ? Math.round((c.ratingSum / c.ratingCount) * 10) / 10 : null,
+    ratingCount: c.ratingCount,
+    completedCount: c.completedCount,
+    trusted: c.trusted,
+    offers: c.offers,
+  };
+}
+
+async function listCities() {
+  return prisma.city.findMany({ where: { active: true }, orderBy: { name: 'asc' } });
+}
+
+export const DiscoveryService = { creators, search, getCreator, listCities };

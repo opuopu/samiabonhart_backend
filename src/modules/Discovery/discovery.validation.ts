@@ -1,0 +1,27 @@
+import { z } from 'zod';
+
+const num = (min: number, max: number) =>
+  z.coerce.number().min(min).max(max);
+
+const bool = z
+  .enum(['true', 'false'])
+  .transform((v) => v === 'true');
+
+export const creatorsQuerySchema = z.object({
+  lat: num(-90, 90),
+  lng: num(-180, 180),
+  radiusMi: num(1, 1000).optional(),
+  mode: z.enum(['FORME', 'WITHME', 'TEACH']).optional(),
+  minPriceCents: z.coerce.number().int().min(0).optional(),
+  maxPriceCents: z.coerce.number().int().min(0).optional(),
+  availableNow: bool.optional(),
+  minRating: num(0, 5).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const searchQuerySchema = creatorsQuerySchema.extend({
+  q: z.string().trim().min(1).max(80),
+});
+
+export type CreatorsQuery = z.infer<typeof creatorsQuerySchema>;
+export type SearchQuery = z.infer<typeof searchQuerySchema>;

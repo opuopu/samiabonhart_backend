@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { TRANSITIONS } from '../../src/modules/Booking/booking.constant';
+import { assertTransition, canTransition } from '../../src/modules/Booking/booking.machine';
+
+// Expected table written out from BOOK-03 / data-model.md, independent of the code.
+const ALLOWED = new Set([
+  'REQUESTED>ACCEPTED',
+  'REQUESTED>DECLINED',
+  'REQUESTED>EXPIRED',
+  'REQUESTED>CANCELLED_BY_CLIENT',
+  'ACCEPTED>ON_THE_WAY',
+  'ACCEPTED>STARTED',
+  'ACCEPTED>CANCELLED_BY_CLIENT',
+  'ACCEPTED>CANCELLED_BY_CREATOR',
+  'ON_THE_WAY>STARTED',
+  'ON_THE_WAY>CANCELLED_BY_CLIENT',
+  'ON_THE_WAY>CANCELLED_BY_CREATOR',
+  'STARTED>DELIVERED',
+  'STARTED>DISPUTED',
+  'DELIVERED>RELEASED',
+  'DELIVERED>DISPUTED',
+  'DISPUTED>RELEASED',
+  'DISPUTED>REFUNDED',
+]);
+
+const STATUSES = Object.keys(TRANSITIONS) as (keyof typeof TRANSITIONS)[];
+
+describe('booking status machine', () => {
+  it('covers all 12 statuses', () => {
+    expect(STATUSES).toHaveLength(12);
+  });
+
+  for (const from of STATUSES) {
+    for (const to of STATUSES) {
+      const allowed = ALLOWED.has(`${from}>${to}`);
+      it(`${from} -> ${to} is ${allowed ? 'allowed' : 'denied'}`, () => {
+        expect(canTransition(from, to)).toBe(allowed);
+        if (allowed) expect(() => assertTransition(from, to)).not.toThrow();
+        else expect(() => assertTransition(from, to)).toThrow(/cannot move/);
+      });
+    }
+  }
+
+  it('terminal statuses have no exits', () => {
+    for (const s of ['RELEASED', 'DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'REFUNDED'] as const) {
+      expect(TRANSITIONS[s]).toEqual([]);
+    }
+  });
+});

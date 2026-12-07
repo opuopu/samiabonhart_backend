@@ -1,0 +1,134 @@
+import Stripe from 'stripe';
+
+/** PAY-01: payment provider abstraction. Stripe Connect Express, separate charges and transfers. */
+export interface PaymentProvider {
+  createPaymentIntent(input: {
+    bookingId: string;
+    amountCents: number;
+    currency: string;
+    idempotencyKey: string;
+  }): Promise<{ id: string; clientSecret: string | null }>;
+  capture(paymentIntentId: string, idempotencyKey: string): Promise<void>;
+  cancel(paymentIntentId: string, idempotencyKey: string): Promise<void>;
+  refund(input: { paymentIntentId: string; amountCents: number; idempotencyKey: string }): Promise<{ id: string }>;
+  transfer(input: {
+    destination: string;
+    amountCents: number;
+    currency: string;
+    transferGroup: string;
+    idempotencyKey: string;
+  }): Promise<{ id: string }>;
+  createConnectAccount(input: { email: string; userId: string }): Promise<{ id: string }>;
+  onboardingLink(accountId: string): Promise<string>;
+  /** Verify the Stripe-Signature header and parse the event. Throws on a bad signature. */
+  constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event;
+}
+
+export class StripeProvider implements PaymentProvider {
+  private stripe: Stripe;
+
+  constructor(
+    secretKey: string,
+    private webhookSecret: string,
+    private connectWebhookSecret: string | undefined,
+    private returnUrl: string,
+    private refreshUrl: string,
+  ) {
+    this.stripe = new Stripe(secretKey);
+  }
+
+  async createPaymentIntent(input: { bookingId: string; amountCents: number; currency: string; idempotencyKey: string }) {
+    const pi = await this.stripe.paymentIntents.create(
+      {
+        amount: input.amountCents,
+        currency: input.currency,
+        capture_method: 'manual',
+        transfer_group: input.bookingId,
+        metadata: { bookingId: input.bookingId },
+        automatic_payment_methods: { enabled: true },
+      },
+      { idempotencyKey: input.idempotencyKey },
+    );
+    return { id: pi.id, clientSecret: pi.client_secret };
+  }
+
+  async capture(paymentIntentId: string, idempotencyKey: string) {
+    await this.stripe.paymentIntents.capture(paymentIntentId, {}, { idempotencyKey });
+  }
+
+  async cancel(paymentIntentId: string, idempotencyKey: string) {
+    await this.stripe.paymentIntents.cancel(paymentIntentId, {}, { idempotencyKey });
+  }
+
+  async refund(input: { paymentIntentId: string; amountCents: number; idempotencyKey: string }) {
+    const r = await this.stripe.refunds.create(
+      { payment_intent: input.paymentIntentId, amount: input.amountCents },
+      { idempotencyKey: input.idempotencyKey },
+    );
+    return { id: r.id };
+  }
+
+  async transfer(input: { destination: string; amountCents: number; currency: string; transferGroup: string; idempotencyKey: string }) {
+    const t = await this.stripe.transfers.create(
+      {
+        amount: input.amountCents,
+        currency: input.currency,
+        destination: input.destination,
+        transfer_group: input.transferGroup,
+      },
+      { idempotencyKey: input.idempotencyKey },
+    );
+    return { id: t.id };
+  }
+
+  async createConnectAccount(input: { email: string; userId: string }) {
+    const a = await this.stripe.accounts.create(
+      { type: 'express', email: input.email, metadata: { userId: input.userId } },
+      { idempotencyKey: `acct:${input.userId}` },
+    );
+    return { id: a.id };
+  }
+
+  async onboardingLink(accountId: string) {
+    const link = await this.stripe.accountLinks.create({
+      account: accountId,
+      type: 'account_onboarding',
+      return_url: this.returnUrl,
+      refresh_url: this.refreshUrl,
+    });
+    return link.url;
+  }
+
+  constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event {
+    try {
+      return this.stripe.webhooks.constructEvent(rawBody, signature, this.webhookSecret);
+    } catch (err) {
+      // Connect events (account.updated, payout.*) may be signed with a second endpoint secret.
+      if (!this.connectWebhookSecret) throw err;
+      return this.stripe.webhooks.constructEvent(rawBody, signature, this.connectWebhookSecret);
+    }
+  }
+}
+
+let provider: PaymentProvider | null = null;
+
+export function getPaymentProvider(): PaymentProvider {
+  if (!provider) {
+    const key = process.env.STRIPE_SECRET_KEY;
+    const whsec = process.env.STRIPE_WEBHOOK_SECRET;
+    if (!key || !whsec) throw new Error('STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET must be set');
+    provider = new StripeProvider(
+      key,
+      whsec,
+      process.env.STRIPE_CONNECT_WEBHOOK_SECRET || undefined,
+      process.env.STRIPE_CONNECT_RETURN_URL || 'makora://payouts/done',
+      process.env.STRIPE_CONNECT_REFRESH_URL || 'makora://payouts/retry',
+    );
+  }
+  return provider;
+}
+
+/** Swap the provider (tests use a fake; never real Stripe calls). */
+export function setPaymentProvider(p: PaymentProvider | null): void {
+  provider = p;
+}

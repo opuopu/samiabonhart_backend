@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { AuthRoutes } from '../modules/Auth/auth.route';
 import { UserRoutes } from '../modules/User/user.route';
+import { BookingRoutes } from '../modules/Booking/booking.route';
+import { PaymentRoutes } from '../modules/Payment/payment.route';
+import { CreditRoutes } from '../modules/Credit/credit.route';
 import { DiscoveryRoutes } from '../modules/Discovery/discovery.route';
 import { PlacesRoutes } from '../modules/Places/places.route';
 import { ProfileViewRoutes } from '../modules/ProfileView/profileView.route';
@@ -41,6 +44,9 @@ const moduleRoutes: TModuleRoutes[] = [
     path: '/users',
     route: UserRoutes,
   },
+  { path: '/bookings', route: BookingRoutes },
+  { path: '/payments', route: PaymentRoutes },
+  { path: '/credits', route: CreditRoutes },
   { path: '/', route: DiscoveryRoutes },
   { path: '/places', route: PlacesRoutes },
   { path: '/profile-views', route: ProfileViewRoutes },

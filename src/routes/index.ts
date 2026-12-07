@@ -21,6 +21,9 @@ import { DeviceRoutes } from '../modules/Device/device.route';
 import { VerificationRoutes } from '../modules/Verification/verification.route';
 import { CreatorSetupRoutes } from '../modules/CreatorSetup/creatorSetup.route';
 import { PlusRoutes } from '../modules/Plus/plus.route';
+import { MeetupRoutes } from '../modules/Meetup/meetup.route';
+import { WorkshopRoutes } from '../modules/Workshop/workshop.route';
+import { InviteRoutes } from '../modules/Invite/invite.route';
 
 type TModuleRoutes = {
   path: string;
@@ -58,6 +61,9 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/verification', route: VerificationRoutes },
   { path: '/creator', route: CreatorSetupRoutes },
   { path: '/plus', route: PlusRoutes },
+  { path: '/meetups', route: MeetupRoutes },
+  { path: '/workshops', route: WorkshopRoutes },
+  { path: '/invites', route: InviteRoutes },
 ];
 
 moduleRoutes.forEach((route) => router.use(route.path, route.route));

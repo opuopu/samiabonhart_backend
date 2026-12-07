@@ -30,3 +30,7 @@ export const BUSINESS_RULE_DEFAULTS: Record<string, { value: unknown; note: stri
 // Added by the safety/admin work (T-026..T-028).
 BUSINESS_RULE_DEFAULTS.TRUSTED_MAX_CANCEL_RATE = { value: 0.05, note: 'Trusted badge: max share of cancelled bookings' };
 BUSINESS_RULE_DEFAULTS.STRIKE_LADDER = { value: ['WARNING', 'TRUSTED_LOSS', 'REMOVAL'], note: 'Strike steps in order: warn, lose Trusted + meetup access, remove account' };
+
+// Added by the community work (T-025).
+BUSINESS_RULE_DEFAULTS.INVITE_CREDIT_CENTS = { value: 500, note: 'Makora credit (cents) given to the inviter and the new user when an invite code is redeemed' };
+BUSINESS_RULE_DEFAULTS.INVITE_NEW_USER_DAYS = { value: 7, note: 'An invite code can be redeemed only by an account younger than this many days' };

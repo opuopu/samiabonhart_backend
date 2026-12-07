@@ -3,6 +3,7 @@ import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
+import { onceForEvent } from '../../lib/webhookEvent';
 import {
   FAIL_REASONS,
   PERSONA_EVENT_MAP,
@@ -107,7 +108,7 @@ const getStatus = async (userId: string) => {
 
 type TWebhookResult = 'updated' | 'duplicate' | 'ignored';
 
-/** Handles a Persona webhook. Throws 401 on a bad signature. Idempotent on the event id. */
+/** Handles a Persona webhook. Throws 401 on a bad signature. Each event id runs once (WebhookEvent). */
 const handleWebhook = async (
   rawBody: Buffer | undefined,
   signature: string | undefined,
@@ -137,6 +138,16 @@ const handleWebhook = async (
   const inquiryId = inquiry?.id;
   if (!eventId || !inquiryId) return 'ignored';
 
+  const out = await onceForEvent('persona', eventId, () => applyPersonaEvent(eventId, eventName, inquiry));
+  return out.duplicate ? 'duplicate' : out.result;
+};
+
+const applyPersonaEvent = async (
+  eventId: string,
+  eventName: string | undefined,
+  inquiry: { id?: string; attributes?: { status?: string } } | undefined,
+): Promise<TWebhookResult> => {
+  const inquiryId = inquiry?.id as string;
   const incoming = mapPersonaStatus(inquiry?.attributes?.status, eventName);
   if (!incoming) return 'ignored';
 

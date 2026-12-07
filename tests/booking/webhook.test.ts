@@ -82,6 +82,31 @@ describe('webhook idempotency', () => {
     expect(h.db.creatorProfile.rows[0].payoutReady).toBe(true);
   });
 
+  it('replay is stopped by WebhookEvent before any handler work', async () => {
+    await h.db.creatorProfile.create({ data: { id: 'cp1', userId: 'u1', payoutAccountRef: 'acct_9', payoutReady: false } });
+    const evt = event('account.updated', { id: 'acct_9', object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true }) as any;
+    expect(await handleStripeEvent(evt)).toBe(true);
+    // Account flips back; replaying the old "ready" event must not flip it again.
+    h.db.creatorProfile.rows[0].payoutReady = false;
+    expect(await handleStripeEvent(evt)).toBe(false);
+    expect(h.db.creatorProfile.rows[0].payoutReady).toBe(false);
+    expect(h.db.webhookEvent.rows).toEqual([expect.objectContaining({ provider: 'stripe', id: evt.id })]);
+  });
+
+  it('a handler error frees the event id so the provider retry runs', async () => {
+    await h.db.booking.create({ data: { id: 'b1', clientId: 'c1', status: 'DELIVERED', paymentIntentId: 'pi_1' } });
+    const evt = event('charge.dispute.created', { id: 'dp_1', object: 'dispute', amount: 6000, currency: 'usd', payment_intent: 'pi_1' }) as any;
+    const realTx = h.db.$transaction;
+    h.db.$transaction = async () => {
+      throw new Error('db down');
+    };
+    await expect(handleStripeEvent(evt)).rejects.toThrow('db down');
+    expect(h.db.webhookEvent.rows).toHaveLength(0);
+    h.db.$transaction = realTx;
+    expect(await handleStripeEvent(evt)).toBe(true);
+    expect(h.db.booking.rows[0].status).toBe('DISPUTED');
+  });
+
   it('payout.paid writes one PAYOUT line per event', async () => {
     await h.db.creatorProfile.create({ data: { id: 'cp1', userId: 'u1', payoutAccountRef: 'acct_9' } });
     const evt = event('payout.paid', { id: 'po_1', object: 'payout', amount: 5400, currency: 'usd' }, { account: 'acct_9' }) as any;

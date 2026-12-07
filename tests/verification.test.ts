@@ -120,6 +120,18 @@ describe('POST /verification/webhook', () => {
     const res = await post(body, sign(body));
     expect(res.body.data.result).toBe('duplicate');
     expect(fakePrisma.idVerification.rows[0].updatedAt).toEqual(before.updatedAt);
+    expect(fakePrisma.webhookEvent.rows).toEqual([expect.objectContaining({ provider: 'persona', id: 'evt_1' })]);
+  });
+
+  it('an old event replayed after a newer one is skipped (WebhookEvent)', async () => {
+    const pending = event('evt_1', 'completed');
+    const approved = event('evt_2', 'approved');
+    await post(pending, sign(pending));
+    await post(approved, sign(approved));
+    const res = await post(pending, sign(pending));
+    expect(res.body.data.result).toBe('duplicate');
+    expect(fakePrisma.idVerification.rows[0]).toMatchObject({ status: 'APPROVED', lastEventId: 'evt_2' });
+    expect(fakePrisma.webhookEvent.rows).toHaveLength(2);
   });
 
   it('declined -> NEEDS_RETRY for the app with a reason', async () => {

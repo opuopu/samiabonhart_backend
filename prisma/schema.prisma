@@ -157,6 +157,7 @@ model User {
   emailVerifiedAt   DateTime?
   birthday          DateTime?                             @db.Date
   handle            String                                @unique
+  handleSetAt       DateTime?
   displayName       String?
   avatarUrl         String?
   role              UserRole                              @default(CLIENT)
@@ -200,6 +201,10 @@ model User {
   meetupChat      MeetupChatMessage[]
   workshopsHosted Workshop[]
   emptyStateSeen  EmptyStateSeen?
+  refreshTokens   RefreshToken[]
+  reviewsWritten  Review[]            @relation("ReviewAuthor")
+  reviewsReceived Review[]            @relation("ReviewSubject")
+  conversations   Conversation[]      @relation("ConversationClient")
 
   @@index([location], type: Gist)
   @@index([role])
@@ -214,6 +219,8 @@ model CreatorProfile {
   bio              String        @default("")
   city             String?
   skills           String[]
+  languages        String[]
+  gear             String[]
   level            String?
   goals            Goal[]
   status           CreatorStatus @default(DRAFT)
@@ -233,22 +240,24 @@ model CreatorProfile {
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
-  offers    Offer[]
-  portfolio PortfolioItem[]
-  bookings  Booking[]
-  favorited Favorite[]
+  offers        Offer[]
+  portfolio     PortfolioItem[]
+  bookings      Booking[]
+  favorited     Favorite[]
+  conversations Conversation[]
 
   @@index([status, idStatus])
   @@map("creator_profiles")
 }
 
 model Device {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  pushToken String   @unique
-  platform  String
-  createdAt DateTime @default(now())
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pushToken  String   @unique
+  platform   String
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
 
   @@index([userId])
   @@map("devices")
@@ -280,6 +289,37 @@ model IdVerification {
 
   @@index([userId])
   @@map("id_verifications")
+}
+
+/// One-time email code (VERIFY_EMAIL, RESET_PASSWORD). Only the hash is stored.
+model AuthCode {
+  id        String    @id @default(uuid())
+  email     String
+  purpose   String
+  codeHash  String
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([email, purpose])
+  @@map("auth_codes")
+}
+
+/// Refresh token rotation. id = JWT jti; a reused token revokes its whole family.
+model RefreshToken {
+  id        String    @id
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyId  String
+  tokenHash String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
 }
 
 // ==================== CREATOR ====================
@@ -340,7 +380,10 @@ model Booking {
   currency         String         @default("usd")
   sessionCode      String
   codeAttempts     Int            @default(0)
+  checkInLockedAt  DateTime?
   paymentIntentId  String?        @unique
+  promoCodeId      String?
+  promoCode        PromoCode?     @relation(fields: [promoCodeId], references: [id])
   expiresAt        DateTime
   acceptedAt       DateTime?
   startedAt        DateTime?
@@ -352,12 +395,13 @@ model Booking {
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @updatedAt
 
-  events     BookingEvent[]
-  messages   Message[]
-  deliveries Delivery[]
-  ledger     LedgerEntry[]
-  review     Review?
-  reports    Report[]
+  events        BookingEvent[]
+  messages      Message[]
+  deliveries    Delivery[]
+  ledger        LedgerEntry[]
+  reviews       Review[]
+  reports       Report[]
+  conversations Conversation[]
 
   @@index([status])
   @@index([clientId])
@@ -435,23 +479,50 @@ model PromoCode {
   maxUses     Int?
   usedCount   Int       @default(0)
 
+  bookings Booking[]
+
   @@map("promo_codes")
 }
 
 // ==================== TALK ====================
 
+/// Pre-booking chat between a Plus client and a creator (CHAT-02). One thread per pair.
+/// bookingId points at the booking that came out of the chat, if any.
+model Conversation {
+  id        String         @id @default(uuid())
+  clientId  String
+  client    User           @relation("ConversationClient", fields: [clientId], references: [id])
+  creatorId String
+  creator   CreatorProfile @relation(fields: [creatorId], references: [id])
+  bookingId String?
+  booking   Booking?       @relation(fields: [bookingId], references: [id])
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  messages Message[]
+
+  @@unique([clientId, creatorId])
+  @@index([creatorId])
+  @@map("conversations")
+}
+
+/// A message belongs to a booking thread or a pre-booking conversation (DB check: at least one is set).
 model Message {
-  id        String   @id @default(uuid())
-  bookingId String
-  booking   Booking  @relation(fields: [bookingId], references: [id])
-  senderId  String?
-  sender    User?    @relation(fields: [senderId], references: [id])
-  body      String
-  system    Boolean  @default(false)
-  blocked   Boolean  @default(false)
-  createdAt DateTime @default(now())
+  id             String        @id @default(uuid())
+  bookingId      String?
+  booking        Booking?      @relation(fields: [bookingId], references: [id])
+  conversationId String?
+  conversation   Conversation? @relation(fields: [conversationId], references: [id])
+  senderId       String?
+  sender         User?         @relation(fields: [senderId], references: [id])
+  body           String
+  system         Boolean       @default(false)
+  blocked        Boolean       @default(false)
+  readAt         DateTime?
+  createdAt      DateTime      @default(now())
 
   @@index([bookingId, createdAt])
+  @@index([conversationId, createdAt])
   @@map("messages")
 }
 
@@ -470,10 +541,15 @@ model Notification {
 
 // ==================== TRUST ====================
 
+/// One review per side per booking: client reviews creator, creator reviews client.
 model Review {
   id        String   @id @default(uuid())
-  bookingId String   @unique
+  bookingId String
   booking   Booking  @relation(fields: [bookingId], references: [id])
+  authorId  String
+  author    User     @relation("ReviewAuthor", fields: [authorId], references: [id])
+  subjectId String
+  subject   User     @relation("ReviewSubject", fields: [subjectId], references: [id])
   rating    Int
   chips     String[]
   text      String?
@@ -481,6 +557,8 @@ model Review {
   reply     String?
   createdAt DateTime @default(now())
 
+  @@unique([bookingId, authorId])
+  @@index([subjectId])
   @@map("reviews")
 }
 
@@ -656,6 +734,18 @@ model ProfileView {
 
   @@index([viewedId, at])
   @@map("profile_views")
+}
+
+// ==================== WEBHOOKS ====================
+
+/// Webhook idempotency: a row is inserted before an event is handled; a replay hits the key and is skipped.
+model WebhookEvent {
+  id         String
+  provider   String
+  receivedAt DateTime @default(now())
+
+  @@id([provider, id])
+  @@map("webhook_events")
 }
 
 // ==================== SETTINGS ====================

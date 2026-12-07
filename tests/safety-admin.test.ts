@@ -39,25 +39,29 @@ vi.mock('../src/lib/businessRules', () => ({
 }));
 
 import app from '../src/app';
+import { setDisputeExecutor } from '../src/modules/Admin/admin.service';
 import { canReport } from '../src/modules/Report/report.service';
 import { issueStrike, nextStrikeLevel } from '../src/modules/Strike/strike.service';
 import { meetsTrusted, TrustedRules, TrustedStats } from '../src/modules/Trusted/trusted.service';
 
-const token = (role: string) => jwt.sign({ email: `${role}@x.test`, role, id: 'u1' }, 'test-secret');
+// auth() loads the role from the DB, so the token's user id carries the role for the mock below.
+const token = (role: string) => jwt.sign({ email: `${role}@x.test`, role, id: `u-${role}` }, 'test-secret');
 
 beforeEach(() => {
   vi.clearAllMocks();
   db.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(db));
-  db.user.findUnique.mockResolvedValue({ id: 'u1', email: 'x@x.test' });
+  db.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+    id: where.id, email: 'x@x.test', role: where.id.startsWith('u-') ? where.id.slice(2) : 'CLIENT', deletedAt: null,
+  }));
 });
 
 describe('admin access and audit', () => {
   it('rejects missing token and non-admin roles', async () => {
     expect((await request(app).get('/api/v1/admin/overview')).status).toBe(401);
     const res = await request(app).get('/api/v1/admin/overview').set('Authorization', token('CLIENT'));
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(403);
     const res2 = await request(app).get('/api/v1/admin/users').set('Authorization', token('CREATOR'));
-    expect(res2.status).toBe(401);
+    expect(res2.status).toBe(403);
   });
 
   it('rejects an ADMIN user with no AdminUser row', async () => {
@@ -90,11 +94,23 @@ describe('admin access and audit', () => {
     expect(db.auditLog.create.mock.calls[0][0].data.action).toBe('STRIKE_ISSUED');
   });
 
-  it('dispute resolve returns 501 until the payment module registers', async () => {
+  it('dispute resolve runs the registered money move, then writes the audit row', async () => {
     db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
     db.booking.findUnique.mockResolvedValue({ id: 'b1', status: 'DISPUTED', priceCents: 5000 });
+    const exec = vi.fn().mockResolvedValue(undefined);
+    setDisputeExecutor(exec);
+    const res = await request(app).post('/api/v1/admin/disputes/b1/resolve').set('Authorization', token('ADMIN')).send({ resolution: 'SPLIT', clientCents: 2000 });
+    expect(res.status).toBe(200);
+    expect(exec).toHaveBeenCalledWith('b1', expect.objectContaining({ resolution: 'SPLIT', clientCents: 2000 }), 'a1');
+    expect(db.auditLog.create.mock.calls[0][0].data).toMatchObject({ adminId: 'a1', action: 'DISPUTE_SPLIT', target: 'booking:b1' });
+  });
+
+  it('dispute resolve writes no audit row when the money move fails', async () => {
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+    db.booking.findUnique.mockResolvedValue({ id: 'b1', status: 'DISPUTED', priceCents: 5000 });
+    setDisputeExecutor(vi.fn().mockRejectedValue(new Error('stripe down')));
     const res = await request(app).post('/api/v1/admin/disputes/b1/resolve').set('Authorization', token('ADMIN')).send({ resolution: 'REFUND' });
-    expect(res.status).toBe(501);
+    expect(res.status).toBe(500);
     expect(db.auditLog.create).not.toHaveBeenCalled();
   });
 });

@@ -55,16 +55,39 @@ function table(defaults: () => Row = () => ({})) {
   };
 }
 
+/** WebhookEvent: primary key (provider, id); a repeat insert fails like Prisma (P2002). */
+function webhookEvents() {
+  const rows: Row[] = [];
+  return {
+    rows,
+    create: async ({ data }: Row) => {
+      if (rows.some((r) => r.provider === data.provider && r.id === data.id)) {
+        throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+      }
+      const row = { receivedAt: new Date(), ...data };
+      rows.push(row);
+      return row;
+    },
+    deleteMany: async ({ where }: Row) => {
+      const before = rows.length;
+      const keep = rows.filter((r) => !matches(r, where));
+      rows.splice(0, rows.length, ...keep);
+      return { count: before - keep.length };
+    },
+  };
+}
+
 export const fakePrisma: any = {
   user: table(() => ({ idStatus: 'NONE', blueCheck: false, role: 'CREATOR', deletedAt: null })),
   creatorProfile: table(),
   idVerification: table(() => ({ status: 'CREATED', failReason: null, lastEventId: null })),
   subscription: table(() => ({ trial: false, periodEnd: null, lastEventId: null })),
+  webhookEvent: webhookEvents(),
   $transaction: async (fn: (tx: any) => any) => fn(fakePrisma),
 };
 
 export function resetFake() {
-  for (const t of ['user', 'creatorProfile', 'idVerification', 'subscription']) {
+  for (const t of ['user', 'creatorProfile', 'idVerification', 'subscription', 'webhookEvent']) {
     fakePrisma[t].rows.length = 0;
   }
 }

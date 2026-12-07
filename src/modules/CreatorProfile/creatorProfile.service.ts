@@ -43,17 +43,13 @@ const checkStyle = async (userId: string, style?: string) => {
   }
 };
 
-// languages and gear have no columns yet; they ride inside `availability` JSON until the schema adds them.
-const mergeAvailability = (current: unknown, input: TUpdate) => {
-  const base = { ...((current as Record<string, unknown>) ?? {}), ...(input.availability ?? {}) };
-  if (input.languages) base.languages = input.languages;
-  if (input.gear) base.gear = input.gear;
-  return base as object;
-};
+const mergeAvailability = (current: unknown, input: TUpdate) =>
+  ({ ...((current as Record<string, unknown>) ?? {}), ...(input.availability ?? {}) }) as object;
 
+// `online` is changed only through PATCH /me/online, which checks ID verification (VER-04).
 const columns = (input: TUpdate) => {
-  const { languages: _l, gear: _g, availability: _a, ...cols } = input;
-  void _l; void _g; void _a;
+  const { availability: _a, online: _o, ...cols } = input;
+  void _a; void _o;
   return cols;
 };
 
@@ -75,7 +71,7 @@ const update = async (userId: string, input: TUpdate) => {
     where: { id: creator.id }, // owner-only: id comes from the caller's own profile, never from the URL
     data: {
       ...columns(input),
-      ...((input.availability || input.languages || input.gear) && {
+      ...(input.availability && {
         availability: mergeAvailability(creator.availability, input),
       }),
     },

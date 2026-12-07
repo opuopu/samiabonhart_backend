@@ -74,7 +74,7 @@ function hasPhone(text: string): boolean {
 function normalize(input: string): string {
   return input
     .normalize('NFKC')
-    .replace(/[​-‍﻿­]/g, '')
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
     .replace(/[“”]/g, '"');
 }
 

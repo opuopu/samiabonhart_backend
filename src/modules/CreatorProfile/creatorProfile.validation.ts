@@ -10,7 +10,6 @@ const fields = {
   gear: z.array(z.string().trim().min(1).max(60)).max(20),
   travelRadiusMi: z.number().int().min(0).max(100),
   availability: z.record(z.unknown()),
-  online: z.boolean(),
   profileStyle: z.enum(PROFILE_STYLES),
 };
 

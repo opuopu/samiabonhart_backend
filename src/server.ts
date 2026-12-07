@@ -4,6 +4,7 @@ import config from './config';
 import { prisma } from './lib/prisma';
 import { startJobs } from './jobs';
 import { initRealtime } from './realtime';
+import { logger } from './lib/logger';
 
 let server: Server;
 
@@ -11,15 +12,15 @@ async function main() {
   try {
     // Prisma connects automatically on first query, but we can explicitly connect
     await prisma.$connect();
-    console.log('🗃️  Database connected successfully');
+    logger.info('database connected');
 
     server = app.listen(config.port, () => {
-      console.log(`🚀 Server is listening on port ${config.port}`);
+      logger.info({ port: config.port }, 'server listening');
     });
     startJobs();
     initRealtime(server);
   } catch (err) {
-    console.error('❌ Failed to start server:', err);
+    logger.fatal({ err }, 'failed to start server');
     await prisma.$disconnect();
     process.exit(1);
   }
@@ -29,7 +30,7 @@ main();
 
 // Graceful shutdown handlers
 process.on('unhandledRejection', async (err) => {
-  console.log(`😈 Unhandled Rejection detected, shutting down...`, err);
+  logger.fatal({ err }, 'unhandled rejection, shutting down');
   if (server) {
     server.close(async () => {
       await prisma.$disconnect();
@@ -42,18 +43,18 @@ process.on('unhandledRejection', async (err) => {
 });
 
 process.on('uncaughtException', async (err) => {
-  console.log(`😈 Uncaught Exception detected, shutting down...`, err);
+  logger.fatal({ err }, 'uncaught exception, shutting down');
   await prisma.$disconnect();
   process.exit(1);
 });
 
 // Handle SIGTERM (e.g., from Docker or cloud platforms)
 process.on('SIGTERM', async () => {
-  console.log('🛑 SIGTERM received, shutting down gracefully...');
+  logger.info('SIGTERM received, shutting down');
   if (server) {
     server.close(async () => {
       await prisma.$disconnect();
-      console.log('👋 Server closed');
+      logger.info('server closed');
       process.exit(0);
     });
   }
@@ -61,11 +62,11 @@ process.on('SIGTERM', async () => {
 
 // Handle SIGINT (Ctrl+C)
 process.on('SIGINT', async () => {
-  console.log('🛑 SIGINT received, shutting down gracefully...');
+  logger.info('SIGINT received, shutting down');
   if (server) {
     server.close(async () => {
       await prisma.$disconnect();
-      console.log('👋 Server closed');
+      logger.info('server closed');
       process.exit(0);
     });
   }

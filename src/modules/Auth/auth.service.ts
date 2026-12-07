@@ -14,7 +14,6 @@ import {
   TCodePurpose,
 } from './auth.constant';
 import { TSocialIdentity, verifyAppleIdToken, verifyGoogleIdToken } from './auth.social';
-import { authDb } from './auth.store';
 import {
   checkHandleRules,
   codeMatches,
@@ -77,7 +76,7 @@ const CODE_SUBJECT: Record<TCodePurpose, string> = {
 };
 
 const issueCode = async (email: string, purpose: TCodePurpose) => {
-  const latest = await authDb.authCode.findFirst({
+  const latest = await prisma.authCode.findFirst({
     where: { email, purpose, usedAt: null },
     orderBy: { createdAt: 'desc' },
   });
@@ -85,12 +84,12 @@ const issueCode = async (email: string, purpose: TCodePurpose) => {
     throw new AppError(httpStatus.TOO_MANY_REQUESTS, 'Please wait a minute before asking for a new code.');
   }
   // Only the newest code works.
-  await authDb.authCode.updateMany({
+  await prisma.authCode.updateMany({
     where: { email, purpose, usedAt: null },
     data: { usedAt: new Date() },
   });
   const code = generateCode();
-  await authDb.authCode.create({
+  await prisma.authCode.create({
     data: {
       email,
       purpose,
@@ -107,7 +106,7 @@ const issueCode = async (email: string, purpose: TCodePurpose) => {
 
 /** Checks a code and marks it used. Wrong guesses count toward the limit. */
 export const consumeCode = async (email: string, purpose: TCodePurpose, code: string) => {
-  const row = await authDb.authCode.findFirst({
+  const row = await prisma.authCode.findFirst({
     where: { email, purpose, usedAt: null },
     orderBy: { createdAt: 'desc' },
   });
@@ -119,11 +118,11 @@ export const consumeCode = async (email: string, purpose: TCodePurpose, code: st
     throw new AppError(httpStatus.TOO_MANY_REQUESTS, 'Too many attempts. Ask for a new code.');
   }
   if (!codeMatches(email, code, row.codeHash)) {
-    await authDb.authCode.update({ where: { id: row.id }, data: { attempts: { increment: 1 } } });
+    await prisma.authCode.update({ where: { id: row.id }, data: { attempts: { increment: 1 } } });
     throw new AppError(httpStatus.BAD_REQUEST, 'Code is invalid or expired.');
   }
   // Conditional update so the same code cannot be used twice in parallel.
-  const { count } = await authDb.authCode.updateMany({
+  const { count } = await prisma.authCode.updateMany({
     where: { id: row.id, usedAt: null },
     data: { usedAt: new Date() },
   });
@@ -140,7 +139,7 @@ const refreshExpiry = (token: string) => {
 const issueSession = async (user: TUser, familyId: string = crypto.randomUUID()) => {
   const jti = crypto.randomUUID();
   const refreshToken = createRefreshJwt({ sub: user.id, jti, fam: familyId });
-  await authDb.refreshToken.create({
+  await prisma.refreshToken.create({
     data: {
       id: jti,
       userId: user.id,
@@ -157,7 +156,7 @@ const unauthorized = () =>
   new AppError(httpStatus.UNAUTHORIZED, 'Session expired. Please log in again.');
 
 const revokeFamily = (familyId: string) =>
-  authDb.refreshToken.updateMany({
+  prisma.refreshToken.updateMany({
     where: { familyId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
@@ -173,7 +172,7 @@ const refreshSession = async (token: string | undefined) => {
   const { jti, fam, sub } = decoded as { jti?: string; fam?: string; sub?: string };
   if (!jti || !fam || !sub) throw unauthorized();
 
-  const row = await authDb.refreshToken.findUnique({ where: { id: jti } });
+  const row = await prisma.refreshToken.findUnique({ where: { id: jti } });
   if (!row || row.tokenHash !== sha256(token) || row.userId !== sub) throw unauthorized();
   if (row.revokedAt) {
     // A used token came back: someone may have stolen it. End the whole chain.
@@ -182,7 +181,7 @@ const refreshSession = async (token: string | undefined) => {
   }
   if (row.expiresAt.getTime() <= Date.now()) throw unauthorized();
 
-  const { count } = await authDb.refreshToken.updateMany({
+  const { count } = await prisma.refreshToken.updateMany({
     where: { id: jti, revokedAt: null },
     data: { revokedAt: new Date() },
   });
@@ -200,7 +199,7 @@ const logout = async (token: string | undefined) => {
   if (!token) return;
   const decoded = jwt.decode(token) as { jti?: string } | null;
   if (!decoded?.jti) return;
-  const row = await authDb.refreshToken.findUnique({ where: { id: decoded.jti } });
+  const row = await prisma.refreshToken.findUnique({ where: { id: decoded.jti } });
   if (row && row.tokenHash === sha256(token)) await revokeFamily(row.familyId);
 };
 
@@ -284,7 +283,7 @@ const resetPassword = async ({
     },
   });
   // Log out every device.
-  await authDb.refreshToken.updateMany({
+  await prisma.refreshToken.updateMany({
     where: { userId: user.id, revokedAt: null },
     data: { revokedAt: new Date() },
   });
@@ -374,7 +373,7 @@ const setHandle = async (userId: string, raw: string) => {
     throw new AppError(status, result.reason as string);
   }
   await getUser(userId);
-  const user = (await prisma.user.update({ where: { id: userId }, data: { handle: result.handle } })) as TUser;
+  const user = (await prisma.user.update({ where: { id: userId }, data: { handle: result.handle, handleSetAt: new Date() } })) as TUser;
   return toPublicUser(user);
 };
 

@@ -3,6 +3,7 @@ import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
+import { onceForEvent } from '../../lib/webhookEvent';
 import {
   ACTIVE_SUB_STATUSES,
   RC_DEFAULT_ENTITLEMENT,
@@ -100,7 +101,7 @@ async function resolveUserId(ids: (string | undefined)[]): Promise<string | null
 
 type TWebhookResult = 'updated' | 'duplicate' | 'ignored';
 
-/** RevenueCat webhook. Throws 401 on a bad Authorization header. Idempotent on event.id. */
+/** RevenueCat webhook. Throws 401 on a bad Authorization header. Each event.id runs once (WebhookEvent). */
 const handleWebhook = async (authHeader: string | undefined, body: unknown): Promise<TWebhookResult> => {
   if (!checkRevenueCatAuth(authHeader, process.env.REVENUECAT_WEBHOOK_AUTH)) {
     throw new AppError(httpStatus.UNAUTHORIZED, 'Invalid authorization');
@@ -108,6 +109,11 @@ const handleWebhook = async (authHeader: string | undefined, body: unknown): Pro
   const ev = (body as { event?: TRcEvent } | null)?.event;
   if (!ev?.id || !ev.type) throw new AppError(httpStatus.BAD_REQUEST, 'Invalid event');
 
+  const out = await onceForEvent('revenuecat', ev.id, () => applyRevenueCatEvent(ev));
+  return out.duplicate ? 'duplicate' : out.result;
+};
+
+const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
   const store = ev.store ? RC_STORE_MAP[ev.store] : undefined;
   const userId = await resolveUserId([ev.app_user_id, ev.original_app_user_id, ...(ev.aliases ?? [])]);
   if (!store || !userId) {

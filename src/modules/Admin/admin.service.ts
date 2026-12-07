@@ -19,9 +19,8 @@ const paged = async <T>(p: Page, rows: Promise<T[]>, total: Promise<number>) => 
 });
 
 /**
- * Money moves on disputes belong to the Booking/Payment module (not built yet).
- * That module calls setDisputeExecutor() at start-up. Until then resolving a dispute returns 501.
- * TODO: wire to the real refund / release functions when they exist.
+ * Money moves on disputes live in the Booking module, which calls setDisputeExecutor() at start-up
+ * (src/modules/Booking/booking.dispute.ts). Without it, resolving a dispute returns 501.
  */
 export type DisputeResolution = { resolution: 'REFUND' | 'RELEASE' | 'SPLIT'; clientCents?: number; note?: string };
 type DisputeExecutor = (bookingId: string, r: DisputeResolution, adminId: string) => Promise<void>;
@@ -120,7 +119,7 @@ export const AdminService = {
   async bookingDetail(id: string) {
     const b = await prisma.booking.findUnique({
       where: { id },
-      include: { events: { orderBy: { at: 'asc' } }, messages: { orderBy: { createdAt: 'asc' } }, deliveries: true, ledger: true, review: true, reports: true },
+      include: { events: { orderBy: { at: 'asc' } }, messages: { orderBy: { createdAt: 'asc' } }, deliveries: true, ledger: true, reviews: true, reports: true },
     });
     if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
     return b;
@@ -138,11 +137,12 @@ export const AdminService = {
       throw new AppError(httpStatus.BAD_REQUEST, 'clientCents must be between 0 and the booking price');
     }
     if (!disputeExecutor) throw new AppError(httpStatus.NOT_IMPLEMENTED, 'Payment module is not available yet');
-    const exec = disputeExecutor;
-    return withAudit(adminId, `DISPUTE_${r.resolution}`, `booking:${bookingId}`, { ...r }, async () => {
-      await exec(bookingId, r, adminId);
-      return { bookingId, resolution: r.resolution };
-    });
+    // The money move calls Stripe and runs its own transaction, so it runs first; the audit row follows.
+    await disputeExecutor(bookingId, r, adminId);
+    return withAudit(adminId, `DISPUTE_${r.resolution}`, `booking:${bookingId}`, { ...r }, async () => ({
+      bookingId,
+      resolution: r.resolution,
+    }));
   },
 
   // ----- reports and strikes -----

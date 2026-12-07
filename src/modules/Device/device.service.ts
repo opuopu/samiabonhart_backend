@@ -7,7 +7,7 @@ const register = (userId: string, input: { pushToken: string; platform: string }
   prisma.device.upsert({
     where: { pushToken: input.pushToken },
     create: { userId, ...input },
-    update: { userId, platform: input.platform },
+    update: { userId, platform: input.platform, lastSeenAt: new Date() },
   });
 
 const remove = async (userId: string, pushToken: string) => {

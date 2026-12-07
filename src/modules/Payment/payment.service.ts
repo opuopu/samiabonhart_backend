@@ -3,6 +3,7 @@ import type Stripe from 'stripe';
 import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
+import { onceForEvent } from '../../lib/webhookEvent';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { canTransition } from '../Booking/booking.machine';
 import { writeLedger } from './payment.ledger';
@@ -50,11 +51,16 @@ export function verifyWebhook(rawBody: Buffer | string | undefined, signature: s
 }
 
 /**
- * Apply a Stripe event. Idempotent: every money line is keyed by `evt:<event id>` and every status
- * change is guarded by the current status, so a replayed event changes nothing.
- * Returns false when the event was already applied or is not handled.
+ * Apply a Stripe event once. A WebhookEvent row is written first, so a replay is skipped.
+ * Inside, money lines are still keyed by `evt:<event id>` and status changes guarded by the
+ * current status. Returns false when the event was already applied or is not handled.
  */
 export async function handleStripeEvent(event: Stripe.Event): Promise<boolean> {
+  const out = await onceForEvent('stripe', event.id, () => applyStripeEvent(event));
+  return !out.duplicate && out.result;
+}
+
+async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
   const key = `evt:${event.id}`;
   switch (event.type) {
     case 'account.updated': {

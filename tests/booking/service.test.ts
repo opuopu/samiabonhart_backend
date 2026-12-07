@@ -165,6 +165,7 @@ describe('check-in code', () => {
     await expect(S.checkIn(CREATOR, booking.id, wrong)).rejects.toMatchObject({ statusCode: 400 });
     await expect(S.checkIn(CREATOR, booking.id, wrong)).rejects.toMatchObject({ statusCode: 423 });
     await expect(S.checkIn(CREATOR, booking.id, row(booking.id).sessionCode)).rejects.toMatchObject({ statusCode: 423 });
+    expect(row(booking.id).checkInLockedAt).toBeInstanceOf(Date);
     expect(row(booking.id).status).toBe('ACCEPTED');
   });
 });

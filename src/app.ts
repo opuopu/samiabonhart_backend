@@ -10,6 +10,9 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import { logger } from './lib/logger';
+import { registerDisputeExecutor } from './modules/Booking/booking.dispute';
+
+registerDisputeExecutor();
 
 const app: Application = express();
 

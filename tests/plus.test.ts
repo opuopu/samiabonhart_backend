@@ -53,6 +53,17 @@ describe('RevenueCat webhook auth and idempotency', () => {
     expect((await send(body)).body.data.result).toBe('updated');
     expect((await send(body)).body.data.result).toBe('duplicate');
     expect(fakePrisma.subscription.rows).toHaveLength(1);
+    expect(fakePrisma.webhookEvent.rows).toEqual([expect.objectContaining({ provider: 'revenuecat', id: body.event.id })]);
+  });
+
+  it('an old event replayed after a newer one is skipped (WebhookEvent)', async () => {
+    const buy = ev('INITIAL_PURCHASE');
+    const expire = ev('EXPIRATION');
+    await send(buy);
+    await send(expire);
+    expect(fakePrisma.subscription.rows[0].status).toBe('EXPIRED');
+    expect((await send(buy)).body.data.result).toBe('duplicate');
+    expect(fakePrisma.subscription.rows[0].status).toBe('EXPIRED');
   });
 
   it('unknown user is acknowledged but ignored', async () => {

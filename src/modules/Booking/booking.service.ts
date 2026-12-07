@@ -223,6 +223,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
           currency: offer.currency,
           sessionCode: newSessionCode(),
           paymentIntentId: pi?.id ?? null,
+          promoCodeId: promo?.id ?? null,
           expiresAt,
         },
       });
@@ -379,10 +380,13 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   asCreator(l, creatorUserId);
   assertTransition(l.b.status, 'STARTED');
   const max = await rule('CHECKIN_MAX_ATTEMPTS');
-  if (l.b.codeAttempts >= max) throw new AppError(httpStatus.LOCKED, 'Check-in is locked. Contact support.');
+  if (l.b.checkInLockedAt || l.b.codeAttempts >= max) throw new AppError(httpStatus.LOCKED, 'Check-in is locked. Contact support.');
   if (!sameCode(code, l.b.sessionCode)) {
-    await prisma.booking.updateMany({ where: { id: bookingId, codeAttempts: l.b.codeAttempts }, data: { codeAttempts: { increment: 1 } } });
     const left = Math.max(0, max - l.b.codeAttempts - 1);
+    await prisma.booking.updateMany({
+      where: { id: bookingId, codeAttempts: l.b.codeAttempts },
+      data: { codeAttempts: { increment: 1 }, ...(left === 0 ? { checkInLockedAt: now } : {}) },
+    });
     if (left === 0) throw new AppError(httpStatus.LOCKED, 'Wrong code. Check-in is locked. Contact support.');
     throw new AppError(httpStatus.BAD_REQUEST, `Wrong code. ${left} tries left.`);
   }

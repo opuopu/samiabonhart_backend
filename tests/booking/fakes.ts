@@ -31,7 +31,9 @@ function applyData(row: Row, data: Row) {
   }
 }
 
-const UNIQUE: Record<string, string[]> = {
+// A unique key is one column or a list of columns (composite key).
+const UNIQUE: Record<string, (string | string[])[]> = {
+  webhookEvent: [['provider', 'id']],
   booking: ['id', 'paymentIntentId'],
   creatorProfile: ['id', 'userId'],
   ledgerEntry: ['id', 'idempotencyKey'],
@@ -44,7 +46,10 @@ const copy = (r: Row | undefined) => (r ? { ...r } : null);
 function table(name: string, defaults: () => Row = () => ({})) {
   const rows: Row[] = [];
   const uniqueClash = (r: Row) =>
-    (UNIQUE[name] ?? ['id']).some((k) => r[k] != null && rows.some((x) => x[k] === r[k]));
+    (UNIQUE[name] ?? ['id']).some((key) => {
+      const cols = Array.isArray(key) ? key : [key];
+      return cols.every((k) => r[k] != null) && rows.some((x) => cols.every((k) => x[k] === r[k]));
+    });
   return {
     rows,
     async findUnique({ where }: Row) {
@@ -90,6 +95,12 @@ function table(name: string, defaults: () => Row = () => ({})) {
       hit.forEach((r) => applyData(r, data));
       return { count: hit.length };
     },
+    async deleteMany({ where }: Row = {}) {
+      const keep = rows.filter((r) => !matches(r, where));
+      const count = rows.length - keep.length;
+      rows.splice(0, rows.length, ...keep);
+      return { count };
+    },
   };
 }
 
@@ -105,6 +116,8 @@ export function makeDb() {
     creditEntry: table('creditEntry'),
     promoCode: table('promoCode', () => ({ usedCount: 0 })),
     businessRule: table('businessRule'),
+    webhookEvent: table('webhookEvent', () => ({ receivedAt: new Date() })),
+    auditLog: table('auditLog', () => ({ at: new Date() })),
   };
   db.$transaction = async (fn: (tx: Row) => Promise<unknown>) => fn(db);
   return db;

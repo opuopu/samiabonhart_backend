@@ -41,9 +41,9 @@ app.use('/', DiscoveryRoutes);
 app.use('/profile-views', ProfileViewRoutes);
 
 const MI = 1609.344;
-const row = (id: string, mi: number, total = 1) => ({
+const row = (id: string, mi: number, total = 1, lat = 38.912345, lng = -77.198765) => ({
   id, displayName: `Name ${id}`, handle: `h${id}`, avatarUrl: `https://img/${id}.jpg`,
-  skills: ['Photographer'], distanceM: mi * MI, ratingAvg: 4.8, ratingCount: 5,
+  skills: ['Photographer'], distanceM: mi * MI, lat, lng, ratingAvg: 4.8, ratingCount: 5,
   online: true, featured: false, fromPriceCents: 5000, total,
 });
 
@@ -80,6 +80,36 @@ describe('teasers', () => {
     m.queryRaw.mockResolvedValue([]);
     const res = await request(app).get(`/creators${near}&radiusMi=100`);
     expect(res.body.data.radiusMi).toBe(30);
+  });
+});
+
+describe('map coordinates', () => {
+  it('unlocked results get lat/lng rounded to 2 decimals; teasers get none', async () => {
+    m.isPlus.mockResolvedValue(false);
+    m.queryRaw
+      .mockResolvedValueOnce([row('a', 5, 1, 38.912345, -77.198765), row('b', 6, 1, 38.876, -77.004)])
+      .mockResolvedValueOnce([row('locked', 55, 1, 39.456789, -76.123456)]);
+    const res = await request(app).get(`/creators${near}`);
+    expect(res.status).toBe(200);
+    const [a, b] = res.body.data.creators;
+    expect(a).toMatchObject({ lat: 38.91, lng: -77.2 });
+    expect(b).toMatchObject({ lat: 38.88, lng: -77 });
+    for (const c of res.body.data.creators) {
+      expect(Math.round(c.lat * 100) / 100).toBe(c.lat);
+      expect(Math.round(c.lng * 100) / 100).toBe(c.lng);
+    }
+    const t = res.body.data.teasers[0];
+    expect(t).not.toHaveProperty('lat');
+    expect(t).not.toHaveProperty('lng');
+    const raw = JSON.stringify(res.body.data);
+    for (const s of ['38.912345', '77.198765', '39.45', '76.12']) expect(raw).not.toContain(s);
+  });
+
+  it('creator without stored location gets null coordinates', async () => {
+    m.isPlus.mockResolvedValue(true);
+    m.queryRaw.mockResolvedValue([{ ...row('n', 3), lat: null, lng: null }]);
+    const res = await request(app).get(`/creators${near}`);
+    expect(res.body.data.creators[0]).toMatchObject({ lat: null, lng: null });
   });
 });
 

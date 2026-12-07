@@ -21,6 +21,8 @@ type Row = {
   avatarUrl: string | null;
   skills: string[];
   distanceM: number;
+  lat: number | null;
+  lng: number | null;
   ratingAvg: number | null;
   ratingCount: number;
   online: boolean;
@@ -39,6 +41,8 @@ export type Teaser = {
 const toMi = (m: number) => m / MILES_TO_METERS;
 /** Distance shown to the app: whole miles, never below 1. */
 const roundMi = (m: number) => Math.max(1, Math.round(toMi(m)));
+/** Map coordinates: 2 decimals (about 1 km). Exact points never leave the server. */
+export const roundCoord = (v: number | null) => (v == null ? null : Math.round(v * 100) / 100);
 
 export function haversineMi(aLat: number, aLng: number, bLat: number, bLng: number): number {
   const r = (d: number) => (d * Math.PI) / 180;
@@ -120,6 +124,7 @@ function ring(
   return prisma.$queryRaw<Row[]>(Prisma.sql`
     SELECT u."id", cp."id" AS "creatorProfileId", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl",
       cp."skills", ST_Distance(u."location", ${point}) AS "distanceM",
+      ROUND(ST_Y(u."location"::geometry)::numeric, 2)::float AS "lat", ROUND(ST_X(u."location"::geometry)::numeric, 2)::float AS "lng",
       CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
       cp."ratingCount", cp."online",
       (cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${MIN_FEATURED_RATING}
@@ -144,6 +149,8 @@ function toCreator(r: Row) {
     photoUrl: r.avatarUrl,
     skills: r.skills,
     distanceMi: roundMi(r.distanceM),
+    lat: roundCoord(r.lat),
+    lng: roundCoord(r.lng),
     rating: r.ratingAvg == null ? null : Math.round(r.ratingAvg * 10) / 10,
     ratingCount: r.ratingCount,
     availableNow: r.online,

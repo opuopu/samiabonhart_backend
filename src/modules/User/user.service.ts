@@ -5,11 +5,12 @@ import bcryptJs from 'bcryptjs';
 import { Prisma } from '../../../generated/prisma/client';
 
 export type TUserPayload = {
-  name: string;
+  displayName: string;
+  handle: string;
   email: string;
   password: string;
-  role?: 'admin' | 'user';
-  img?: string;
+  role?: 'CLIENT' | 'CREATOR' | 'BOTH' | 'ADMIN';
+  avatarUrl?: string;
 };
 
 const createUser = async (user: TUserPayload) => {
@@ -20,11 +21,12 @@ const createUser = async (user: TUserPayload) => {
 
   return await prisma.user.create({
     data: {
-      name: user.name,
-      email: user.email,
-      password: hashedPassword,
-      role: user.role || 'user',
-      img: user.img,
+      displayName: user.displayName,
+      handle: user.handle.toLowerCase(),
+      email: user.email.toLowerCase(),
+      passwordHash: hashedPassword,
+      role: user.role || 'CLIENT',
+      avatarUrl: user.avatarUrl,
     },
   });
 };
@@ -96,7 +98,16 @@ const getAllUsers = async (query: Record<string, unknown>) => {
 const updateUserById = async (userId: string, payload: Partial<TUserPayload>) => {
   const result = await prisma.user.update({
     where: { id: userId },
-    data: payload,
+    data: {
+      displayName: payload.displayName,
+      role: payload.role,
+      avatarUrl: payload.avatarUrl,
+      email: payload.email?.toLowerCase(),
+      handle: payload.handle?.toLowerCase(),
+      passwordHash: payload.password
+        ? await bcryptJs.hash(payload.password, Number(config.bcrypt_salt_rounds))
+        : undefined,
+    },
   });
   return result;
 };

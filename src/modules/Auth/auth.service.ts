@@ -9,6 +9,7 @@ import { createToken, verifyToken } from './auth.utils';
 
 export type TLoginUser = {
   name?: string;
+  handle?: string;
   email: string;
   password?: string;
   img?: string;
@@ -17,7 +18,7 @@ export type TLoginUser = {
 const loginUser = async (payload: TLoginUser) => {
   // checking if the user exists
   const user = await prisma.user.findUnique({
-    where: { email: payload.email },
+    where: { email: payload.email.toLowerCase() },
   });
 
   if (!user) {
@@ -25,13 +26,13 @@ const loginUser = async (payload: TLoginUser) => {
   }
 
   // checking if the password is correct
-  if (!payload.password || !user.password) {
+  if (!payload.password || !user.passwordHash) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Password is required!');
   }
 
   const isPasswordMatched = await bcryptJs.compare(
     payload.password,
-    user.password,
+    user.passwordHash,
   );
 
   if (!isPasswordMatched) {
@@ -102,11 +103,14 @@ const registerUser = async (userData: TLoginUser) => {
 
   const user = await prisma.user.create({
     data: {
-      name: userData.name || '',
-      email: userData.email,
-      password: hashedPassword,
-      img: userData.img,
-      role: USER_ROLE.user,
+      displayName: userData.name || null,
+      handle:
+        (userData.handle || userData.email.split('@')[0].replace(/[^a-z0-9_.]/gi, '')).toLowerCase() +
+        (userData.handle ? '' : Math.random().toString(36).slice(2, 6)),
+      email: userData.email.toLowerCase(),
+      passwordHash: hashedPassword,
+      avatarUrl: userData.img,
+      role: USER_ROLE.client,
     },
   });
 

@@ -7,7 +7,7 @@ import AppError from '../errors/AppError';
 import catchAsync from '../utils/catchAsync';
 import { prisma } from '../lib/prisma';
 
-const auth = (...requiredRoles: (keyof typeof USER_ROLE)[]) => {
+const auth = (...requiredRoles: (typeof USER_ROLE)[keyof typeof USER_ROLE][]) => {
   return catchAsync(async (req: Request, res: Response, next: NextFunction) => {
     const token = req.headers.authorization;
 

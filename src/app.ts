@@ -5,13 +5,31 @@ import notFound from './middlewares/notFound';
 import router from './routes';
 import cookieParser from 'cookie-parser';
 import config from './config';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import pinoHttp from 'pino-http';
+import { logger } from './lib/logger';
 
 const app: Application = express();
+
+app.set('trust proxy', 1);
+app.use(helmet());
+app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url?.endsWith('/health') ?? false } }));
 
 //parsers
 app.use(express.json());
 app.use(cors({ origin: config.cors_origins, credentials: true }));
 app.use(cookieParser());
+
+// Basic abuse limit for the whole API; stricter limits go on auth routes.
+app.use(
+  '/api/v1',
+  rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: true, legacyHeaders: false }),
+);
+
+app.get('/api/v1/health', (req, res) => {
+  res.status(200).json({ success: true, message: 'ok', data: { status: 'ok' } });
+});
 
 // application routes
 app.use('/api/v1', router);

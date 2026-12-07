@@ -1,1 +1,1 @@
-export const UserSearchableFields = ['name', 'email'];
+export const UserSearchableFields = ['displayName', 'handle', 'email'];

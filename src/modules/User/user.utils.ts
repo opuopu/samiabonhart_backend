@@ -4,6 +4,8 @@ export const validateEmail = function (email: string) {
 };
 
 export const USER_ROLE = {
-  admin: 'admin',
-  user: 'user',
+  client: 'CLIENT',
+  creator: 'CREATOR',
+  both: 'BOTH',
+  admin: 'ADMIN',
 } as const;

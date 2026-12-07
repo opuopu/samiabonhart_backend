@@ -1,0 +1,28 @@
+// Default values and notes for every BusinessRule. Used by the seed.
+// Unconfirmed numbers are listed in docs/05-delivery/blockers.md.
+export const BUSINESS_RULE_DEFAULTS: Record<string, { value: unknown; note: string }> = {
+  PLATFORM_FEE_RATE: { value: 0.1, note: 'Makora fee: 10% of price (creator gets 90%)' },
+  REQUEST_TTL_HOURS: { value: 24, note: 'Hours a creator has to answer a request before it expires' },
+  FREE_MAX_RADIUS_MI: { value: 30, note: 'Free search radius cap (miles)' },
+  PLUS_MAX_RADIUS_MI: { value: 100, note: 'Plus search radius cap (miles)' },
+  RADIUS_CHIPS_FREE_MI: { value: [5, 10, 30], note: 'Free radius chips' },
+  RADIUS_CHIPS_PLUS_MI: { value: [60, 100], note: 'Extra radius chips for Plus' },
+  DEFAULT_RADIUS_MI: { value: 10, note: 'Default radius chip' },
+  TEASER_MAX_COUNT: { value: 12, note: 'Max locked-profile teasers shown to free users' },
+  PLUS_PERKS: {
+    value: ['RADIUS_100', 'OTHER_CITIES', 'MESSAGE_BEFORE_BOOKING', 'VIEWER_NAMES', 'PRIVATE_BROWSING', 'ALL_PROFILE_STYLES', 'MEETUPS', 'FEATURED'],
+    note: 'Perks unlocked by Makora Plus',
+  },
+  PLUS_TRIAL_DAYS: { value: 3, note: 'Free trial length for Makora Plus' },
+  CANCEL_FREE_WINDOW_HOURS: { value: 48, note: 'Free cancellation until this many hours before start' },
+  CANCEL_LATE_REFUND_RATE: { value: 0.5, note: 'Refund share when cancelling inside the window' },
+  FREE_PORTFOLIO_LIMIT: { value: 6, note: 'Portfolio items a free creator can add' },
+  TRUSTED_MIN_BOOKINGS: { value: 20, note: 'Trusted badge: completed bookings' },
+  TRUSTED_MIN_CLIENTS: { value: 10, note: 'Trusted badge: unique clients' },
+  TRUSTED_MIN_RATING: { value: 4.5, note: 'Trusted badge: average rating' },
+  TRUSTED_REQUIRES_VERIFIED: { value: true, note: 'Trusted badge: ID verified' },
+  MIN_OFFER_PRICE_CENTS: { value: 1500, note: 'Lowest price a creator can set' },
+  MEETUP_CHAT_OPEN_DAYS: { value: 7, note: 'Days the meetup circle chat stays open' },
+  MEETUP_CAPACITY_MIN: { value: 2, note: 'Meetup capacity minimum' },
+  MEETUP_CAPACITY_MAX: { value: 100, note: 'Meetup capacity maximum' },
+};

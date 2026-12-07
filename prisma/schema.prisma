@@ -7,26 +7,684 @@ datasource db {
   provider = "postgresql"
 }
 
+// Money is always integer cents. Locations: rounded lat/lng (~1 km) for display,
+// plus a PostGIS geography(Point) column for radius queries (use $queryRaw).
+// Emails and handles are stored lowercase by the app.
+
 // ==================== ENUMS ====================
 
 enum UserRole {
-  admin
-  user
+  CLIENT
+  CREATOR
+  BOTH
+  ADMIN
 }
 
-// ==================== MODELS ====================
+enum AdminRole {
+  ADMIN
+  SUPPORT
+}
 
-/// User model - represents users in the system (admin, user)
+enum Mode {
+  FORME
+  WITHME
+  TEACH
+}
+
+enum Goal {
+  PHOTO
+  REEL
+  TREND
+  VIRAL
+  EDIT
+  BIZ
+}
+
+enum CreatorStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum IdStatus {
+  NONE
+  PENDING
+  VERIFIED
+  FAILED
+}
+
+enum WhereKind {
+  MY_LOCATION
+  MEET_HALFWAY
+  CREATOR_SPOT
+  VIDEO_CALL
+}
+
+enum BookingStatus {
+  REQUESTED
+  ACCEPTED
+  ON_THE_WAY
+  STARTED
+  DELIVERED
+  RELEASED
+  DECLINED
+  EXPIRED
+  CANCELLED_BY_CLIENT
+  CANCELLED_BY_CREATOR
+  DISPUTED
+  REFUNDED
+}
+
+enum CancelTier {
+  BEFORE_ACCEPT
+  EARLY
+  LATE
+  CREATOR_CANCEL
+  NO_SHOW
+}
+
+enum LedgerKind {
+  CHARGE
+  HOLD
+  RELEASE
+  PLATFORM_FEE
+  TRANSFER
+  PAYOUT
+  REFUND
+  CREDIT_ISSUE
+  CREDIT_SPEND
+  TIP
+  CHARGEBACK
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  GRACE
+  PAYMENT_FAILED
+  CANCELLED
+  EXPIRED
+}
+
+enum SubscriptionPeriod {
+  WEEKLY
+  MONTHLY
+  ANNUAL
+}
+
+enum SubscriptionStore {
+  APPLE
+  GOOGLE
+}
+
+enum IdVerificationStatus {
+  CREATED
+  PENDING
+  APPROVED
+  DECLINED
+  NEEDS_RETRY
+  EXPIRED
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  ACTIONED
+  DISMISSED
+}
+
+enum StrikeLevel {
+  WARNING
+  TRUSTED_LOSS
+  REMOVAL
+}
+
+enum PortfolioKind {
+  IMAGE
+  VIDEO
+}
+
+// ==================== ACCOUNTS ====================
+
 model User {
-  id       String   @id @default(uuid())
-  name     String
-  email    String   @unique
-  password String?
-  role     UserRole @default(user)
-  img      String?
+  id                String                                @id @default(uuid())
+  email             String                                @unique
+  passwordHash      String?
+  appleSub          String?                               @unique
+  googleSub         String?                               @unique
+  emailVerifiedAt   DateTime?
+  birthday          DateTime?                             @db.Date
+  handle            String                                @unique
+  displayName       String?
+  avatarUrl         String?
+  role              UserRole                              @default(CLIENT)
+  interests         String[]
+  placeName         String?
+  lat               Float?
+  lng               Float?
+  location          Unsupported("geography(Point,4326)")?
+  homeCity          String?
+  acceptedTermsAt   DateTime?
+  termsVersion      String?
+  notificationPrefs Json                                  @default("{}")
+  violationCount    Int                                   @default(0)
+  idStatus          IdStatus                              @default(NONE)
+  blueCheck         Boolean                               @default(false)
+  privateBrowsing   Boolean                               @default(false)
+  deletedAt         DateTime?
+  createdAt         DateTime                              @default(now())
+  updatedAt         DateTime                              @updatedAt
 
+  creator         CreatorProfile?
+  devices         Device[]
+  idVerifications IdVerification[]
+  subscriptions   Subscription[]
+  clientBookings  Booking[]           @relation("ClientBookings")
+  favorites       Favorite[]
+  credits         CreditEntry[]
+  ledger          LedgerEntry[]
+  notifications   Notification[]
+  messagesSent    Message[]
+  reportsMade     Report[]            @relation("Reporter")
+  reportsAgainst  Report[]            @relation("ReportTarget")
+  blocksMade      Block[]             @relation("Blocker")
+  blocksReceived  Block[]             @relation("Blocked")
+  strikes         Strike[]
+  invites         Invite[]
+  viewsMade       ProfileView[]       @relation("Viewer")
+  viewsReceived   ProfileView[]       @relation("Viewed")
+  meetupsHosted   Meetup[]
+  meetupRsvps     MeetupRsvp[]
+  meetupChat      MeetupChatMessage[]
+  workshopsHosted Workshop[]
+  emptyStateSeen  EmptyStateSeen?
+
+  @@index([location], type: Gist)
+  @@index([role])
+  @@map("users")
+}
+
+model CreatorProfile {
+  id               String        @id @default(uuid())
+  userId           String        @unique
+  user             User          @relation(fields: [userId], references: [id])
+  displayName      String
+  bio              String        @default("")
+  city             String?
+  skills           String[]
+  level            String?
+  goals            Goal[]
+  status           CreatorStatus @default(DRAFT)
+  idStatus         IdStatus      @default(NONE)
+  payoutAccountRef String?
+  payoutReady      Boolean       @default(false)
+  online           Boolean       @default(false)
+  travelRadiusMi   Int           @default(5)
+  availability     Json          @default("{}")
+  profileStyle     String        @default("classic")
+  trusted          Boolean       @default(false)
+  ratingSum        Int           @default(0)
+  ratingCount      Int           @default(0)
+  completedCount   Int           @default(0)
+  cancelCount      Int           @default(0)
+  uniqueClients    Int           @default(0)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  offers    Offer[]
+  portfolio PortfolioItem[]
+  bookings  Booking[]
+  favorited Favorite[]
+
+  @@index([status, idStatus])
+  @@map("creator_profiles")
+}
+
+model Device {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pushToken String   @unique
+  platform  String
   createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("devices")
+}
+
+model AdminUser {
+  id           String    @id @default(uuid())
+  email        String    @unique
+  role         AdminRole
+  passwordHash String
+  createdAt    DateTime  @default(now())
+
+  auditLogs AuditLog[]
+
+  @@map("admin_users")
+}
+
+/// Persona result. Only status and inquiry id are stored, never ID images.
+model IdVerification {
+  id          String               @id @default(uuid())
+  userId      String
+  user        User                 @relation(fields: [userId], references: [id])
+  inquiryId   String               @unique
+  status      IdVerificationStatus @default(CREATED)
+  failReason  String?
+  lastEventId String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([userId])
+  @@map("id_verifications")
+}
+
+// ==================== CREATOR ====================
+
+model Offer {
+  id          String         @id @default(uuid())
+  creatorId   String
+  creator     CreatorProfile @relation(fields: [creatorId], references: [id])
+  title       String
+  mode        Mode
+  goals       Goal[]
+  durationMin Int
+  priceCents  Int
+  currency    String         @default("usd")
+  active      Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+
+  bookings Booking[]
+
+  @@index([creatorId])
+  @@map("offers")
+}
+
+model PortfolioItem {
+  id        String         @id @default(uuid())
+  creatorId String
+  creator   CreatorProfile @relation(fields: [creatorId], references: [id])
+  mediaUrl  String
+  kind      PortfolioKind
+  sort      Int            @default(0)
+  createdAt DateTime       @default(now())
+
+  @@index([creatorId])
+  @@map("portfolio_items")
+}
+
+// ==================== BOOKING ====================
+
+model Booking {
+  id               String         @id @default(uuid())
+  clientId         String
+  client           User           @relation("ClientBookings", fields: [clientId], references: [id])
+  creatorId        String
+  creator          CreatorProfile @relation(fields: [creatorId], references: [id])
+  offerId          String
+  offer            Offer          @relation(fields: [offerId], references: [id])
+  status           BookingStatus  @default(REQUESTED)
+  startsAt         DateTime
+  whereKind        WhereKind
+  placeText        String?
+  platforms        String[]
+  vibes            String[]
+  brief            String?
+  portfolioConsent Boolean        @default(false)
+  priceCents       Int
+  platformFeeCents Int
+  creatorCents     Int
+  currency         String         @default("usd")
+  sessionCode      String
+  codeAttempts     Int            @default(0)
+  paymentIntentId  String?        @unique
+  expiresAt        DateTime
+  acceptedAt       DateTime?
+  startedAt        DateTime?
+  deliveredAt      DateTime?
+  releasedAt       DateTime?
+  cancelledAt      DateTime?
+  cancelledBy      String?
+  cancelTier       CancelTier?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  events     BookingEvent[]
+  messages   Message[]
+  deliveries Delivery[]
+  ledger     LedgerEntry[]
+  review     Review?
+  reports    Report[]
+
+  @@index([status])
+  @@index([clientId])
+  @@index([creatorId])
+  @@map("bookings")
+}
+
+model BookingEvent {
+  id        String         @id @default(uuid())
+  bookingId String
+  booking   Booking        @relation(fields: [bookingId], references: [id])
+  from      BookingStatus?
+  to        BookingStatus
+  actorId   String?
+  meta      Json?
+  at        DateTime       @default(now())
+
+  @@index([bookingId])
+  @@map("booking_events")
+}
+
+model Delivery {
+  id         String   @id @default(uuid())
+  bookingId  String
+  booking    Booking  @relation(fields: [bookingId], references: [id])
+  fileUrl    String
+  previewUrl String?
+  createdAt  DateTime @default(now())
+
+  @@index([bookingId])
+  @@map("deliveries")
+}
+
+// ==================== MONEY ====================
+
+model LedgerEntry {
+  id             String     @id @default(uuid())
+  bookingId      String?
+  booking        Booking?   @relation(fields: [bookingId], references: [id])
+  userId         String?
+  user           User?      @relation(fields: [userId], references: [id])
+  kind           LedgerKind
+  amountCents    Int
+  currency       String     @default("usd")
+  providerRef    String?
+  idempotencyKey String?    @unique
+  scheduledFor   DateTime?
+  status         String
+  createdAt      DateTime   @default(now())
+
+  @@index([bookingId])
+  @@index([userId])
+  @@map("ledger_entries")
+}
+
+model CreditEntry {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id])
+  amountCents Int
+  reason      String
+  bookingId   String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@map("credit_entries")
+}
+
+model PromoCode {
+  id          String    @id @default(uuid())
+  code        String    @unique
+  amountCents Int?
+  percent     Int?
+  expiresAt   DateTime?
+  maxUses     Int?
+  usedCount   Int       @default(0)
+
+  @@map("promo_codes")
+}
+
+// ==================== TALK ====================
+
+model Message {
+  id        String   @id @default(uuid())
+  bookingId String
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+  senderId  String?
+  sender    User?    @relation(fields: [senderId], references: [id])
+  body      String
+  system    Boolean  @default(false)
+  blocked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([bookingId, createdAt])
+  @@map("messages")
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  payload   Json
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+// ==================== TRUST ====================
+
+model Review {
+  id        String   @id @default(uuid())
+  bookingId String   @unique
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+  rating    Int
+  chips     String[]
+  text      String?
+  tipCents  Int      @default(0)
+  reply     String?
+  createdAt DateTime @default(now())
+
+  @@map("reviews")
+}
+
+model Report {
+  id           String       @id @default(uuid())
+  reporterId   String
+  reporter     User         @relation("Reporter", fields: [reporterId], references: [id])
+  targetUserId String?
+  target       User?        @relation("ReportTarget", fields: [targetUserId], references: [id])
+  bookingId    String?
+  booking      Booking?     @relation(fields: [bookingId], references: [id])
+  reason       String
+  details      String?
+  status       ReportStatus @default(OPEN)
+  createdAt    DateTime     @default(now())
+
+  @@index([status])
+  @@map("reports")
+}
+
+model Block {
+  blockerId String
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id])
+  blockedId String
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@id([blockerId, blockedId])
+  @@map("blocks")
+}
+
+model Strike {
+  id        String      @id @default(uuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id])
+  level     StrikeLevel
+  reason    String
+  createdAt DateTime    @default(now())
+
+  @@index([userId])
+  @@map("strikes")
+}
+
+model AuditLog {
+  id      String    @id @default(uuid())
+  adminId String
+  admin   AdminUser @relation(fields: [adminId], references: [id])
+  action  String
+  target  String
+  meta    Json?
+  at      DateTime  @default(now())
+
+  @@index([adminId])
+  @@map("audit_logs")
+}
+
+// ==================== COMMUNITY ====================
+
+model Meetup {
+  id          String                                @id @default(uuid())
+  hostId      String
+  host        User                                  @relation(fields: [hostId], references: [id])
+  title       String
+  description String?
+  placeText   String
+  lat         Float?
+  lng         Float?
+  location    Unsupported("geography(Point,4326)")?
+  startsAt    DateTime
+  capacity    Int                                   @default(20)
+  priceCents  Int                                   @default(0)
+  approved    Boolean                               @default(false)
+  createdAt   DateTime                              @default(now())
+
+  rsvps MeetupRsvp[]
+  chat  MeetupChatMessage[]
+
+  @@index([location], type: Gist)
+  @@index([startsAt])
+  @@map("meetups")
+}
+
+model MeetupRsvp {
+  meetupId  String
+  meetup    Meetup   @relation(fields: [meetupId], references: [id])
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@id([meetupId, userId])
+  @@map("meetup_rsvps")
+}
+
+model MeetupChatMessage {
+  id        String   @id @default(uuid())
+  meetupId  String
+  meetup    Meetup   @relation(fields: [meetupId], references: [id])
+  senderId  String
+  sender    User     @relation(fields: [senderId], references: [id])
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([meetupId, createdAt])
+  @@map("meetup_chat_messages")
+}
+
+model Workshop {
+  id          String   @id @default(uuid())
+  hostId      String
+  host        User     @relation(fields: [hostId], references: [id])
+  title       String
+  startsAt    DateTime
+  durationMin Int
+  priceCents  Int
+  seats       Int
+  placeText   String
+  learn       String[]
+  createdAt   DateTime @default(now())
+
+  @@map("workshops")
+}
+
+model Invite {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  inviterId String
+  inviter   User     @relation(fields: [inviterId], references: [id])
+  channel   String?
+  createdAt DateTime @default(now())
+
+  @@map("invites")
+}
+
+model Favorite {
+  userId    String
+  user      User           @relation(fields: [userId], references: [id])
+  creatorId String
+  creator   CreatorProfile @relation(fields: [creatorId], references: [id])
+  createdAt DateTime       @default(now())
+
+  @@id([userId, creatorId])
+  @@map("favorites")
+}
+
+// ==================== PLUS ====================
+
+model Subscription {
+  id          String             @id @default(uuid())
+  userId      String
+  user        User               @relation(fields: [userId], references: [id])
+  product     String
+  period      SubscriptionPeriod
+  status      SubscriptionStatus
+  trial       Boolean            @default(false)
+  periodEnd   DateTime?
+  store       SubscriptionStore
+  rcAppUserId String?
+  lastEventId String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([userId, status])
+  @@map("subscriptions")
+}
+
+model ProfileView {
+  id       String   @id @default(uuid())
+  viewerId String
+  viewer   User     @relation("Viewer", fields: [viewerId], references: [id])
+  viewedId String
+  viewed   User     @relation("Viewed", fields: [viewedId], references: [id])
+  at       DateTime @default(now())
+
+  @@index([viewedId, at])
+  @@map("profile_views")
+}
+
+// ==================== SETTINGS ====================
+
+model BusinessRule {
+  key       String   @id
+  value     Json
+  note      String?
   updatedAt DateTime @updatedAt
 
-  @@map("users")
+  @@map("business_rules")
+}
+
+model City {
+  id       String  @id @default(uuid())
+  name     String
+  country  String
+  active   Boolean @default(true)
+  currency String  @default("usd")
+  units    String  @default("mi")
+
+  @@map("cities")
+}
+
+model EmptyStateSeen {
+  userId    String   @id
+  user      User     @relation(fields: [userId], references: [id])
+  placeName String?
+  seenAt    DateTime @default(now())
+
+  @@map("empty_state_seen")
 }

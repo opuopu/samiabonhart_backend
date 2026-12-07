@@ -6,5 +6,4 @@ export const CHAT_OPEN_STATUSES: string[] = [
 export const PRE_TRIP_STATUSES: string[] = ['REQUESTED'];
 
 export const MAX_MESSAGE_LENGTH = 2000;
-export const READ_MARKER_TYPE = 'chat.read';
 export const QUICK_REPLIES = ['On my way', 'Running 5 min late', 'Where exactly are you?'];

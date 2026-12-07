@@ -1,5 +1,6 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
+import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 
 /**
@@ -23,7 +24,7 @@ export const ReportService = {
     if (!(await canReport(reporterId, input.targetUserId, input.bookingId))) {
       throw new AppError(httpStatus.FORBIDDEN, 'You can only report people you booked or messaged');
     }
-    // TODO: run details through src/lib/contactBlocker.ts once it exists (R8).
+    if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
     return prisma.report.create({
       data: {
         reporterId,

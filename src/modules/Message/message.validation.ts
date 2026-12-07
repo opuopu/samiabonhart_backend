@@ -9,3 +9,7 @@ export const listMessagesQuery = z.object({
   cursor: z.string().uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
+
+export const startConversationSchema = z.object({
+  body: z.object({ creatorId: z.string().uuid() }),
+});

@@ -1,42 +1,51 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
+import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { refreshTrusted } from '../Trusted/trusted.service';
 
-// One review per side per booking (ADR-0006). This flow is the client reviewing the creator;
-// the creator answers with `reply`.
+const clean = (text?: string | null) => {
+  if (text && checkContact(text).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+};
+
+// One review per side per booking (ADR-0006). The client reviews the creator (counts toward the
+// creator rating); the creator reviews the client. The creator answers a review about them with `reply`.
 export const ReviewService = {
   async create(userId: string, input: { bookingId: string; rating: number; chips: string[]; text?: string; tipCents: number }) {
     const booking = await prisma.booking.findUnique({ where: { id: input.bookingId } });
     if (!booking) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
-    if (booking.clientId !== userId) throw new AppError(httpStatus.FORBIDDEN, 'Only the client can review this booking');
-    if (booking.status !== 'RELEASED') throw new AppError(httpStatus.BAD_REQUEST, 'You can review after the booking is completed');
     const creator = await prisma.creatorProfile.findUnique({ where: { id: booking.creatorId }, select: { userId: true } });
     if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+    const isClient = booking.clientId === userId;
+    const isCreator = creator.userId === userId;
+    if (!isClient && !isCreator) throw new AppError(httpStatus.FORBIDDEN, 'You are not part of this booking');
+    if (booking.status !== 'RELEASED') throw new AppError(httpStatus.BAD_REQUEST, 'You can review after the booking is completed');
     if (await prisma.review.findUnique({ where: { bookingId_authorId: { bookingId: booking.id, authorId: userId } } })) {
       throw new AppError(httpStatus.CONFLICT, 'This booking is already reviewed');
     }
-    // TODO: run input.text through src/lib/contactBlocker.ts once it exists (R8).
+    clean(input.text);
+    const subjectId = isClient ? creator.userId : booking.clientId;
+    // Tips only go from client to creator.
+    const data = { ...input, tipCents: isClient ? input.tipCents : 0, authorId: userId, subjectId };
     const review = await prisma.$transaction(async (tx) => {
-      const r = await tx.review.create({ data: { ...input, authorId: userId, subjectId: creator.userId } });
-      await tx.creatorProfile.update({
-        where: { id: booking.creatorId },
-        data: { ratingSum: { increment: input.rating }, ratingCount: { increment: 1 } },
-      });
+      const r = await tx.review.create({ data });
+      if (isClient) {
+        await tx.creatorProfile.update({
+          where: { id: booking.creatorId },
+          data: { ratingSum: { increment: input.rating }, ratingCount: { increment: 1 } },
+        });
+      }
       return r;
     });
-    await refreshTrusted(booking.creatorId);
+    if (isClient) await refreshTrusted(booking.creatorId);
     return review;
   },
 
   async reply(userId: string, reviewId: string, reply: string) {
-    const review = await prisma.review.findUnique({
-      where: { id: reviewId },
-      include: { booking: { include: { creator: { select: { userId: true } } } } },
-    });
+    const review = await prisma.review.findUnique({ where: { id: reviewId } });
     if (!review) throw new AppError(httpStatus.NOT_FOUND, 'Review not found');
-    if (review.booking.creator.userId !== userId) throw new AppError(httpStatus.FORBIDDEN, 'Only the creator can reply');
-    // TODO: run reply through src/lib/contactBlocker.ts once it exists (R8).
+    if (review.subjectId !== userId) throw new AppError(httpStatus.FORBIDDEN, 'Only the person reviewed can reply');
+    clean(reply);
     return prisma.review.update({ where: { id: reviewId }, data: { reply } });
   },
 

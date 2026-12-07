@@ -1,8 +1,18 @@
+import type { Response } from 'express';
 import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import { listMessagesQuery } from './message.validation';
 import * as MessageService from './message.service';
+
+const sendResult = (res: Response, result: Awaited<ReturnType<typeof MessageService.sendConversationMessage>>) => {
+  if (!result.sent) {
+    return sendResponse(res, {
+      statusCode: httpStatus.UNPROCESSABLE_ENTITY, success: false, message: result.notice, data: { reasons: result.reasons },
+    });
+  }
+  sendResponse(res, { statusCode: httpStatus.CREATED, success: true, message: 'Message sent', data: result.message });
+};
 
 const send = catchAsync(async (req, res) => {
   const result = await MessageService.sendMessage(req.params.bookingId, req.user.id, req.body.body);
@@ -33,4 +43,27 @@ const inbox = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
 });
 
-export const MessageController = { send, list, read, inbox };
+const startConversation = catchAsync(async (req, res) => {
+  const data = await MessageService.startConversation(req.user.id, req.body.creatorId);
+  sendResponse(res, { statusCode: httpStatus.CREATED, success: true, message: 'Conversation ready', data });
+});
+const listConversations = catchAsync(async (req, res) => {
+  const data = await MessageService.listConversations(req.user.id);
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
+});
+const listConversationMessages = catchAsync(async (req, res) => {
+  const q = listMessagesQuery.parse(req.query);
+  const data = await MessageService.listConversationMessages(req.params.id, req.user.id, q);
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
+});
+const sendConversationMessage = catchAsync(async (req, res) => {
+  sendResult(res, await MessageService.sendConversationMessage(req.params.id, req.user.id, req.body.body));
+});
+const readConversation = catchAsync(async (req, res) => {
+  const data = await MessageService.markConversationRead(req.params.id, req.user.id);
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
+});
+
+export const MessageController = {
+  send, list, read, inbox, startConversation, listConversations, listConversationMessages, sendConversationMessage, readConversation,
+};

@@ -1,12 +1,16 @@
 import { logger } from '../lib/logger';
+import { runTrustedJob } from '../modules/Trusted/trusted.service';
 import { runAutoRelease, runExpiry, runPayouts } from './bookingJobs';
 
-type TJob = { name: string; run: () => Promise<number> };
+type TJob = { name: string; run: () => Promise<number>; everyMs?: number };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const JOBS: TJob[] = [
   { name: 'booking-expiry', run: () => runExpiry() },
   { name: 'booking-auto-release', run: () => runAutoRelease() },
   { name: 'creator-payouts', run: () => runPayouts() },
+  { name: 'trusted-refresh', everyMs: DAY_MS, run: async () => (await runTrustedJob()).changed },
 ];
 
 const timers: NodeJS.Timeout[] = [];
@@ -31,7 +35,7 @@ export function startJobs(intervalMs = Number(process.env.JOBS_INTERVAL_MS) || 6
         running = false;
       }
     };
-    const t = setInterval(tick, intervalMs);
+    const t = setInterval(tick, job.everyMs ?? intervalMs);
     t.unref();
     timers.push(t);
   }

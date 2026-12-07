@@ -2,7 +2,7 @@ import { Server as HttpServer } from 'http';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import { Server } from 'socket.io';
 import config from '../config';
-import { getThread, markThreadRead } from '../modules/Message/message.service';
+import { canJoinConversation, conversationRoom, getThread, markThreadRead } from '../modules/Message/message.service';
 import { setIO, threadRoom, userRoom } from './io';
 
 /** Attach Socket.IO. Client sends the access token in auth.token on connect. */
@@ -31,6 +31,15 @@ export function initRealtime(httpServer: HttpServer) {
       try {
         await getThread(bookingId, userId);
         await socket.join(threadRoom(bookingId));
+        ack?.(true);
+      } catch {
+        ack?.(false);
+      }
+    });
+    socket.on('conversation:join', async (id: string, ack?: (ok: boolean) => void) => {
+      try {
+        await canJoinConversation(id, userId);
+        await socket.join(conversationRoom(id));
         ack?.(true);
       } catch {
         ack?.(false);

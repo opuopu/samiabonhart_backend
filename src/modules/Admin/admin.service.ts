@@ -13,6 +13,8 @@ const range = (q: Q, field: string) => {
   const to = str(q.to);
   return from || to ? { [field]: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(to) } : {}) } } : {};
 };
+const who = { select: { id: true, displayName: true, handle: true } };
+const bookingWho = { client: who, creator: { select: { id: true, user: who } } };
 const paged = async <T>(p: Page, rows: Promise<T[]>, total: Promise<number>) => ({
   rows: await rows,
   total: await total,
@@ -92,7 +94,7 @@ export const AdminService = {
     const where = { OR: [{ status: 'PENDING' as const }, { idStatus: 'PENDING' as const }] };
     return paged(p,
       prisma.creatorProfile.findMany({ where, skip: p.skip, take: p.limit, orderBy: { updatedAt: 'asc' },
-        include: { user: { select: { id: true, email: true, handle: true, idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 } } }, portfolio: true } }),
+        include: { user: { select: { id: true, email: true, handle: true, displayName: true, idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 } } }, portfolio: true } }),
       prisma.creatorProfile.count({ where }));
   },
 
@@ -113,13 +115,13 @@ export const AdminService = {
       ...(str(q.creatorId) ? { creatorId: str(q.creatorId) } : {}),
       ...range(q, 'createdAt'),
     };
-    return paged(p, prisma.booking.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' } }), prisma.booking.count({ where }));
+    return paged(p, prisma.booking.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: bookingWho }), prisma.booking.count({ where }));
   },
 
   async bookingDetail(id: string) {
     const b = await prisma.booking.findUnique({
       where: { id },
-      include: { events: { orderBy: { at: 'asc' } }, messages: { orderBy: { createdAt: 'asc' } }, deliveries: true, ledger: true, reviews: true, reports: true },
+      include: { ...bookingWho, events: { orderBy: { at: 'asc' } }, messages: { orderBy: { createdAt: 'asc' } }, deliveries: true, ledger: true, reviews: true, reports: true },
     });
     if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
     return b;
@@ -148,7 +150,7 @@ export const AdminService = {
   // ----- reports and strikes -----
   listReports(p: Page, q: Q) {
     const where = { ...(str(q.status) ? { status: str(q.status) as never } : {}), ...(str(q.reason) ? { reason: str(q.reason) } : {}), ...range(q, 'createdAt') };
-    return paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' } }), prisma.report.count({ where }));
+    return paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' }, include: { reporter: who, target: who } }), prisma.report.count({ where }));
   },
 
   async updateReport(adminId: string, id: string, status: 'REVIEWING' | 'ACTIONED' | 'DISMISSED', strikeReason?: string) {
@@ -164,7 +166,7 @@ export const AdminService = {
 
   listStrikes(p: Page, q: Q) {
     const where = { ...(str(q.userId) ? { userId: str(q.userId) } : {}), ...(str(q.level) ? { level: str(q.level) as never } : {}) };
-    return paged(p, prisma.strike.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' } }), prisma.strike.count({ where }));
+    return paged(p, prisma.strike.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: { user: who } }), prisma.strike.count({ where }));
   },
 
   // ----- meetups -----
@@ -181,7 +183,7 @@ export const AdminService = {
   // ----- payouts (read only) -----
   listPayouts(p: Page, q: Q) {
     const where = { kind: 'PAYOUT' as const, ...(str(q.status) ? { status: str(q.status) } : {}), ...(str(q.userId) ? { userId: str(q.userId) } : {}), ...range(q, 'createdAt') };
-    return paged(p, prisma.ledgerEntry.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' } }), prisma.ledgerEntry.count({ where }));
+    return paged(p, prisma.ledgerEntry.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: { user: who } }), prisma.ledgerEntry.count({ where }));
   },
 
   // ----- promo codes -----

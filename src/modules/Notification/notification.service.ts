@@ -1,9 +1,8 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
-import { READ_MARKER_TYPE } from '../Message/message.constant';
 
-const visible = (userId: string) => ({ userId, NOT: { type: READ_MARKER_TYPE } });
+const visible = (userId: string) => ({ userId });
 
 export async function list(userId: string, opts: { cursor?: string; limit: number }) {
   const rows = await prisma.notification.findMany({

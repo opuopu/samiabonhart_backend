@@ -297,6 +297,7 @@ export async function approve(clientId: string, bookingId: string) {
 
 /** BOOK-11: report a problem. Pauses payment until an admin decides. */
 export async function openDispute(actorId: string | null, bookingId: string, reason: string, opts: { asClientId?: string; now?: Date } = {}) {
+  if (opts.asClientId && checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   const l = await load(bookingId);
   if (opts.asClientId) asClient(l, opts.asClientId);
   assertTransition(l.b.status, 'DISPUTED');

@@ -5,7 +5,7 @@ import sendResponse from '../../utils/sendResponse';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { UpgradeRequiredError } from './discovery.constant';
 import { DiscoveryService } from './discovery.service';
-import { creatorsQuerySchema, searchQuerySchema } from './discovery.validation';
+import { availabilityQuerySchema, creatorsQuerySchema, searchQuerySchema } from './discovery.validation';
 
 /** 402 body the app reads to open the Plus paywall. */
 export function sendUpgrade(res: Response, err: UpgradeRequiredError) {
@@ -46,9 +46,15 @@ const getCreator = guard(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Creator retrieved', data });
 });
 
+const availability = catchAsync(async (req, res) => {
+  const { date } = availabilityQuerySchema.parse(req.query);
+  const data = await DiscoveryService.getAvailability(req.params.id, date);
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Availability retrieved', data });
+});
+
 const cities = catchAsync(async (_req, res) => {
   const data = await DiscoveryService.listCities();
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Cities retrieved', data });
 });
 
-export const DiscoveryController = { creators, search, getCreator, cities };
+export const DiscoveryController = { creators, search, getCreator, cities, availability };

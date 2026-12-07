@@ -25,3 +25,10 @@ export const searchQuerySchema = creatorsQuerySchema.extend({
 
 export type CreatorsQuery = z.infer<typeof creatorsQuerySchema>;
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
+
+export const availabilityQuerySchema = z.object({
+  date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+    .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)), 'Not a real date'),
+});

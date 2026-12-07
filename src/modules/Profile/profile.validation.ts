@@ -6,6 +6,7 @@ const updateMe = z.object({
     .object({
       displayName: z.string().trim().min(1).max(60),
       avatarUrl: z.string().url().max(500).nullable(),
+      bio: z.string().trim().max(500),
       interests: z.array(z.string().trim().min(1).max(40)).max(20),
       placeName: z.string().trim().max(120),
       homeCity: z.string().trim().max(80),
@@ -17,6 +18,12 @@ const updateMe = z.object({
     .refine((b) => (b.lat === undefined) === (b.lng === undefined), { message: 'Send lat and lng together' }),
 });
 
+const addInspiration = z.object({
+  body: z
+    .object({ key: z.string().min(1).max(300), caption: z.string().trim().max(200).optional() })
+    .strict(),
+});
+
 const prefs = Object.fromEntries(NOTIFICATION_KEYS.map((k) => [k, z.boolean().optional()]));
 
 const settings = z.object({
@@ -25,4 +32,4 @@ const settings = z.object({
     .strict(),
 });
 
-export const ProfileValidation = { updateMe, settings };
+export const ProfileValidation = { updateMe, settings, addInspiration };

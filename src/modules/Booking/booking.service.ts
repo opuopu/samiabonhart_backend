@@ -451,14 +451,45 @@ export async function expireBooking(bookingId: string, now = new Date()) {
 
 // ---------- reads ----------
 
+/** Who the other side is and which service was booked. Public fields only (no email, no exact place). */
+async function withCounterparts(rows: TBookingRow[], viewer: 'client' | 'creator') {
+  if (rows.length === 0) return [];
+  const creators = await prisma.creatorProfile.findMany({
+    where: { id: { in: [...new Set(rows.map((r) => r.creatorId))] } },
+    select: { id: true, userId: true, displayName: true },
+  });
+  const userIds = viewer === 'client' ? creators.map((c) => c.userId) : [...new Set(rows.map((r) => r.clientId))];
+  const [users, offers] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, handle: true, displayName: true, avatarUrl: true } }),
+    prisma.offer.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.offerId))] } }, select: { id: true, title: true } }),
+  ]);
+  const userById = new Map(users.map((u) => [u.id, u]));
+  const creatorById = new Map(creators.map((c) => [c.id, c]));
+  const offerById = new Map(offers.map((o) => [o.id, o]));
+  return rows.map((b) => {
+    const c = creatorById.get(b.creatorId);
+    const u = userById.get(viewer === 'client' ? (c?.userId ?? '') : b.clientId);
+    return {
+      offerTitle: offerById.get(b.offerId)?.title ?? null,
+      counterpart: {
+        displayName: (viewer === 'client' ? c?.displayName : null) ?? u?.displayName ?? null,
+        handle: u?.handle ?? null,
+        avatarUrl: u?.avatarUrl ?? null,
+      },
+    };
+  });
+}
+
 export async function getBooking(userId: string, bookingId: string) {
   const l = await load(bookingId);
   const viewer = l.b.clientId === userId ? 'client' : l.creator.userId === userId ? 'creator' : null;
   if (!viewer) throw new AppError(httpStatus.FORBIDDEN, 'Not your booking');
   const deliveries = await prisma.delivery.findMany({ where: { bookingId } });
   const unlocked = viewer === 'creator' || l.b.status === 'RELEASED';
+  const [extra] = await withCounterparts([l.b], viewer);
   return {
     ...viewFor(l.b, viewer),
+    ...extra,
     deliveries: deliveries.map((d) => ({ ...d, fileUrl: unlocked ? d.fileUrl : null })),
   };
 }
@@ -475,5 +506,6 @@ export async function listBookings(userId: string, as: 'client' | 'creator', pag
     prisma.booking.findMany({ where, orderBy: { startsAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
     prisma.booking.count({ where }),
   ]);
-  return { data: rows.map((b) => viewFor(b, as)), total };
+  const extras = await withCounterparts(rows, as);
+  return { data: rows.map((b, i) => ({ ...viewFor(b, as), ...extras[i] })), total };
 }

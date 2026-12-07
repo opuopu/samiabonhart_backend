@@ -32,7 +32,25 @@ async function seedAdmin() {
   console.log('Dev admin created (admin@gmail.com). Change this password outside local dev.');
 }
 
+const CITIES = [
+  { name: 'Miami', country: 'US', lat: 25.76, lng: -80.19 },
+  { name: 'New York', country: 'US', lat: 40.71, lng: -74.01 },
+  { name: 'Los Angeles', country: 'US', lat: 34.05, lng: -118.24 },
+  { name: 'London', country: 'GB', lat: 51.51, lng: -0.13, currency: 'gbp', units: 'mi' },
+  { name: 'Atlanta', country: 'US', lat: 33.75, lng: -84.39 },
+];
+
+async function seedCities() {
+  for (const c of CITIES) {
+    const found = await prisma.city.findFirst({ where: { name: c.name, country: c.country } });
+    if (found) await prisma.city.update({ where: { id: found.id }, data: { lat: c.lat, lng: c.lng } });
+    else await prisma.city.create({ data: c });
+  }
+  console.log(`Cities: ${CITIES.length} ready`);
+}
+
 async function main() {
+  await seedCities();
   await seedBusinessRules();
   await seedAdmin();
 }

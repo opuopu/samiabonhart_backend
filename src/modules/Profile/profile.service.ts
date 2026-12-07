@@ -4,11 +4,12 @@ import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlo
 import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { ProfileViewService } from '../ProfileView/profileView.service';
-import { isOwnMediaUrl } from '../Upload/upload.service';
+import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
 
 type TUpdateMe = {
   displayName?: string;
+  bio?: string;
   avatarUrl?: string | null;
   interests?: string[];
   placeName?: string;
@@ -32,6 +33,7 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
   }
   const bad = firstBlockedField({
     displayName: input.displayName,
+    bio: input.bio,
     placeName: input.placeName,
     homeCity: input.homeCity,
     interests: input.interests?.join(' '),
@@ -44,7 +46,12 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
     data.lat = roundCoord(lat);
     data.lng = roundCoord(lng);
   }
-  return prisma.user.update({ where: { id: userId }, data, select: PRIVATE_USER_SELECT });
+  const updated = await prisma.user.update({ where: { id: userId }, data, select: PRIVATE_USER_SELECT });
+  if (data.lat !== undefined) {
+    // Discovery searches the geography column, so keep it in step with the rounded lat/lng.
+    await prisma.$executeRaw`UPDATE "users" SET "location" = ST_SetSRID(ST_MakePoint(${data.lng as number}, ${data.lat as number}), 4326)::geography WHERE "id" = ${userId}`;
+  }
+  return updated;
 };
 
 const updateSettings = async (
@@ -74,7 +81,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
   const user = await prisma.user.findUnique({
     where: { handle: handle.toLowerCase() },
     select: {
-      id: true, handle: true, displayName: true, avatarUrl: true, homeCity: true, blueCheck: true, deletedAt: true,
+      id: true, handle: true, displayName: true, avatarUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true,
       creator: {
         select: {
           id: true, displayName: true, bio: true, city: true, skills: true, online: true, travelRadiusMi: true,
@@ -111,4 +118,37 @@ const getInspiration = (userId: string) =>
     },
   });
 
-export const ProfileService = { getMe, updateMe, updateSettings, getPublicByHandle, getInspiration };
+const INSPIRATION_LIMIT = 60;
+const IMAGE_KEY = /\.(jpe?g|png|webp|heic)$/i;
+
+const listInspirationItems = (userId: string) =>
+  prisma.inspirationItem.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } });
+
+/** Pin an uploaded picture. The key must sit inside the caller's own upload folder. */
+const addInspiration = async (userId: string, input: { key: string; caption?: string }) => {
+  const { key } = input;
+  if (!key.startsWith(userKeyPrefix(userId)) || key.includes('..') || !IMAGE_KEY.test(key)) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Image must be uploaded through Makora first');
+  }
+  if (firstBlockedField({ caption: input.caption })) {
+    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  }
+  if ((await prisma.inspirationItem.count({ where: { userId } })) >= INSPIRATION_LIMIT) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Your inspiration board is full');
+  }
+  return prisma.inspirationItem.create({
+    data: { userId, mediaUrl: publicUrlFor(key), caption: input.caption ?? '' },
+  });
+};
+
+const removeInspiration = async (userId: string, id: string) => {
+  const item = await prisma.inspirationItem.findUnique({ where: { id } });
+  if (!item || item.userId !== userId) throw new AppError(httpStatus.NOT_FOUND, 'Inspiration item not found');
+  await prisma.inspirationItem.delete({ where: { id } });
+  return { removed: true };
+};
+
+export const ProfileService = {
+  getMe, updateMe, updateSettings, getPublicByHandle, getInspiration, listInspirationItems, addInspiration,
+  removeInspiration,
+};

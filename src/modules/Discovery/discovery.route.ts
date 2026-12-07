@@ -8,6 +8,7 @@ const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both, USER_R
 
 router.get('/creators', anyUser, DiscoveryController.creators);
 router.get('/creators/:id', anyUser, DiscoveryController.getCreator);
+router.get('/creators/:id/availability', anyUser, DiscoveryController.availability);
 router.get('/search', anyUser, DiscoveryController.search);
 router.get('/cities', anyUser, DiscoveryController.cities);
 

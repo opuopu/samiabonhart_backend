@@ -12,4 +12,13 @@ const getPublic = catchAsync(async (req, res) =>
 const getInspiration = catchAsync(async (req, res) =>
   respond(res, await ProfileService.getInspiration(req.user.id), 'Inspiration board'));
 
-export const ProfileController = { getMe, updateMe, updateSettings, getPublic, getInspiration };
+const listInspirationItems = catchAsync(async (req, res) =>
+  respond(res, await ProfileService.listInspirationItems(req.user.id), 'Inspiration items'));
+const addInspiration = catchAsync(async (req, res) =>
+  respond(res, await ProfileService.addInspiration(req.user.id, req.body), 'Added to inspiration', 201));
+const removeInspiration = catchAsync(async (req, res) =>
+  respond(res, await ProfileService.removeInspiration(req.user.id, req.params.id), 'Removed from inspiration'));
+
+export const ProfileController = {
+  getMe, updateMe, updateSettings, getPublic, getInspiration, listInspirationItems, addInspiration, removeInspiration,
+};

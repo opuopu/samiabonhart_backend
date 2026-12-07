@@ -9,10 +9,13 @@ import {
   MIN_FEATURED_RATING,
   UpgradeRequiredError,
 } from './discovery.constant';
+import { ACTIVE_STATUSES } from '../Booking/booking.constant';
+import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
 import { CreatorsQuery } from './discovery.validation';
 
 type Row = {
   id: string;
+  creatorProfileId: string;
   displayName: string;
   handle: string;
   avatarUrl: string | null;
@@ -115,7 +118,7 @@ function ring(
   const where = Prisma.join(filters(q, viewerId, text), ' AND ');
   const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
   return prisma.$queryRaw<Row[]>(Prisma.sql`
-    SELECT u."id", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl",
+    SELECT u."id", cp."id" AS "creatorProfileId", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl",
       cp."skills", ST_Distance(u."location", ${point}) AS "distanceM",
       CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
       cp."ratingCount", cp."online",
@@ -135,6 +138,7 @@ function ring(
 function toCreator(r: Row) {
   return {
     id: r.id,
+    creatorProfileId: r.creatorProfileId,
     name: r.displayName,
     handle: r.handle,
     photoUrl: r.avatarUrl,
@@ -212,7 +216,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
           id: true, handle: true, displayName: true, avatarUrl: true, lat: true, lng: true,
           creator: {
             select: {
-              displayName: true, bio: true, city: true, skills: true, level: true, online: true,
+              id: true, displayName: true, bio: true, city: true, skills: true, level: true, online: true,
               ratingSum: true, ratingCount: true, completedCount: true, trusted: true,
               offers: {
                 where: { active: true },
@@ -234,6 +238,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
   const c = user.creator;
   return {
     id: user.id,
+    creatorProfileId: c.id,
     name: c.displayName,
     handle: user.handle,
     photoUrl: user.avatarUrl,
@@ -250,8 +255,30 @@ async function getCreator(viewerId: string, creatorUserId: string) {
   };
 }
 
+/** Free start slots on one day: weekly hours minus the creator's active bookings. */
+async function getAvailability(creatorUserId: string, date: string, now = new Date()) {
+  const creator = await prisma.creatorProfile.findFirst({
+    where: { userId: creatorUserId, status: 'APPROVED', user: { deletedAt: null } },
+    select: { id: true, availability: true },
+  });
+  if (!creator) throw new AppError(404, 'Creator not found');
+  const { timezone, windows } = weeklyWindows(creator.availability, date);
+  const dayStart = zonedToUtc(date, 0, timezone);
+  const dayEnd = zonedToUtc(date, 24 * 60, timezone);
+  const booked = await prisma.booking.findMany({
+    where: {
+      creatorId: creator.id,
+      status: { in: ACTIVE_STATUSES },
+      startsAt: { gte: new Date(dayStart.getTime() - 12 * 3600_000), lt: dayEnd },
+    },
+    select: { startsAt: true, offer: { select: { durationMin: true } } },
+  });
+  const busy = booked.map((b) => [b.startsAt.getTime(), b.startsAt.getTime() + b.offer.durationMin * 60_000]);
+  return { date, timezone, slots: freeSlots(windows, date, timezone, busy, now) };
+}
+
 async function listCities() {
   return prisma.city.findMany({ where: { active: true }, orderBy: { name: 'asc' } });
 }
 
-export const DiscoveryService = { creators, search, getCreator, listCities };
+export const DiscoveryService = { creators, search, getCreator, listCities, getAvailability };

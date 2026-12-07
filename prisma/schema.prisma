@@ -160,6 +160,7 @@ model User {
   handleSetAt       DateTime?
   displayName       String?
   avatarUrl         String?
+  bio               String                                @default("")
   role              UserRole                              @default(CLIENT)
   interests         String[]
   placeName         String?
@@ -205,6 +206,7 @@ model User {
   reviewsWritten  Review[]            @relation("ReviewAuthor")
   reviewsReceived Review[]            @relation("ReviewSubject")
   conversations   Conversation[]      @relation("ConversationClient")
+  inspiration     InspirationItem[]
 
   @@index([location], type: Gist)
   @@index([role])
@@ -759,6 +761,19 @@ model BusinessRule {
   @@map("business_rules")
 }
 
+/// Picture a client pinned to their own inspiration board (ADR-0007).
+model InspirationItem {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  mediaUrl  String
+  caption   String   @default("")
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("inspiration_items")
+}
+
 model City {
   id       String  @id @default(uuid())
   name     String
@@ -766,6 +781,8 @@ model City {
   active   Boolean @default(true)
   currency String  @default("usd")
   units    String  @default("mi")
+  lat      Float?
+  lng      Float?
 
   @@map("cities")
 }

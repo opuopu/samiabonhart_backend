@@ -1,0 +1,70 @@
+import { randomUUID } from 'crypto';
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import httpStatus from 'http-status';
+import AppError from '../../errors/AppError';
+import {
+  ALLOWED_TYPES,
+  AVATAR_MAX_BYTES,
+  MAX_SIZE_BYTES,
+  PRESIGN_EXPIRES_SECONDS,
+  TUploadPurpose,
+} from './upload.constant';
+
+let client: S3Client | null = null;
+const s3 = () =>
+  (client ??= new S3Client({
+    region: process.env.S3_REGION || 'auto',
+    endpoint: process.env.S3_ENDPOINT || undefined,
+    credentials: {
+      accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
+    },
+  }));
+
+/** Every key lives under the owner's folder: users/<userId>/<purpose>/<uuid>.<ext> */
+export const userKeyPrefix = (userId: string) => `users/${userId}/`;
+
+export const publicUrlFor = (key: string) =>
+  `${(process.env.S3_PUBLIC_BASE_URL || '').replace(/\/$/, '')}/${key}`;
+
+/** True only when the URL points at a file inside this user's own folder. */
+export const isOwnMediaUrl = (userId: string, url: string): boolean =>
+  url.startsWith(publicUrlFor(userKeyPrefix(userId)));
+
+const createPresignedUpload = async (
+  userId: string,
+  input: { purpose: TUploadPurpose; contentType: string; sizeBytes: number },
+) => {
+  const type = ALLOWED_TYPES[input.contentType];
+  if (!type) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'This file type is not allowed');
+  }
+  if (input.purpose === 'avatar' && type.kind !== 'image') {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Avatar must be an image');
+  }
+  const max = input.purpose === 'avatar' ? AVATAR_MAX_BYTES : MAX_SIZE_BYTES[type.kind];
+  if (!Number.isInteger(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > max) {
+    throw new AppError(httpStatus.BAD_REQUEST, `File is too large (max ${Math.floor(max / 1024 / 1024)} MB)`);
+  }
+
+  const key = `${userKeyPrefix(userId)}${input.purpose}/${randomUUID()}.${type.ext}`;
+  const command = new PutObjectCommand({
+    Bucket: process.env.S3_BUCKET,
+    Key: key,
+    ContentType: input.contentType,
+    ContentLength: input.sizeBytes, // signed, so the upload must match the declared size
+  });
+  const uploadUrl = await getSignedUrl(s3(), command, { expiresIn: PRESIGN_EXPIRES_SECONDS });
+
+  return {
+    uploadUrl,
+    key,
+    publicUrl: publicUrlFor(key),
+    kind: type.kind,
+    headers: { 'Content-Type': input.contentType },
+    expiresIn: PRESIGN_EXPIRES_SECONDS,
+  };
+};
+
+export const UploadService = { createPresignedUpload };

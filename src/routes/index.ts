@@ -15,7 +15,12 @@ import { OfferRoutes } from '../modules/Offer/offer.route';
 import { PortfolioRoutes } from '../modules/Portfolio/portfolio.route';
 import { UploadRoutes } from '../modules/Upload/upload.route';
 import { FavoriteRoutes } from '../modules/Favorite/favorite.route';
+import { MessageRoutes } from '../modules/Message/message.route';
+import { NotificationRoutes } from '../modules/Notification/notification.route';
 import { DeviceRoutes } from '../modules/Device/device.route';
+import { VerificationRoutes } from '../modules/Verification/verification.route';
+import { CreatorSetupRoutes } from '../modules/CreatorSetup/creatorSetup.route';
+import { PlusRoutes } from '../modules/Plus/plus.route';
 
 type TModuleRoutes = {
   path: string;
@@ -48,6 +53,11 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/uploads', route: UploadRoutes },
   { path: '/favorites', route: FavoriteRoutes },
   { path: '/devices', route: DeviceRoutes },
+  { path: '/messages', route: MessageRoutes },
+  { path: '/notifications', route: NotificationRoutes },
+  { path: '/verification', route: VerificationRoutes },
+  { path: '/creator', route: CreatorSetupRoutes },
+  { path: '/plus', route: PlusRoutes },
 ];
 
 moduleRoutes.forEach((route) => router.use(route.path, route.route));

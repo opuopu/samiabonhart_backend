@@ -1,0 +1,18 @@
+const MB = 1024 * 1024;
+
+export const UPLOAD_PURPOSE = ['avatar', 'portfolio', 'delivery'] as const;
+export type TUploadPurpose = (typeof UPLOAD_PURPOSE)[number];
+
+/** Allowed content types and the file extension used in the object key. */
+export const ALLOWED_TYPES: Record<string, { ext: string; kind: 'image' | 'video' }> = {
+  'image/jpeg': { ext: 'jpg', kind: 'image' },
+  'image/png': { ext: 'png', kind: 'image' },
+  'image/webp': { ext: 'webp', kind: 'image' },
+  'image/heic': { ext: 'heic', kind: 'image' },
+  'video/mp4': { ext: 'mp4', kind: 'video' },
+  'video/quicktime': { ext: 'mov', kind: 'video' },
+};
+
+export const MAX_SIZE_BYTES = { image: 10 * MB, video: 200 * MB } as const;
+export const AVATAR_MAX_BYTES = 5 * MB;
+export const PRESIGN_EXPIRES_SECONDS = 300;

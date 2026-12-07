@@ -1,0 +1,22 @@
+import httpStatus from 'http-status';
+import catchAsync from '../../utils/catchAsync';
+import { respond } from '../../utils/respond';
+import { OfferService } from './offer.service';
+
+const create = catchAsync(async (req, res) => {
+  respond(res, await OfferService.create(req.user.id, req.body), 'Offer created', httpStatus.CREATED);
+});
+const update = catchAsync(async (req, res) => {
+  respond(res, await OfferService.update(req.user.id, req.params.id, req.body), 'Offer updated');
+});
+const remove = catchAsync(async (req, res) => {
+  respond(res, await OfferService.remove(req.user.id, req.params.id), 'Offer removed');
+});
+const listMine = catchAsync(async (req, res) => {
+  respond(res, await OfferService.listMine(req.user.id), 'Your offers');
+});
+const listForCreator = catchAsync(async (req, res) => {
+  respond(res, await OfferService.listForCreator(req.params.creatorId), 'Offers');
+});
+
+export const OfferController = { create, update, remove, listMine, listForCreator };

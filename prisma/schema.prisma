@@ -25,6 +25,12 @@ enum AdminRole {
   SUPPORT
 }
 
+enum CreatorAccessRequestStatus {
+  PENDING
+  APPROVED
+  DECLINED
+}
+
 enum Mode {
   FORME
   WITHME
@@ -206,43 +212,47 @@ model User {
   blueCheck         Boolean                               @default(false)
   privateBrowsing   Boolean                               @default(false)
   publicProfile     Boolean                               @default(false)
+  /// Set when the user may become a creator (code redeemed or request approved, ADR-0012).
+  creatorAccessAt   DateTime?
   deletedAt         DateTime?
   createdAt         DateTime                              @default(now())
   updatedAt         DateTime                              @updatedAt
 
-  creator            CreatorProfile?
-  devices            Device[]
-  idVerifications    IdVerification[]
-  subscriptions      Subscription[]
-  clientBookings     Booking[]           @relation("ClientBookings")
-  favorites          Favorite[]
-  credits            CreditEntry[]
-  ledger             LedgerEntry[]
-  notifications      Notification[]
-  messagesSent       Message[]
-  reportsMade        Report[]            @relation("Reporter")
-  reportsAgainst     Report[]            @relation("ReportTarget")
-  blocksMade         Block[]             @relation("Blocker")
-  blocksReceived     Block[]             @relation("Blocked")
-  strikes            Strike[]
-  invites            Invite[]
-  viewsMade          ProfileView[]       @relation("Viewer")
-  viewsReceived      ProfileView[]       @relation("Viewed")
-  meetupsHosted      Meetup[]
-  meetupRsvps        MeetupRsvp[]
-  meetupChat         MeetupChatMessage[]
-  workshopsHosted    Workshop[]
-  emptyStateSeen     EmptyStateSeen?
-  refreshTokens      RefreshToken[]
-  reviewsWritten     Review[]            @relation("ReviewAuthor")
-  reviewsReceived    Review[]            @relation("ReviewSubject")
-  conversations      Conversation[]      @relation("ConversationClient")
-  inspiration        InspirationItem[]
-  rescheduleRequests RescheduleRequest[]
-  violations         Violation[]
-  moderationItems    ModerationItem[]
-  workshopEnrolments WorkshopEnrolment[]
-  idempotencyKeys    IdempotencyKey[]
+  creator                 CreatorProfile?
+  devices                 Device[]
+  idVerifications         IdVerification[]
+  subscriptions           Subscription[]
+  clientBookings          Booking[]                @relation("ClientBookings")
+  favorites               Favorite[]
+  credits                 CreditEntry[]
+  ledger                  LedgerEntry[]
+  notifications           Notification[]
+  messagesSent            Message[]
+  reportsMade             Report[]                 @relation("Reporter")
+  reportsAgainst          Report[]                 @relation("ReportTarget")
+  blocksMade              Block[]                  @relation("Blocker")
+  blocksReceived          Block[]                  @relation("Blocked")
+  strikes                 Strike[]
+  invites                 Invite[]
+  viewsMade               ProfileView[]            @relation("Viewer")
+  viewsReceived           ProfileView[]            @relation("Viewed")
+  meetupsHosted           Meetup[]
+  meetupRsvps             MeetupRsvp[]
+  meetupChat              MeetupChatMessage[]
+  workshopsHosted         Workshop[]
+  emptyStateSeen          EmptyStateSeen?
+  refreshTokens           RefreshToken[]
+  reviewsWritten          Review[]                 @relation("ReviewAuthor")
+  reviewsReceived         Review[]                 @relation("ReviewSubject")
+  conversations           Conversation[]           @relation("ConversationClient")
+  inspiration             InspirationItem[]
+  rescheduleRequests      RescheduleRequest[]
+  violations              Violation[]
+  moderationItems         ModerationItem[]
+  workshopEnrolments      WorkshopEnrolment[]
+  idempotencyKeys         IdempotencyKey[]
+  creatorAccessRedemption CreatorAccessRedemption?
+  creatorAccessRequests   CreatorAccessRequest[]
 
   @@index([location], type: Gist)
   @@index([role])
@@ -309,8 +319,10 @@ model AdminUser {
   passwordHash String
   createdAt    DateTime  @default(now())
 
-  auditLogs         AuditLog[]
-  moderationReviews ModerationItem[]
+  auditLogs            AuditLog[]
+  moderationReviews    ModerationItem[]
+  creatorAccessCodes   CreatorAccessCode[]
+  creatorAccessReviews CreatorAccessRequest[]
 
   @@map("admin_users")
 }
@@ -766,9 +778,9 @@ model MeetupChatMessage {
 }
 
 model Workshop {
-  id          String   @id @default(uuid())
+  id          String    @id @default(uuid())
   hostId      String
-  host        User     @relation(fields: [hostId], references: [id])
+  host        User      @relation(fields: [hostId], references: [id])
   title       String
   startsAt    DateTime
   durationMin Int
@@ -778,7 +790,7 @@ model Workshop {
   learn       String[]
   /// Set when the host or an admin cancels. Cancelled workshops are hidden and cannot be joined (ADR-0011).
   cancelledAt DateTime?
-  createdAt   DateTime @default(now())
+  createdAt   DateTime  @default(now())
 
   enrolments WorkshopEnrolment[]
 
@@ -981,4 +993,59 @@ model LegalPage {
   updatedAt   DateTime  @updatedAt
 
   @@map("legal_pages")
+}
+
+// ==================== CREATOR ACCESS (ADR-0012) ====================
+
+/// Code an admin hands out so a user can become a creator. Stored uppercase.
+model CreatorAccessCode {
+  id          String    @id @default(uuid())
+  code        String    @unique
+  note        String?
+  maxUses     Int?
+  usedCount   Int       @default(0)
+  expiresAt   DateTime?
+  active      Boolean   @default(true)
+  createdById String
+  createdBy   AdminUser @relation(fields: [createdById], references: [id])
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  redemptions CreatorAccessRedemption[]
+
+  @@map("creator_access_codes")
+}
+
+/// One per user: the code that gave them creator access.
+model CreatorAccessRedemption {
+  id        String            @id @default(uuid())
+  codeId    String
+  code      CreatorAccessCode @relation(fields: [codeId], references: [id])
+  userId    String            @unique
+  user      User              @relation(fields: [userId], references: [id])
+  createdAt DateTime          @default(now())
+
+  @@index([codeId])
+  @@map("creator_access_redemptions")
+}
+
+/// A user without a code asks admin for creator access.
+model CreatorAccessRequest {
+  id           String                     @id @default(uuid())
+  userId       String
+  user         User                       @relation(fields: [userId], references: [id])
+  name         String
+  city         String
+  socialUrl    String?
+  note         String?
+  status       CreatorAccessRequestStatus @default(PENDING)
+  reason       String?
+  reviewedById String?
+  reviewedBy   AdminUser?                 @relation(fields: [reviewedById], references: [id])
+  createdAt    DateTime                   @default(now())
+  updatedAt    DateTime                   @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@map("creator_access_requests")
 }

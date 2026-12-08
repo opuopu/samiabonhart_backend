@@ -144,8 +144,9 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
 
   it('lists a verified creator in the admin approval queue before approval', async () => {
     const a = await admin();
-    const { signUp, setRole, personaWebhook } = await import('./helpers');
+    const { signUp, setRole, personaWebhook, grantCreatorAccess } = await import('./helpers');
     const u = await signUp('queued');
+    await grantCreatorAccess(u);
     await setRole(u, 'CREATOR');
     let r = await api().post(`${V1}/creator/me`).set(bearer(u)).send({ displayName: 'Queued Maker', city: 'Washington', skills: ['Video'] });
     const profileId = r.body.data.id as string;
@@ -158,8 +159,9 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
 
   it('a creator who verifies ID before making the profile is still discoverable', async () => {
     const a = await admin();
-    const { signUp, setRole, setLocation, personaWebhook } = await import('./helpers');
+    const { signUp, setRole, setLocation, personaWebhook, grantCreatorAccess } = await import('./helpers');
     const u = await signUp('idfirst');
+    await grantCreatorAccess(u);
     await setRole(u, 'CREATOR');
     await setLocation(u, 38.95, -77.0);
     let r = await api().post(`${V1}/verification/session`).set(bearer(u)).send({});

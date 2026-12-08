@@ -44,7 +44,7 @@ const token = () => jwt.sign({ id: userId, email: 'c@x.io', role: 'CREATOR' }, '
 
 beforeEach(async () => {
   resetFake();
-  const u = await fakePrisma.user.create({ data: { email: 'c@x.io', handle: 'c', role: 'CREATOR' } });
+  const u = await fakePrisma.user.create({ data: { email: 'c@x.io', handle: 'c', role: 'CREATOR', creatorAccessAt: new Date() } });
   userId = u.id;
   await fakePrisma.creatorProfile.create({
     data: { userId, displayName: 'C', skills: ['photo'], city: 'Austin', payoutReady: true, idStatus: 'NONE' },

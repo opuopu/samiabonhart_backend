@@ -97,6 +97,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
     await tx.profileView.deleteMany({ where: { OR: [{ viewerId: userId }, { viewedId: userId }] } });
     await tx.emptyStateSeen.deleteMany({ where: { userId } });
     await tx.idempotencyKey.deleteMany({ where: { userId } });
+    await tx.creatorAccessRequest.deleteMany({ where: { userId } });
     if (profile) {
       await tx.creatorProfile.update({
         where: { id: profile.id },

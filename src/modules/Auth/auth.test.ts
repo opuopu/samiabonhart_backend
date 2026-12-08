@@ -349,6 +349,7 @@ describe('18+ check', () => {
     await request(app).post('/api/v1/auth/me/accept-terms').set(auth).send({ termsVersion: '2026-01' }).expect(200);
     expect(db.users[0].termsVersion).toBe('2026-01');
     expect(db.users[0].acceptedTermsAt).toBeInstanceOf(Date);
+    db.users[0].creatorAccessAt = new Date(); // ADR-0012: creator roles need access first
     await request(app).patch('/api/v1/auth/me/role').set(auth).send({ role: 'BOTH' }).expect(200);
     await request(app).patch('/api/v1/auth/me/role').set(auth).send({ role: 'ADMIN' }).expect(400);
     await request(app).get('/api/v1/auth/me').expect(401);

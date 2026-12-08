@@ -7,6 +7,7 @@ import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
 import { recordViolation } from '../Strike/violation.service';
+import { accessFor } from '../CreatorAccess/creatorAccess.service';
 import { moderateUploads } from '../Moderation/moderation.service';
 
 type TUpdateMe = {
@@ -26,7 +27,8 @@ const getMe = async (userId: string) => {
     select: { ...PRIVATE_USER_SELECT, creator: true },
   });
   if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
-  return { ...user, isPlus: await isPlus(userId) };
+  const [plus, creatorAccess] = await Promise.all([isPlus(userId), accessFor(userId)]);
+  return { ...user, isPlus: plus, creatorAccess };
 };
 
 const updateMe = async (userId: string, input: TUpdateMe) => {

@@ -40,6 +40,11 @@ export async function setLocation(u: TUser, lat: number, lng: number) {
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 }
 
+/** ADR-0012: creators need access first. Journey i covers the real code and request flows. */
+export async function grantCreatorAccess(u: TUser) {
+  await prisma.user.update({ where: { id: u.id }, data: { creatorAccessAt: new Date() } });
+}
+
 export async function setRole(u: TUser, role: 'CLIENT' | 'CREATOR' | 'BOTH') {
   const r = await api().patch(`${V1}/auth/me/role`).set(bearer(u)).send({ role });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
@@ -97,6 +102,7 @@ export async function readyCreator(
   opts: { lat?: number; lng?: number; priceCents?: number; goals?: string[]; mode?: string; adminUser?: TUser } = {},
 ): Promise<TCreator> {
   const u = await signUp(tag);
+  await grantCreatorAccess(u);
   await setRole(u, 'CREATOR');
   await setLocation(u, opts.lat ?? 38.95, opts.lng ?? -77.0);
 

@@ -17,6 +17,7 @@ const db = vi.hoisted(() => {
     profileView: { deleteMany: fn() },
     emptyStateSeen: { deleteMany: fn() },
     idempotencyKey: { deleteMany: fn() },
+    creatorAccessRequest: { deleteMany: fn() },
     offer: { updateMany: fn() },
     portfolioItem: { deleteMany: fn() },
     $executeRaw: fn(),

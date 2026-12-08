@@ -17,7 +17,7 @@ import app from '../src/app';
 
 const token = jwt.sign({ id: 'u1', email: 'k@x.test', role: 'CREATOR' }, 'test-secret');
 const asUser = (u: Record<string, unknown>) =>
-  db.user.findUnique.mockResolvedValue({ id: 'u1', email: 'k@x.test', role: 'CREATOR', deletedAt: null, ...u });
+  db.user.findUnique.mockResolvedValue({ id: 'u1', email: 'k@x.test', role: 'CREATOR', deletedAt: null, creatorAccessAt: new Date(), ...u });
 const unverified = { idStatus: 'NONE', blueCheck: false };
 const verified = { idStatus: 'VERIFIED', blueCheck: true };
 

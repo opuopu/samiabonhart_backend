@@ -14,6 +14,7 @@ import {
   TCodePurpose,
 } from './auth.constant';
 import { TSocialIdentity, verifyAppleIdToken, verifyGoogleIdToken } from './auth.social';
+import { accessFor, assertCreatorAccess } from '../CreatorAccess/creatorAccess.service';
 import {
   checkHandleRules,
   codeMatches,
@@ -338,7 +339,7 @@ const getUser = async (userId: string) => {
   return user;
 };
 
-const me = async (userId: string) => toPublicUser(await getUser(userId));
+const me = async (userId: string) => ({ ...toPublicUser(await getUser(userId)), creatorAccess: await accessFor(userId) });
 
 const suggestHandles = async (base: string) => {
   const stem = base.replace(/[^a-z0-9._]/g, '').replace(/^\.+|\.+$/g, '').slice(0, 15) || 'user';
@@ -380,6 +381,8 @@ const setHandle = async (userId: string, raw: string) => {
 const setRole = async (userId: string, role: 'CLIENT' | 'CREATOR' | 'BOTH') => {
   const current = await getUser(userId);
   if (current.role === 'ADMIN') throw new AppError(httpStatus.FORBIDDEN, 'Admin role cannot be changed here.');
+  // ADR-0012: becoming a creator needs an access code or an approved request.
+  if (role !== 'CLIENT') await assertCreatorAccess(userId);
   const user = (await prisma.user.update({ where: { id: userId }, data: { role } })) as TUser;
   return toPublicUser(user);
 };

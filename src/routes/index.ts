@@ -31,6 +31,7 @@ import { ContentRoutes } from '../modules/Content/content.route';
 import { InviteRoutes } from '../modules/Invite/invite.route';
 import { PublicRoutes } from '../modules/Public/public.route';
 import { AppVersionRoutes } from '../modules/AppVersion/appVersion.route';
+import { CreatorAccessRoutes } from '../modules/CreatorAccess/creatorAccess.route';
 
 type TModuleRoutes = {
   path: string;
@@ -78,6 +79,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/content', route: ContentRoutes },
   { path: '/public', route: PublicRoutes },
   { path: '/app', route: AppVersionRoutes },
+  { path: '/creator-access', route: CreatorAccessRoutes },
 ];
 
 moduleRoutes.forEach((route) => router.use(route.path, route.route));

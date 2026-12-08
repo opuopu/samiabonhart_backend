@@ -1,0 +1,48 @@
+import { z } from 'zod';
+import { CODE_PATTERN } from './creatorAccess.constant';
+
+const redeem = z.object({ body: z.object({ code: z.string().trim().min(1).max(64) }).strict() });
+
+const createRequest = z.object({
+  body: z
+    .object({
+      name: z.string().trim().min(1).max(80),
+      city: z.string().trim().min(1).max(80),
+      socialUrl: z.string().trim().url().max(300).optional(),
+      note: z.string().trim().max(500).optional(),
+    })
+    .strict(),
+});
+
+const codeField = z
+  .string()
+  .trim()
+  .transform((s) => s.toUpperCase())
+  .refine((s) => CODE_PATTERN.test(s), { message: 'Use 4-32 letters, digits or dashes' });
+
+const createCode = z.object({
+  body: z
+    .object({
+      code: codeField.optional(),
+      note: z.string().trim().max(200).optional(),
+      maxUses: z.number().int().min(1).max(100_000).optional(),
+      expiresAt: z.coerce.date().optional(),
+    })
+    .strict(),
+});
+
+const updateCode = z.object({
+  body: z
+    .object({
+      note: z.string().trim().max(200).nullable(),
+      maxUses: z.number().int().min(1).max(100_000).nullable(),
+      expiresAt: z.coerce.date().nullable(),
+      active: z.boolean(),
+    })
+    .partial()
+    .strict(),
+});
+
+const decline = z.object({ body: z.object({ reason: z.string().trim().min(1).max(500) }).strict() });
+
+export const CreatorAccessValidation = { redeem, createRequest, createCode, updateCode, decline };

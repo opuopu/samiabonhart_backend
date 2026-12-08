@@ -61,3 +61,6 @@ BUSINESS_RULE_DEFAULTS.SEAT_FULL_REFUND_HOURS = { value: 24, note: 'Paid meetup/
 BUSINESS_RULE_DEFAULTS.SEAT_LATE_REFUND_RATE = { value: 0, note: 'Paid seat: share refunded when the member cancels later than that (0 = none)' };
 BUSINESS_RULE_DEFAULTS.SEAT_HOLD_MINUTES = { value: 30, note: 'Minutes an unpaid seat is kept before it is released' };
 BUSINESS_RULE_DEFAULTS.WORKSHOP_SEATS_MAX = { value: 100, note: 'Most seats a workshop can have' };
+
+// Added by the creator access work (ADR-0012).
+BUSINESS_RULE_DEFAULTS.CREATOR_CODE_REQUIRED = { value: true, note: 'Creators need an admin access code or an approved request before creator setup' };

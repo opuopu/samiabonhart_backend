@@ -5,7 +5,7 @@ import { prisma } from './prisma';
 import { emitToRoom, userRoom } from '../realtime/io';
 
 /** Types the user cannot turn off (NOTIF-02: safety and payment). */
-export const MANDATORY_PREFIXES = ['safety.', 'payment.', 'payout.', 'policy.', 'verification.'];
+export const MANDATORY_PREFIXES = ['safety.', 'payment.', 'payout.', 'policy.', 'verification.', 'access.'];
 
 export type NotifyOptions = {
   title: string;

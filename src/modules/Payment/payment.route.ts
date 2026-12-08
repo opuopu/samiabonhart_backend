@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import auth from '../../middlewares/auth';
 import { idempotency } from '../../middlewares/idempotency';
+import requireCreatorAccess from '../../middlewares/requireCreatorAccess';
 import validateRequest from '../../middlewares/validateRequest';
 import { USER_ROLE } from '../User/user.utils';
 import { PaymentController as C } from './payment.controller';
@@ -10,7 +11,7 @@ const router = Router();
 const creator = auth(USER_ROLE.creator, USER_ROLE.both);
 const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both);
 
-router.post('/connect/onboarding', creator, idempotency, C.onboarding);
+router.post('/connect/onboarding', creator, requireCreatorAccess, idempotency, C.onboarding);
 router.get('/connect/status', creator, C.status);
 // PAY-08 receipts (client and creator), built from the ledger.
 router.get('/receipts', anyUser, C.receipts);

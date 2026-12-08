@@ -39,3 +39,8 @@ temp/
 
 # Vercel
 .vercel
+
+# Local editor config
+AGENTS.md
+CLAUDE.md
+.claude/

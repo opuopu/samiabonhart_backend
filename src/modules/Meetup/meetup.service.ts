@@ -83,16 +83,21 @@ type Row = { id: string; title: string; startsAt: Date; placeText: string; capac
  */
 export async function listMeetups(userId: string, q: { lat: number; lng: number; radiusMi?: number }, now = new Date()) {
   const plus = await isPlus(userId);
-  const maxMi = await getBusinessRule<number>(plus ? 'PLUS_MAX_RADIUS_MI' : 'FREE_MAX_RADIUS_MI');
-  const radiusM = Math.min(q.radiusMi ?? maxMi, maxMi) * MILES_TO_METERS;
   const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
+  const rawMax = await getBusinessRule<number>(plus ? 'PLUS_MAX_RADIUS_MI' : 'FREE_MAX_RADIUS_MI');
+  // PLUS_MAX_RADIUS_MI 0 = no limit for Plus. Free always has a cap.
+  const maxMi = plus && !(rawMax > 0) ? null : rawMax;
+  // No limit: the asked radius is not capped; with none asked, nearby (free radius) is the default.
+  const asked = q.radiusMi != null && Number.isFinite(q.radiusMi) && q.radiusMi > 0 ? q.radiusMi : undefined;
+  const mi = maxMi == null ? (asked ?? (await getBusinessRule<number>('FREE_MAX_RADIUS_MI'))) : Math.min(asked ?? maxMi, maxMi);
+  const within = Prisma.sql`ST_DWithin(m."location", ${point}, ${mi * MILES_TO_METERS})`;
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
     SELECT m."id", m."title", m."startsAt", m."placeText", m."capacity", m."priceCents", m."hostId",
       ST_Distance(m."location", ${point}) AS "distanceM",
       (SELECT COUNT(*)::int FROM "meetup_rsvps" r WHERE r."meetupId" = m."id" AND r."paymentStatus" IN ('FREE', 'PAID')) AS "going"
     FROM "meetups" m
     WHERE m."approved" = true AND m."cancelledAt" IS NULL AND m."startsAt" > ${now} AND m."location" IS NOT NULL
-      AND ST_DWithin(m."location", ${point}, ${radiusM})
+      AND ${within}
     ORDER BY m."startsAt" ASC LIMIT 100`);
 
   if (!plus) {

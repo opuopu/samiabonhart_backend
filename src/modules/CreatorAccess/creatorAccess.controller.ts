@@ -10,8 +10,10 @@ const adminId = (res: Response): string => res.locals.adminId;
 
 const status = catchAsync(async (req: Request, res: Response) => respond(res, await S.status(req.user.id), 'Creator access'));
 const redeem = catchAsync(async (req: Request, res: Response) => respond(res, await S.redeem(req.user.id, req.body.code), 'Creator access granted'));
+const check = catchAsync(async (req: Request, res: Response) => respond(res, await S.check(req.body.code), 'Code is valid'));
+// Login is optional here: req.user is set only when a valid token was sent.
 const createRequest = catchAsync(async (req: Request, res: Response) =>
-  respond(res, await S.createRequest(req.user.id, req.body), 'Request sent', httpStatus.CREATED));
+  respond(res, await S.createRequest(req.user?.id, req.body), 'Request sent', httpStatus.CREATED));
 
 const paged = (message: string, fn: (req: Request, res: Response, p: ReturnType<typeof parsePage>) => Promise<{ rows: unknown[]; total: number }>) =>
   catchAsync(async (req: Request, res: Response) => {
@@ -22,6 +24,7 @@ const paged = (message: string, fn: (req: Request, res: Response, p: ReturnType<
 
 export const CreatorAccessController = {
   status,
+  check,
   redeem,
   createRequest,
   listCodes: paged('Creator codes', (_req, res, p) => S.listCodes(adminId(res), p)),

@@ -114,7 +114,7 @@ export function makeDb() {
     bookingEvent: table('bookingEvent'),
     delivery: table('delivery'),
     ledgerEntry: table('ledgerEntry'),
-    creditEntry: table('creditEntry'),
+    creditEntry: table('creditEntry', () => ({ bookingId: null, expiresAt: null, remainingCents: null, reminderAt: null })),
     promoCode: table('promoCode', () => ({ usedCount: 0 })),
     businessRule: table('businessRule'),
     webhookEvent: table('webhookEvent', () => ({ receivedAt: new Date() })),

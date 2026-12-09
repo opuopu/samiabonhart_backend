@@ -23,7 +23,11 @@ export const creatorsQuerySchema = z.object({
   trustedOnly: bool.optional(),
   availableToday: bool.optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
+  /** Plus only: search with no distance limit (ignored for free users). */
+  anywhere: bool.optional(),
 });
+
+export const featuredQuerySchema = creatorsQuerySchema.pick({ lat: true, lng: true, limit: true });
 
 export const searchQuerySchema = creatorsQuerySchema.extend({
   q: z.string().trim().min(1).max(80),

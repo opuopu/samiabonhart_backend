@@ -224,10 +224,12 @@ describe('who viewed', () => {
   it('Plus: list', async () => {
     m.isPlus.mockResolvedValue(true);
     m.viewCount.mockResolvedValue(1);
-    m.viewMany.mockResolvedValue([{ at: new Date(0), viewer: { id: 'v', displayName: 'Vi', handle: 'vi', avatarUrl: null } }]);
+    m.viewMany.mockResolvedValue([{ at: new Date(0), viewer: { id: 'v', handle: 'vi' } }]);
     const res = await request(app).get('/profile-views/who-viewed');
     expect(res.body.data.locked).toBe(false);
-    expect(res.body.data.viewers[0]).toMatchObject({ id: 'v', displayName: 'Vi' });
+    // Handles only: no name, no avatar.
+    expect(res.body.data.viewers).toEqual([{ id: 'v', handle: 'vi', at: new Date(0).toISOString() }]);
+    expect(m.viewMany.mock.calls[0][0].select).toEqual({ at: true, viewer: { select: { id: true, handle: true } } });
   });
 });
 
@@ -242,5 +244,50 @@ describe('recording views', () => {
     m.isPlus.mockResolvedValue(false); // lapsed Plus: flag ignored
     expect(await ProfileViewService.record('a', 'b')).toBe(true);
     expect(m.viewCreate).toHaveBeenCalledTimes(2);
+  });
+});
+
+const sqlOf = (call: number) => (m.queryRaw.mock.calls[call][0] as any).sql as string;
+const noLimitRules = async (k: string) =>
+  ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 0, TEASER_MAX_COUNT: 12, EMPTY_STATE_RADIUS_MI: 25 } as Record<string, number>)[k];
+
+describe('Plus radius: PLUS_MAX_RADIUS_MI 0 = no limit', () => {
+  it('Plus radius is not capped; anywhere drops the distance filter', async () => {
+    m.rule.mockImplementation(noLimitRules);
+    m.isPlus.mockResolvedValue(true);
+    m.queryRaw.mockResolvedValue([row('far', 900)]);
+    const big = await request(app).get(`/creators${near}&radiusMi=900`);
+    expect(big.body.data.radiusMi).toBe(900);
+    expect(sqlOf(0)).toContain('ST_DWithin');
+    m.queryRaw.mockClear();
+    const any = await request(app).get(`/creators${near}&anywhere=true`);
+    expect(any.body.data.radiusMi).toBeNull();
+    expect(sqlOf(0)).not.toContain('ST_DWithin');
+    expect(any.body.data.teasers).toEqual([]);
+  });
+
+  it('free stays at 30 mi; teasers come from any distance beyond it', async () => {
+    m.rule.mockImplementation(noLimitRules);
+    m.isPlus.mockResolvedValue(false);
+    m.queryRaw.mockResolvedValueOnce([row('a', 5)]).mockResolvedValueOnce([row('x', 2500, 1)]);
+    const res = await request(app).get(`/creators${near}&radiusMi=500&anywhere=true`);
+    expect(res.body.data.radiusMi).toBe(30);
+    expect(sqlOf(0)).toContain('ST_DWithin');
+    expect(sqlOf(1)).not.toContain('ST_DWithin'); // teaser ring has no outer limit
+    expect(res.body.data.teasers[0]).toEqual({ locked: true, blurredPhoto: true, role: 'Photographer', distanceMi: 2500 });
+  });
+});
+
+describe('featured row', () => {
+  it('GET /creators/featured: featured only, admin flag counts, free gets teasers beyond 30 mi', async () => {
+    m.isPlus.mockResolvedValue(false);
+    m.queryRaw.mockResolvedValueOnce([{ ...row('f', 3), featured: true }]).mockResolvedValueOnce([row('far', 80, 4)]);
+    const res = await request(app).get(`/creators/featured${near}&limit=5`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.creators.map((c: any) => [c.id, c.featured])).toEqual([['f', true]]);
+    expect(sqlOf(0)).toContain('cp."featured" = true');
+    expect(res.body.data.teasers).toHaveLength(1);
+    expect(res.body.data.teaserCount).toBe(4);
+    expect(m.userFindFirst).not.toHaveBeenCalled(); // not routed to /creators/:id
   });
 });

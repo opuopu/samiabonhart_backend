@@ -46,8 +46,16 @@ const remove = async (userId: string, itemId: string) => {
 const listAll = (creatorId: string) =>
   prisma.portfolioItem.findMany({ where: { creatorId }, orderBy: [{ sort: 'asc' }, { createdAt: 'asc' }] });
 
-/** Public list: flagged or removed media is hidden until an admin approves it (SAFE-04). */
-const listForCreator = async (creatorId: string) => visibleOnly(await listAll(creatorId), (i) => i.mediaUrl);
+/**
+ * Public list: flagged or removed media is hidden until an admin approves it (SAFE-04).
+ * Creators without Plus show only the first FREE_PORTFOLIO_LIMIT items (by order); the rest are kept, not deleted.
+ */
+const listForCreator = async (creatorId: string) => {
+  const items = await visibleOnly(await listAll(creatorId), (i) => i.mediaUrl);
+  const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true } });
+  if (creator && (await isPlus(creator.userId))) return items;
+  return items.slice(0, await getBusinessRule<number>('FREE_PORTFOLIO_LIMIT'));
+};
 
 /** The owner still sees everything they uploaded. */
 const listMine = async (userId: string) => listAll((await getOwnCreator(userId)).id);

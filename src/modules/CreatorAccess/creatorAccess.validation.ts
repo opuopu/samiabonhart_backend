@@ -3,11 +3,15 @@ import { CODE_PATTERN } from './creatorAccess.constant';
 
 const redeem = z.object({ body: z.object({ code: z.string().trim().min(1).max(64) }).strict() });
 
+// ADR-0013 field names (whatYouCreate, workUrl); note and socialUrl still accepted.
 const createRequest = z.object({
   body: z
     .object({
       name: z.string().trim().min(1).max(80),
+      email: z.string().trim().toLowerCase().email().max(200).optional(),
       city: z.string().trim().min(1).max(80),
+      whatYouCreate: z.string().trim().max(500).optional(),
+      workUrl: z.string().trim().url().max(300).optional(),
       socialUrl: z.string().trim().url().max(300).optional(),
       note: z.string().trim().max(500).optional(),
     })
@@ -24,6 +28,8 @@ const createCode = z.object({
   body: z
     .object({
       code: codeField.optional(),
+      kind: z.enum(['AGENCY', 'PERSONAL']).optional(),
+      agencyName: z.string().trim().min(1).max(120).optional(),
       note: z.string().trim().max(200).optional(),
       maxUses: z.number().int().min(1).max(100_000).optional(),
       expiresAt: z.coerce.date().optional(),
@@ -45,4 +51,4 @@ const updateCode = z.object({
 
 const decline = z.object({ body: z.object({ reason: z.string().trim().min(1).max(500) }).strict() });
 
-export const CreatorAccessValidation = { redeem, createRequest, createCode, updateCode, decline };
+export const CreatorAccessValidation = { redeem, check: redeem, createRequest, createCode, updateCode, decline };

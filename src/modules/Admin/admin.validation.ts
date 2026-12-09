@@ -37,3 +37,7 @@ export const cityCreateSchema = z.object({
 export const cityUpdateSchema = z.object({
   body: z.object({ name: z.string().min(1).optional(), country: z.string().min(2).optional(), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional() }),
 });
+
+// ADR-0013: Featured and free Plus (ADMIN only, audited).
+export const featureSchema = z.object({ body: z.object({ featured: z.boolean() }).strict() });
+export const grantPlusSchema = z.object({ body: z.object({ days: z.number().int().min(1).max(3650).optional() }).strict() });

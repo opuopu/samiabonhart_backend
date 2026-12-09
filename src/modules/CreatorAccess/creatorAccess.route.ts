@@ -1,10 +1,10 @@
 import express from 'express';
-import rateLimit from 'express-rate-limit';
-import auth from '../../middlewares/auth';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import auth, { optionalAuth } from '../../middlewares/auth';
 import validateRequest from '../../middlewares/validateRequest';
 import { requireAdminRole as A } from '../Admin/admin.audit';
 import { USER_ROLE } from '../User/user.utils';
-import { REDEEM_LIMIT } from './creatorAccess.constant';
+import { CHECK_LIMIT, REDEEM_LIMIT } from './creatorAccess.constant';
 import { CreatorAccessController as C } from './creatorAccess.controller';
 import { CreatorAccessValidation as V } from './creatorAccess.validation';
 
@@ -19,10 +19,22 @@ const redeemLimit = rateLimit({
   message: { success: false, message: 'Too many tries. Please wait and try again.', code: 'RATE_LIMITED' },
 });
 
+// Per IP: these routes work before sign-up (ADR-0013).
+const ipLimit = (name: string, opts: { windowMs: number; limit: number }) => rateLimit({
+  ...opts,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `${name}:${ipKeyGenerator(req.ip ?? 'unknown')}`,
+  message: { success: false, message: 'Too many tries. Please wait and try again.', code: 'RATE_LIMITED' },
+});
+const checkLimit = ipLimit('creator-check', CHECK_LIMIT);
+const requestLimit = ipLimit('creator-request', CHECK_LIMIT);
+
 const router = express.Router();
+router.post('/check', checkLimit, validateRequest(V.check), C.check);
 router.get('/status', anyUser, C.status);
 router.post('/redeem', anyUser, redeemLimit, validateRequest(V.redeem), C.redeem);
-router.post('/requests', anyUser, validateRequest(V.createRequest), C.createRequest);
+router.post('/requests', requestLimit, optionalAuth, validateRequest(V.createRequest), C.createRequest);
 export const CreatorAccessRoutes = router;
 
 /** Mounted under /admin (after adminOnly). ADMIN writes, SUPPORT reads. */

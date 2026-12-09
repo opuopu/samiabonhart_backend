@@ -59,7 +59,8 @@ async function getLimits(userId: string) {
     getBusinessRule<number>('FREE_MAX_RADIUS_MI'),
     getBusinessRule<number>('PLUS_MAX_RADIUS_MI'),
   ]);
-  return { plus, free, plusMax };
+  // PLUS_MAX_RADIUS_MI 0 (default) = Plus has no distance limit.
+  return { plus, free, plusMax: plusMax > 0 ? plusMax : null };
 }
 
 async function getTeaserMax(): Promise<number> {
@@ -126,29 +127,37 @@ function filters(q: CreatorsQuery, viewerId: string, text?: string): Prisma.Sql[
   return f;
 }
 
+/** Featured: set by admin (agency creators), or Plus with a good rating. */
+const FEATURED_SQL = Prisma.sql`(cp."featured" = true OR (cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${MIN_FEATURED_RATING}
+        AND EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = cp."userId" AND s."status" IN ('TRIAL','ACTIVE','GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > now()))))`;
+
+/** Creators between minM and maxM metres (maxM null = no outer limit), featured first, then nearest. */
 function ring(
   q: CreatorsQuery,
   viewerId: string,
   minM: number,
-  maxM: number,
+  maxM: number | null,
   limit: number,
   text?: string,
+  featuredOnly = false,
 ): Promise<Row[]> {
-  const where = Prisma.join(filters(q, viewerId, text), ' AND ');
+  const f = filters(q, viewerId, text);
+  if (featuredOnly) f.push(FEATURED_SQL);
+  const where = Prisma.join(f, ' AND ');
   const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
+  const within = maxM == null ? Prisma.sql`TRUE` : Prisma.sql`ST_DWithin(u."location", ${point}, ${maxM})`;
   return prisma.$queryRaw<Row[]>(Prisma.sql`
     SELECT u."id", cp."id" AS "creatorProfileId", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl",
       cp."skills", ST_Distance(u."location", ${point}) AS "distanceM",
       ROUND(ST_Y(u."location"::geometry)::numeric, 2)::float AS "lat", ROUND(ST_X(u."location"::geometry)::numeric, 2)::float AS "lng",
       CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
       cp."ratingCount", cp."online",
-      (cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${MIN_FEATURED_RATING}
-        AND EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND s."status" IN ('TRIAL','ACTIVE','GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > now()))) AS "featured",
+      ${FEATURED_SQL} AS "featured",
       (SELECT MIN(o."priceCents") FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active") AS "fromPriceCents",
       COUNT(*) OVER() AS "total"
     FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id"
     WHERE u."location" IS NOT NULL
-      AND ST_DWithin(u."location", ${point}, ${maxM})
+      AND ${within}
       AND ST_Distance(u."location", ${point}) > ${minM}
       AND ${where}
     ORDER BY "featured" DESC, "distanceM" ASC
@@ -208,16 +217,17 @@ async function run(userId: string, q: CreatorsQuery, text?: string) {
   const { plus, free, plusMax } = await getLimits(userId);
   await assertCentreAllowed(userId, plus, free, q.lat, q.lng);
 
-  const cap = plus ? plusMax : free;
-  const radius = Math.min(q.maxDistance ?? q.radiusMi ?? free, cap);
+  const cap = plus ? plusMax : free; // null = no limit
+  const asked = q.maxDistance ?? q.radiusMi ?? (plus && q.anywhere ? null : free);
+  const radius = asked == null ? cap : cap == null ? asked : Math.min(asked, cap);
   const limit = q.limit ?? DEFAULT_PAGE_LIMIT;
 
-  const rows = await ring(q, userId, -1, radius * MILES_TO_METERS, limit, text);
+  const rows = await ring(q, userId, -1, radius == null ? null : radius * MILES_TO_METERS, limit, text);
   const result: {
     creators: ReturnType<typeof toCreator>[];
     teasers: Teaser[];
     teaserCount: number;
-    radiusMi: number;
+    radiusMi: number | null;
     plus: boolean;
     emptyCity?: boolean;
   } = { creators: await hidePhotos(rows.map(toCreator)), teasers: [], teaserCount: 0, radiusMi: radius, plus };
@@ -225,7 +235,8 @@ async function run(userId: string, q: CreatorsQuery, text?: string) {
 
   if (!plus) {
     const teaserMax = await getTeaserMax();
-    const locked = await ring(q, userId, free * MILES_TO_METERS, plusMax * MILES_TO_METERS, teaserMax, text);
+    // Free users see everything beyond the free radius as locked teasers, at any distance.
+    const locked = await ring(q, userId, free * MILES_TO_METERS, null, teaserMax, text);
     result.teasers = locked.map(toTeaser);
     result.teaserCount = locked.length ? Number(locked[0].total) : 0;
   }
@@ -233,6 +244,25 @@ async function run(userId: string, q: CreatorsQuery, text?: string) {
 }
 
 const creators = (userId: string, q: CreatorsQuery) => run(userId, q);
+
+/**
+ * Home "Featured" row: featured creators only, nearest first. Free users get the ones inside
+ * the free radius; featured creators farther out come back as locked teasers.
+ */
+async function featured(userId: string, q: CreatorsQuery) {
+  const { plus, free, plusMax } = await getLimits(userId);
+  await assertCentreAllowed(userId, plus, free, q.lat, q.lng);
+  const limit = q.limit ?? DEFAULT_PAGE_LIMIT;
+  const maxMi = plus ? plusMax : free;
+  const rows = await ring(q, userId, -1, maxMi == null ? null : maxMi * MILES_TO_METERS, limit, undefined, true);
+  const result = { creators: await hidePhotos(rows.map(toCreator)), teasers: [] as Teaser[], teaserCount: 0, plus };
+  if (!plus) {
+    const locked = await ring(q, userId, free * MILES_TO_METERS, null, await getTeaserMax(), undefined, true);
+    result.teasers = locked.map(toTeaser);
+    result.teaserCount = locked.length ? Number(locked[0].total) : 0;
+  }
+  return result;
+}
 const search = (userId: string, q: CreatorsQuery & { q: string }) => run(userId, q, q.q);
 
 /** Full creator profile. Free users: 402 when the creator is beyond the free radius. */
@@ -326,4 +356,4 @@ async function listCities() {
   return prisma.city.findMany({ where: { active: true }, orderBy: { name: 'asc' } });
 }
 
-export const DiscoveryService = { creators, search, getCreator, listCities, getAvailability };
+export const DiscoveryService = { creators, featured, search, getCreator, listCities, getAvailability };

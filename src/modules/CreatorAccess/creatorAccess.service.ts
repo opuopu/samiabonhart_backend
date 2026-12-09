@@ -2,12 +2,16 @@ import crypto from 'crypto';
 import httpStatus from 'http-status';
 import AppError, { codedError } from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
-import { CONTACT_BLOCKED_MESSAGE, checkContact } from '../../lib/contactBlocker';
+import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
+import { sendEmail } from '../../lib/email';
+import { logger } from '../../lib/logger';
 import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
-import { tell } from '../../lib/tell';
+import { ruleNumber } from '../../lib/ruleNumber';
 import { withAudit } from '../Admin/admin.audit';
-import { ACCESS_ERROR, CREATOR_CODE_RULE, normalizeCode } from './creatorAccess.constant';
+import {
+  ACCESS_ERROR, COMP_PRODUCT, CREATOR_CODE_RULE, PERSONAL_ALPHABET, PERSONAL_LENGTH, PERSONAL_PREFIX, normalizeCode,
+} from './creatorAccess.constant';
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
@@ -42,15 +46,88 @@ const requestView = (r: { status: string; reason: string | null } | null) =>
 const latestRequest = (userId: string) =>
   prisma.creatorAccessRequest.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' } });
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** The user's free Plus from an agency code or an admin grant (latest row). */
+export const compPlusFor = (db: Tx | typeof prisma, userId: string) =>
+  db.subscription.findFirst({ where: { userId, store: 'COMP' }, orderBy: { createdAt: 'desc' } });
+
+/** Date a declined creator may submit again, or null when nothing blocks them. */
+export async function canReapplyAt(p: { status: string; declinedAt: Date | null }): Promise<Date | null> {
+  if (p.status !== 'REJECTED' || !p.declinedAt) return null;
+  return new Date(p.declinedAt.getTime() + (await ruleNumber('CREATOR_REAPPLY_DAYS')) * DAY_MS);
+}
+
 // ---------------- user ----------------
 
 async function status(userId: string) {
-  const [access, request] = await Promise.all([accessFor(userId), latestRequest(userId)]);
-  return { ...access, request: requestView(request) };
+  const [access, request, redemption, comp, creator] = await Promise.all([
+    accessFor(userId),
+    latestRequest(userId),
+    prisma.creatorAccessRedemption.findUnique({ where: { userId }, select: { code: { select: { kind: true, agencyName: true } } } }),
+    compPlusFor(prisma, userId),
+    prisma.creatorProfile.findUnique({ where: { userId }, select: { status: true, declineReason: true, declinedAt: true } }),
+  ]);
+  return {
+    ...access,
+    kind: redemption?.code.kind ?? null,
+    agencyName: redemption?.code.agencyName ?? null,
+    plusUntil: comp?.periodEnd ?? null,
+    plus: comp ? { periodEnd: comp.periodEnd, active: comp.status === 'ACTIVE' && !!comp.periodEnd && comp.periodEnd > new Date() } : null,
+    request: requestView(request),
+    review: creator
+      ? { status: creator.status, declineReason: creator.declineReason, canReapplyAt: await canReapplyAt(creator) }
+      : null,
+  };
+}
+
+type TCodeRow = { kind: 'AGENCY' | 'PERSONAL'; agencyName: string | null; active: boolean; expiresAt: Date | null; maxUses: number | null; usedCount: number };
+
+/** Same checks and error codes for check and redeem. */
+function assertUsable<T extends TCodeRow>(row: T | null): T {
+  if (!row || !row.active) throw codedError(httpStatus.NOT_FOUND, 'That code is not valid.', ACCESS_ERROR.invalid);
+  if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) {
+    throw codedError(httpStatus.GONE, 'That code has expired.', ACCESS_ERROR.expired);
+  }
+  if (row.maxUses !== null && row.usedCount >= row.maxUses) {
+    throw codedError(httpStatus.CONFLICT, 'That code has been used up.', ACCESS_ERROR.usedUp);
+  }
+  return row;
+}
+
+/** Public, before sign-up: checks a code without using it. */
+async function check(rawCode: string) {
+  const row = assertUsable(await prisma.creatorAccessCode.findUnique({ where: { code: normalizeCode(rawCode) } }));
+  return { valid: true, kind: row.kind, agencyName: row.agencyName ?? null };
+}
+
+const grantView = (code: { kind: string; agencyName: string | null }, comp: { periodEnd: Date | null } | null) => ({
+  granted: true,
+  kind: code.kind,
+  agencyName: code.agencyName ?? null,
+  plusUntil: code.kind === 'AGENCY' && comp ? comp.periodEnd : null,
+});
+
+/** Agency perk: one COMP subscription per user (grantedById null = from an agency code). */
+async function grantAgencyPlus(tx: Tx, userId: string, days: number) {
+  const had = await tx.subscription.findFirst({ where: { userId, store: 'COMP', grantedById: null } });
+  if (had) return had;
+  return tx.subscription.create({
+    data: {
+      userId, store: 'COMP', product: COMP_PRODUCT, period: 'ANNUAL', status: 'ACTIVE', trial: false,
+      periodEnd: new Date(Date.now() + days * DAY_MS),
+    },
+  });
 }
 
 async function redeem(userId: string, rawCode: string) {
   const code = normalizeCode(rawCode);
+  const plusDays = await ruleNumber('AGENCY_PLUS_DAYS');
+  const again = async () => {
+    const mine = await prisma.creatorAccessRedemption.findUnique({ where: { userId }, include: { code: true } });
+    if (mine?.code.code !== code) return null;
+    return grantView(mine.code, await compPlusFor(prisma, userId));
+  };
   try {
     return await prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({
@@ -59,7 +136,7 @@ async function redeem(userId: string, rawCode: string) {
       });
       if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
       // Same user, same code again: answer as before, count nothing.
-      if (user.creatorAccessRedemption?.code.code === code) return { granted: true };
+      if (user.creatorAccessRedemption?.code.code === code) return 'AGAIN' as const;
       if (user.creatorAccessAt || user.creatorAccessRedemption) {
         throw codedError(httpStatus.CONFLICT, 'You already have creator access.', ACCESS_ERROR.alreadyGranted);
       }
@@ -79,34 +156,54 @@ async function redeem(userId: string, rawCode: string) {
 
       await tx.creatorAccessRedemption.create({ data: { codeId: row.id, userId } });
       await tx.user.update({ where: { id: userId }, data: { creatorAccessAt: new Date() } });
-      return { granted: true };
-    });
+      const comp = row.kind === 'AGENCY' ? await grantAgencyPlus(tx, userId, plusDays) : null;
+      return grantView(row, comp);
+    }).then(async (out) => (out === 'AGAIN' ? (await again()) ?? { granted: true, kind: null, agencyName: null, plusUntil: null } : out));
   } catch (err) {
     // Two redeems from the same user at once: the loser rolls back (no extra use counted).
     if (isUniqueClash(err)) {
-      const mine = await prisma.creatorAccessRedemption.findUnique({ where: { userId }, include: { code: { select: { code: true } } } });
-      if (mine?.code.code === code) return { granted: true };
+      const same = await again();
+      if (same) return same;
       throw codedError(httpStatus.CONFLICT, 'You already have creator access.', ACCESS_ERROR.alreadyGranted);
     }
     throw err;
   }
 }
 
-type TRequestInput = { name: string; city: string; socialUrl?: string; note?: string };
+type TRequestInput = {
+  name: string; city: string; email?: string;
+  whatYouCreate?: string; workUrl?: string; note?: string; socialUrl?: string;
+};
 
-async function createRequest(userId: string, input: TRequestInput) {
-  if (checkContact(input.note).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+/** The same answer whether a request was saved or a PENDING one already existed. */
+const REQUEST_RECEIVED = { status: 'PENDING' as const };
+
+/** Works with or without a login. A second PENDING request from the same email creates nothing. */
+async function createRequest(userId: string | undefined, input: TRequestInput) {
+  const note = input.whatYouCreate ?? input.note ?? null;
+  const socialUrl = input.workUrl ?? input.socialUrl ?? null;
+  if (firstBlockedField({ name: input.name, note })) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+
+  const user = userId
+    ? await prisma.user.findUnique({ where: { id: userId }, select: { email: true, creatorAccessAt: true } })
+    : null;
+  if (userId && !user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
+  if (user?.creatorAccessAt) throw codedError(httpStatus.CONFLICT, 'You already have creator access.', ACCESS_ERROR.alreadyGranted);
+  const email = (input.email ?? user?.email ?? '').trim().toLowerCase();
+  if (!email) throw new AppError(httpStatus.BAD_REQUEST, 'Email is required');
+
   return prisma.$transaction(async (tx) => {
-    // One PENDING request per user, even with two taps at once.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`creator-access:${userId}`}))`;
-    const user = await tx.user.findUnique({ where: { id: userId }, select: { creatorAccessAt: true } });
-    if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
-    if (user.creatorAccessAt) throw codedError(httpStatus.CONFLICT, 'You already have creator access.', ACCESS_ERROR.alreadyGranted);
-    const pending = await tx.creatorAccessRequest.findFirst({ where: { userId, status: 'PENDING' } });
-    if (pending) throw codedError(httpStatus.CONFLICT, 'Your request is already waiting for review.', ACCESS_ERROR.requestPending);
-    return tx.creatorAccessRequest.create({
-      data: { userId, name: input.name, city: input.city, socialUrl: input.socialUrl ?? null, note: input.note ?? null },
+    // One PENDING request per email, even with two taps at once.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`creator-access:${email}`}))`;
+    const pending = await tx.creatorAccessRequest.findFirst({
+      where: { status: 'PENDING', OR: [{ email }, ...(userId ? [{ userId }] : [])] },
+      select: { id: true },
     });
+    if (pending) return REQUEST_RECEIVED;
+    await tx.creatorAccessRequest.create({
+      data: { userId: userId ?? null, email, name: input.name, city: input.city, socialUrl, note },
+    });
+    return REQUEST_RECEIVED;
   });
 }
 
@@ -120,23 +217,54 @@ const logView = (adminId: string, action: string, target: string, meta?: Record<
 
 const userBrief = { select: { id: true, handle: true, displayName: true, email: true } } as const;
 
+/** Codes with stats: sent = redemptions, approved = redeemers whose creator profile is APPROVED. */
 async function listCodes(adminId: string, p: Page) {
-  const [rows, total] = await Promise.all([
-    prisma.creatorAccessCode.findMany({ skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' } }),
+  const [codes, total] = await Promise.all([
+    prisma.creatorAccessCode.findMany({
+      skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' },
+      include: { _count: { select: { redemptions: true } } },
+    }),
     prisma.creatorAccessCode.count(),
   ]);
+  const approved = codes.length
+    ? await prisma.creatorAccessRedemption.groupBy({
+      by: ['codeId'],
+      where: { codeId: { in: codes.map((c) => c.id) }, user: { creator: { status: 'APPROVED' } } },
+      _count: { _all: true },
+    })
+    : [];
+  const approvedBy = new Map(approved.map((a) => [a.codeId, a._count._all]));
+  const rows = codes.map(({ _count, ...c }) => ({ ...c, stats: { sent: _count.redemptions, approved: approvedBy.get(c.id) ?? 0 } }));
   await logView(adminId, 'CREATOR_CODE_LIST', 'creator-codes');
   return { rows, total };
 }
 
 const randomCode = () => `MK-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
-async function createCode(adminId: string, d: { code?: string; note?: string; maxUses?: number; expiresAt?: Date }) {
+const personalCode = () =>
+  PERSONAL_PREFIX + Array.from({ length: PERSONAL_LENGTH }, () => PERSONAL_ALPHABET[crypto.randomInt(PERSONAL_ALPHABET.length)]).join('');
+
+/** A free MKR-XXXXXX code (checked first, so a clash never aborts the transaction). */
+async function newPersonalCode(tx: Tx): Promise<string> {
+  for (let i = 0; i < 8; i++) {
+    const code = personalCode();
+    if (!(await tx.creatorAccessCode.findUnique({ where: { code }, select: { id: true } }))) return code;
+  }
+  throw new AppError(httpStatus.INTERNAL_SERVER_ERROR, 'Could not make a unique code. Please try again.');
+}
+
+type TCreateCode = { code?: string; kind?: 'AGENCY' | 'PERSONAL'; agencyName?: string; note?: string; maxUses?: number; expiresAt?: Date };
+
+async function createCode(adminId: string, d: TCreateCode) {
+  const kind = d.kind ?? 'AGENCY';
   const code = d.code ? normalizeCode(d.code) : randomCode();
+  // Personal codes work once (ADR-0013).
+  const maxUses = kind === 'PERSONAL' ? 1 : d.maxUses ?? null;
+  const agencyName = kind === 'AGENCY' ? d.agencyName ?? null : null;
   try {
-    return await withAudit(adminId, 'CREATOR_CODE_CREATE', `creator-code:${code}`, { note: d.note, maxUses: d.maxUses, expiresAt: d.expiresAt }, (tx) =>
+    return await withAudit(adminId, 'CREATOR_CODE_CREATE', `creator-code:${code}`, { kind, agencyName, note: d.note, maxUses, expiresAt: d.expiresAt }, (tx) =>
       tx.creatorAccessCode.create({
-        data: { code, note: d.note ?? null, maxUses: d.maxUses ?? null, expiresAt: d.expiresAt ?? null, createdById: adminId },
+        data: { code, kind, agencyName, note: d.note ?? null, maxUses, expiresAt: d.expiresAt ?? null, createdById: adminId },
       }));
   } catch (err) {
     if (isUniqueClash(err)) throw codedError(httpStatus.CONFLICT, 'That code already exists.', ACCESS_ERROR.codeTaken);
@@ -189,24 +317,50 @@ async function review(tx: Tx, id: string, data: { status: TStatus; reason?: stri
   return tx.creatorAccessRequest.findUniqueOrThrow({ where: { id } });
 }
 
+const mail = (to: string, subject: string, text: string) =>
+  void sendEmail({ to, subject, text }).catch((err) => logger.warn({ err, subject }, 'creator access email failed'));
+
+/** Approve: makes a one-time PERSONAL code, links it to the request and emails it. */
 async function approve(adminId: string, id: string) {
   const row = await withAudit(adminId, 'CREATOR_REQUEST_APPROVE', `creator-request:${id}`, undefined, async (tx) => {
-    const r = await review(tx, id, { status: 'APPROVED', reason: null, reviewedById: adminId });
-    await tx.user.updateMany({ where: { id: r.userId, creatorAccessAt: null }, data: { creatorAccessAt: new Date() } });
-    return r;
+    await review(tx, id, { status: 'APPROVED', reason: null, reviewedById: adminId });
+    const code = await tx.creatorAccessCode.create({
+      data: { code: await newPersonalCode(tx), kind: 'PERSONAL', maxUses: 1, note: `Invitation request ${id}`, createdById: adminId },
+    });
+    const r = await tx.creatorAccessRequest.update({ where: { id }, data: { codeId: code.id } });
+    return { ...r, code: code.code };
   });
-  tell(row.userId, 'access.approved', { requestId: row.id }, 'You can now set up as a creator', 'Your Makora creator request was approved. Open the app to set up your creator profile.');
+  mail(
+    row.email,
+    "You're invited to Makora",
+    [
+      `Hi ${row.name},`,
+      'Good news: your request to join Makora as a creator was approved.',
+      `Your personal invite code: ${row.code}`,
+      'Open the Makora app, choose to join as a creator and enter this code. It works once.',
+      'Welcome to Makora!',
+    ].join('\n\n'),
+  );
   return row;
 }
 
 async function decline(adminId: string, id: string, reason: string) {
   const row = await withAudit(adminId, 'CREATOR_REQUEST_DECLINE', `creator-request:${id}`, { reason }, (tx) =>
     review(tx, id, { status: 'DECLINED', reason, reviewedById: adminId }));
-  tell(row.userId, 'access.declined', { requestId: row.id, reason }, 'Your creator request', `Your Makora creator request was not approved. Reason: ${reason}`);
+  mail(
+    row.email,
+    'Your Makora invitation request',
+    [
+      `Hi ${row.name},`,
+      'Thank you for your interest in creating on Makora. We are not able to send you an invitation right now.',
+      'We grow city by city and look again at new requests as we do, so you are welcome to ask again later.',
+      'The Makora team',
+    ].join('\n\n'),
+  );
   return row;
 }
 
 export const CreatorAccessService = {
-  status, redeem, createRequest,
+  status, check, redeem, createRequest,
   listCodes, createCode, updateCode, listRedemptions, listRequests, approve, decline,
 };

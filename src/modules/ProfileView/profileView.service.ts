@@ -13,7 +13,7 @@ async function record(viewerId: string, viewedId: string): Promise<boolean> {
   return true;
 }
 
-/** Free: count only. Plus: count and the list of viewers. */
+/** Free: count only. Plus: who viewed, as @handle and time only (no name, no photo). */
 async function whoViewed(userId: string) {
   const [plus, count] = await Promise.all([
     isPlus(userId),
@@ -25,15 +25,12 @@ async function whoViewed(userId: string) {
     where: { viewedId: userId },
     orderBy: { at: 'desc' },
     take: 100,
-    select: {
-      at: true,
-      viewer: { select: { id: true, displayName: true, handle: true, avatarUrl: true } },
-    },
+    select: { at: true, viewer: { select: { id: true, handle: true } } },
   });
   return {
     count,
     locked: false,
-    viewers: rows.map((r) => ({ ...r.viewer, at: r.at })),
+    viewers: rows.map((r) => ({ id: r.viewer.id, handle: r.viewer.handle, at: r.at })),
   };
 }
 

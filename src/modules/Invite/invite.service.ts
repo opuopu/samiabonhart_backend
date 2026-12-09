@@ -3,6 +3,7 @@ import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
 import { prisma } from '../../lib/prisma';
+import { grantFields } from '../Credit/credit.service';
 import { writeLedger } from '../Payment/payment.ledger';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -46,10 +47,11 @@ export async function redeemInvite(userId: string, rawCode: string, now = new Da
   return prisma.$transaction(async (tx) => {
     const used = await tx.creditEntry.findFirst({ where: { userId, reason: redeemReason(userId) } });
     if (used) throw new AppError(httpStatus.CONFLICT, 'You already used an invite code');
+    const grant = await grantFields(amount, now);
     await tx.creditEntry.createMany({
       data: [
-        { userId, amountCents: amount, reason: redeemReason(userId) },
-        { userId: invite.inviterId, amountCents: amount, reason: `invite:referral:${userId}` },
+        { userId, reason: redeemReason(userId), ...grant },
+        { userId: invite.inviterId, reason: `invite:referral:${userId}`, ...grant },
       ],
     });
     await writeLedger(tx, [

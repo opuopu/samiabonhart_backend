@@ -4,13 +4,13 @@ export const BUSINESS_RULE_DEFAULTS: Record<string, { value: unknown; note: stri
   PLATFORM_FEE_RATE: { value: 0.1, note: 'Makora fee: 10% of price (creator gets 90%)' },
   REQUEST_TTL_HOURS: { value: 24, note: 'Hours a creator has to answer a request before it expires' },
   FREE_MAX_RADIUS_MI: { value: 30, note: 'Free search radius cap (miles)' },
-  PLUS_MAX_RADIUS_MI: { value: 100, note: 'Plus search radius cap (miles)' },
+  PLUS_MAX_RADIUS_MI: { value: 0, note: 'Plus search radius cap (miles); 0 = no limit' },
   RADIUS_CHIPS_FREE_MI: { value: [5, 10, 30], note: 'Free radius chips' },
   RADIUS_CHIPS_PLUS_MI: { value: [60, 100], note: 'Extra radius chips for Plus' },
   DEFAULT_RADIUS_MI: { value: 10, note: 'Default radius chip' },
   TEASER_MAX_COUNT: { value: 12, note: 'Max locked-profile teasers shown to free users' },
   PLUS_PERKS: {
-    value: ['RADIUS_100', 'OTHER_CITIES', 'MESSAGE_BEFORE_BOOKING', 'VIEWER_NAMES', 'PRIVATE_BROWSING', 'ALL_PROFILE_STYLES', 'MEETUPS', 'FEATURED'],
+    value: ['RADIUS_ANYWHERE', 'OTHER_CITIES', 'MESSAGE_BEFORE_BOOKING', 'VIEWER_NAMES', 'PRIVATE_BROWSING', 'ALL_PROFILE_STYLES', 'MEETUPS', 'FEATURED'],
     note: 'Perks unlocked by Makora Plus',
   },
   PLUS_TRIAL_DAYS: { value: 3, note: 'Free trial length for Makora Plus' },
@@ -64,3 +64,12 @@ BUSINESS_RULE_DEFAULTS.WORKSHOP_SEATS_MAX = { value: 100, note: 'Most seats a wo
 
 // Added by the creator access work (ADR-0012).
 BUSINESS_RULE_DEFAULTS.CREATOR_CODE_REQUIRED = { value: true, note: 'Creators need an admin access code or an approved request before creator setup' };
+
+// Added by invites and agency perks (ADR-0013).
+BUSINESS_RULE_DEFAULTS.AGENCY_PLUS_DAYS = { value: 365, note: 'Days of free Makora Plus given when an agency code is redeemed' };
+BUSINESS_RULE_DEFAULTS.CREATOR_REAPPLY_DAYS = { value: 30, note: 'Days a declined creator waits before submitting the profile again' };
+BUSINESS_RULE_DEFAULTS.COMP_PLUS_REMINDER_DAYS = { value: 30, note: 'Days before free Plus ends when the user gets a reminder' };
+
+// Added by credit expiry (ADR-0013).
+BUSINESS_RULE_DEFAULTS.CREDIT_EXPIRY_DAYS = { value: 365, note: 'Days after issue before unspent Makora credit expires' };
+BUSINESS_RULE_DEFAULTS.CREDIT_EXPIRY_REMINDER_DAYS = { value: 30, note: 'Days before credit expires when the user gets a reminder' };

@@ -1,5 +1,7 @@
 import httpStatus from 'http-status';
-import AppError from '../../errors/AppError';
+import AppError, { codedError } from '../../errors/AppError';
+import { canReapplyAt } from '../CreatorAccess/creatorAccess.service';
+import { REAPPLY_TOO_SOON } from '../CreatorAccess/creatorAccess.constant';
 import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
@@ -96,4 +98,23 @@ const setOnline = async (userId: string, online: boolean) => {
   return prisma.creatorProfile.update({ where: { id: creator.id }, data: { online } });
 };
 
-export const CreatorProfileService = { create, update, setOnline, getOwn: getOwnCreator };
+/**
+ * Send the profile for review (DRAFT or REJECTED -> PENDING). A declined creator waits
+ * CREATOR_REAPPLY_DAYS after the decline: earlier answers 409 REAPPLY_TOO_SOON (ADR-0013).
+ */
+const submit = async (userId: string) => {
+  const creator = await getOwnCreator(userId);
+  if (creator.status === 'PENDING') return creator;
+  if (creator.status === 'APPROVED') throw new AppError(httpStatus.CONFLICT, 'Your profile is already approved');
+  if (creator.status === 'SUSPENDED') throw new AppError(httpStatus.FORBIDDEN, 'Your profile is suspended');
+  const reapplyAt = await canReapplyAt(creator);
+  if (reapplyAt && reapplyAt > new Date()) {
+    throw codedError(httpStatus.CONFLICT, `You can submit again after ${reapplyAt.toISOString().slice(0, 10)}.`, REAPPLY_TOO_SOON);
+  }
+  // Only moves on from the status we read, so two taps cannot double-submit.
+  const moved = await prisma.creatorProfile.updateMany({ where: { id: creator.id, status: creator.status }, data: { status: 'PENDING' } });
+  if (moved.count === 0) throw new AppError(httpStatus.CONFLICT, 'Your profile changed. Please try again.');
+  return { ...creator, status: 'PENDING' as const };
+};
+
+export const CreatorProfileService = { create, update, setOnline, submit, getOwn: getOwnCreator };

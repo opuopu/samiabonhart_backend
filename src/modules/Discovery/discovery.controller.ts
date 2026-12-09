@@ -6,7 +6,7 @@ import { ProfileViewService } from '../ProfileView/profileView.service';
 import { UpgradeRequiredError } from './discovery.constant';
 import { DiscoveryService } from './discovery.service';
 import { markSeen } from './discovery.emptyState';
-import { availabilityQuerySchema, creatorsQuerySchema, emptyStateSeenSchema, searchQuerySchema } from './discovery.validation';
+import { availabilityQuerySchema, creatorsQuerySchema, emptyStateSeenSchema, featuredQuerySchema, searchQuerySchema } from './discovery.validation';
 
 /** 402 body the app reads to open the Plus paywall. */
 export function sendUpgrade(res: Response, err: UpgradeRequiredError) {
@@ -33,6 +33,12 @@ const creators = guard(async (req, res) => {
   const q = creatorsQuerySchema.parse(req.query);
   const data = await DiscoveryService.creators(req.user.id, q);
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Creators retrieved', data });
+});
+
+const featured = guard(async (req, res) => {
+  const q = featuredQuerySchema.parse(req.query);
+  const data = await DiscoveryService.featured(req.user.id, q);
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Featured creators retrieved', data });
 });
 
 const search = guard(async (req, res) => {
@@ -64,4 +70,4 @@ const emptyStateSeen = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Recorded', data });
 });
 
-export const DiscoveryController = { emptyStateSeen, creators, search, getCreator, cities, availability };
+export const DiscoveryController = { emptyStateSeen, creators, featured, search, getCreator, cities, availability };

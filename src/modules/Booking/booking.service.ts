@@ -7,7 +7,7 @@ import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
 import { tell } from '../../lib/tell';
 import { prisma } from '../../lib/prisma';
-import { checkPromo, claimPromo, creditBalance, TCheckedPromo } from '../Credit/credit.service';
+import { checkPromo, claimPromo, creditBalance, grantCredit, spendCredit, TCheckedPromo } from '../Credit/credit.service';
 import { settlementEntries, TLedgerInput, writeLedger } from '../Payment/payment.ledger';
 import { getPaymentProvider, isPaymentConfigured } from '../Payment/payment.provider';
 import { emailBookingReceipts } from '../Payment/payment.receipts';
@@ -199,9 +199,7 @@ async function finish(
   await prisma.$transaction(async (tx) => {
     await transition(tx, b, to, actorId, extra.data, { ...extra.meta, settlement: s });
     if (s.toCreditCents > 0) {
-      await tx.creditEntry.create({
-        data: { userId: b.clientId, amountCents: s.toCreditCents, reason: `booking:${to.toLowerCase()}`, bookingId: b.id },
-      });
+      await grantCredit(tx, { userId: b.clientId, amountCents: s.toCreditCents, reason: `booking:${to.toLowerCase()}`, bookingId: b.id });
     }
     await writeLedger(
       tx,
@@ -297,9 +295,6 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
   try {
     const booking = await prisma.$transaction(async (tx) => {
       if (promo) await claimPromo(tx, clientId, promo);
-      if (creditCents > 0 && (await creditBalance(tx, clientId)) < creditCents) {
-        throw new AppError(httpStatus.CONFLICT, 'Your credit changed, try again');
-      }
       const created = await tx.booking.create({
         data: {
           id,
@@ -324,7 +319,8 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
         },
       });
       if (creditCents > 0) {
-        await tx.creditEntry.create({ data: { userId: clientId, amountCents: -creditCents, reason: 'booking:spend', bookingId: id } });
+        // Soonest-expiring credit first; fails with 409 if the wallet changed since the quote.
+        await spendCredit(tx, clientId, creditCents, { reason: 'booking:spend', bookingId: id });
         await writeLedger(tx, [
           { bookingId: id, userId: clientId, kind: 'CREDIT_SPEND', amountCents: creditCents, currency: offer.currency, idempotencyKey: `${id}:credit_spend` },
         ]);

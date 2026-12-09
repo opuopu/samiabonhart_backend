@@ -7,6 +7,8 @@ import { prisma } from '../../lib/prisma';
 import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
+import { tell } from '../../lib/tell';
+import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
 
 type Q = Record<string, unknown>;
 const range = (q: Q, field: string) => {
@@ -93,25 +95,74 @@ export const AdminService = {
   },
 
   // ----- verification queue -----
-  listVerifications(p: Page) {
+  async listVerifications(p: Page) {
     // A creator whose ID check passed stays DRAFT until an admin decides, so they belong in the queue too.
     const where = {
       OR: [{ status: 'PENDING' as const }, { idStatus: 'PENDING' as const }, { status: 'DRAFT' as const, idStatus: 'VERIFIED' as const }],
     };
-    return paged(p,
-      prisma.creatorProfile.findMany({ where, skip: p.skip, take: p.limit, orderBy: { updatedAt: 'asc' },
-        include: { user: { select: { id: true, email: true, handle: true, displayName: true, idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 } } }, portfolio: true } }),
-      prisma.creatorProfile.count({ where }));
+    const [rows, total] = await Promise.all([
+      // Agency-code creators first (AGENCY sorts before PERSONAL; no code sorts last), then oldest first.
+      prisma.creatorProfile.findMany({ where, skip: p.skip, take: p.limit,
+        orderBy: [{ user: { creatorAccessRedemption: { code: { kind: 'asc' } } } }, { updatedAt: 'asc' }],
+        include: { user: { select: { id: true, email: true, handle: true, displayName: true,
+          idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 },
+          creatorAccessRedemption: { select: { code: { select: { kind: true, agencyName: true } } } } } }, portfolio: true } }),
+      prisma.creatorProfile.count({ where }),
+    ]);
+    return {
+      rows: rows.map((r) => {
+        const code = r.user.creatorAccessRedemption?.code;
+        return { ...r, agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null };
+      }),
+      total,
+    };
   },
 
   async decideVerification(adminId: string, creatorId: string, decision: 'APPROVE' | 'REJECT', reason?: string) {
-    const c = await prisma.creatorProfile.findUnique({ where: { id: creatorId } });
+    const c = await prisma.creatorProfile.findUnique({
+      where: { id: creatorId },
+      include: { user: { select: { creatorAccessRedemption: { select: { code: { select: { kind: true } } } } } } },
+    });
     if (!c) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
-    const out = await withAudit(adminId, `CREATOR_${decision}`, `creator:${creatorId}`, { reason }, (tx) =>
-      tx.creatorProfile.update({ where: { id: creatorId }, data: { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED' } }));
+    const now = new Date();
+    // Agency creators become Featured on approval, with no end date (ADR-0013).
+    const agency = c.user.creatorAccessRedemption?.code.kind === 'AGENCY';
+    const data = decision === 'APPROVE'
+      ? { status: 'APPROVED' as const, declineReason: null, declinedAt: null, ...(agency && !c.featured ? { featured: true, featuredAt: now } : {}) }
+      : { status: 'REJECTED' as const, declineReason: reason ?? null, declinedAt: now };
+    const out = await withAudit(adminId, `CREATOR_${decision}`, `creator:${creatorId}`, { reason, featured: 'featured' in data }, (tx) =>
+      tx.creatorProfile.update({ where: { id: creatorId }, data }));
     await refreshTrusted(creatorId);
-    if (decision === 'APPROVE') void notifyCreatorJoined(c.userId);
+    if (decision === 'APPROVE') {
+      void notifyCreatorJoined(c.userId);
+      tell(c.userId, 'access.creator_approved', { creatorId }, 'Approved. Welcome to Makora', 'Your creator profile was approved. You can now go live and take bookings.');
+    } else {
+      tell(c.userId, 'access.creator_declined', { creatorId, reason: reason ?? null }, 'About your creator profile',
+        `Your creator profile was not approved this time.${reason ? ` Reason: ${reason}` : ''} You can submit it again later.`);
+    }
     return out;
+  },
+
+  /** Admin sets or clears Featured on any creator (ADR-0013). */
+  async setFeatured(adminId: string, creatorId: string, featured: boolean) {
+    const c = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { id: true } });
+    if (!c) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+    return withAudit(adminId, 'CREATOR_FEATURE', `creator:${creatorId}`, { featured }, (tx) =>
+      tx.creatorProfile.update({ where: { id: creatorId }, data: { featured, featuredAt: featured ? new Date() : null } }));
+  },
+
+  /** Free Plus (COMP) for any user. Reuses an admin-granted COMP row if there is one. */
+  async grantPlus(adminId: string, userId: string, days: number) {
+    const u = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    if (!u) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
+    const periodEnd = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+    return withAudit(adminId, 'PLUS_GRANT', `user:${userId}`, { days }, async (tx) => {
+      const data = { status: 'ACTIVE' as const, period: 'ANNUAL' as const, product: COMP_PRODUCT, trial: false, periodEnd, grantedById: adminId, reminderAt: null };
+      const had = await tx.subscription.findFirst({ where: { userId, store: 'COMP', grantedById: { not: null } }, orderBy: { createdAt: 'desc' } });
+      return had
+        ? tx.subscription.update({ where: { id: had.id }, data })
+        : tx.subscription.create({ data: { userId, store: 'COMP', ...data } });
+    });
   },
 
   // ----- bookings and disputes -----

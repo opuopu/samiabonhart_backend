@@ -114,6 +114,7 @@ const handleWebhook = async (authHeader: string | undefined, body: unknown): Pro
 };
 
 const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
+  // RC_STORE_MAP only yields APPLE or GOOGLE, so a webhook never reads or writes a COMP row.
   const store = ev.store ? RC_STORE_MAP[ev.store] : undefined;
   const userId = await resolveUserId([ev.app_user_id, ev.original_app_user_id, ...(ev.aliases ?? [])]);
   if (!store || !userId) {
@@ -173,9 +174,9 @@ const sync = async (userId: string, now = new Date()) => {
   const store: TSubStore | undefined = sub?.store ? RC_STORE_MAP[sub.store] : undefined;
 
   if (!ent || !productId || !store) {
-    // Nothing to restore: close any row that still claims perks.
+    // Nothing to restore: close any store row that still claims perks. Free Plus (COMP) is never touched.
     await prisma.subscription.updateMany({
-      where: { userId, status: { in: ACTIVE_SUB_STATUSES } },
+      where: { userId, store: { not: 'COMP' }, status: { in: ACTIVE_SUB_STATUSES } },
       data: { status: 'EXPIRED', periodEnd: now },
     });
     return getStatus(userId);

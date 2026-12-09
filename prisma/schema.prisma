@@ -25,6 +25,11 @@ enum AdminRole {
   SUPPORT
 }
 
+enum CreatorAccessCodeKind {
+  AGENCY
+  PERSONAL
+}
+
 enum CreatorAccessRequestStatus {
   PENDING
   APPROVED
@@ -101,6 +106,8 @@ enum LedgerKind {
   REFUND
   CREDIT_ISSUE
   CREDIT_SPEND
+  /// Unspent credit written off when it expires (1 year after issue).
+  CREDIT_EXPIRE
   TIP
   CHARGEBACK
 }
@@ -123,6 +130,8 @@ enum SubscriptionPeriod {
 enum SubscriptionStore {
   APPLE
   GOOGLE
+  /// Free Plus given by Makora (agency code or admin grant). No store receipt.
+  COMP
 }
 
 enum IdVerificationStatus {
@@ -286,6 +295,10 @@ model CreatorProfile {
   cancelCount      Int           @default(0)
   uniqueClients    Int           @default(0)
   vacationUntil    DateTime?
+  featured         Boolean       @default(false)
+  featuredAt       DateTime?
+  declineReason    String?
+  declinedAt       DateTime?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
@@ -529,15 +542,20 @@ model LedgerEntry {
 }
 
 model CreditEntry {
-  id          String   @id @default(uuid())
-  userId      String
-  user        User     @relation(fields: [userId], references: [id])
-  amountCents Int
-  reason      String
-  bookingId   String?
-  createdAt   DateTime @default(now())
+  id             String    @id @default(uuid())
+  userId         String
+  user           User      @relation(fields: [userId], references: [id])
+  amountCents    Int
+  reason         String
+  bookingId      String?
+  /// Grants only: when the credit runs out, and how much of it is still unspent.
+  expiresAt      DateTime?
+  remainingCents Int?
+  reminderAt     DateTime?
+  createdAt      DateTime  @default(now())
 
   @@index([userId])
+  @@index([userId, expiresAt])
   @@map("credit_entries")
 }
 
@@ -851,6 +869,8 @@ model Subscription {
   store       SubscriptionStore
   rcAppUserId String?
   lastEventId String?
+  grantedById String?
+  reminderAt  DateTime?
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
 
@@ -999,19 +1019,22 @@ model LegalPage {
 
 /// Code an admin hands out so a user can become a creator. Stored uppercase.
 model CreatorAccessCode {
-  id          String    @id @default(uuid())
-  code        String    @unique
+  id          String                @id @default(uuid())
+  code        String                @unique
+  kind        CreatorAccessCodeKind @default(AGENCY)
+  agencyName  String?
   note        String?
   maxUses     Int?
-  usedCount   Int       @default(0)
+  usedCount   Int                   @default(0)
   expiresAt   DateTime?
-  active      Boolean   @default(true)
+  active      Boolean               @default(true)
   createdById String
-  createdBy   AdminUser @relation(fields: [createdById], references: [id])
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdBy   AdminUser             @relation(fields: [createdById], references: [id])
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
 
   redemptions CreatorAccessRedemption[]
+  request     CreatorAccessRequest?
 
   @@map("creator_access_codes")
 }
@@ -1029,11 +1052,12 @@ model CreatorAccessRedemption {
   @@map("creator_access_redemptions")
 }
 
-/// A user without a code asks admin for creator access.
+/// Anyone without a code asks for an invitation (before or after sign-up). Approving creates a one-time PERSONAL code.
 model CreatorAccessRequest {
   id           String                     @id @default(uuid())
-  userId       String
-  user         User                       @relation(fields: [userId], references: [id])
+  userId       String?
+  user         User?                      @relation(fields: [userId], references: [id])
+  email        String
   name         String
   city         String
   socialUrl    String?
@@ -1041,11 +1065,14 @@ model CreatorAccessRequest {
   status       CreatorAccessRequestStatus @default(PENDING)
   reason       String?
   reviewedById String?
+  codeId       String?                    @unique
+  code         CreatorAccessCode?         @relation(fields: [codeId], references: [id])
   reviewedBy   AdminUser?                 @relation(fields: [reviewedById], references: [id])
   createdAt    DateTime                   @default(now())
   updatedAt    DateTime                   @updatedAt
 
   @@index([userId])
   @@index([status])
+  @@index([email, status])
   @@map("creator_access_requests")
 }

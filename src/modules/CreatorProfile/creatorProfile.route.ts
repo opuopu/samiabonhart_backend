@@ -13,6 +13,8 @@ const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both);
 router.post('/me', anyUser, requireCreatorAccess, validateRequest(CreatorProfileValidation.create), CreatorProfileController.create);
 router.get('/me', anyUser, CreatorProfileController.getOwn);
 router.patch('/me', anyUser, requireCreatorAccess, validateRequest(CreatorProfileValidation.update), CreatorProfileController.update);
+// ADR-0013: send for review; a declined creator waits CREATOR_REAPPLY_DAYS.
+router.post('/me/submit', anyUser, requireCreatorAccess, CreatorProfileController.submit);
 router.get('/me/stats', anyUser, CreatorProfileController.stats);
 // VER-04: only ID-verified creators can go online. Going offline is always allowed.
 // ADR-0012: going online also needs creator access.

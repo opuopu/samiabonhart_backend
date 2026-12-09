@@ -13,8 +13,10 @@ const h = vi.hoisted(() => {
     adminUser: model('findUnique'),
     auditLog: model('create'),
     creatorAccessCode: model('findUnique', 'findMany', 'count', 'create', 'update'),
-    creatorAccessRedemption: model('findUnique', 'findMany', 'count', 'create'),
-    creatorAccessRequest: model('findFirst', 'findUnique', 'findUniqueOrThrow', 'findMany', 'count', 'create', 'updateMany'),
+    creatorAccessRedemption: model('findUnique', 'findMany', 'count', 'create', 'groupBy'),
+    creatorAccessRequest: model('findFirst', 'findUnique', 'findUniqueOrThrow', 'findMany', 'count', 'create', 'update', 'updateMany'),
+    subscription: model('findFirst', 'create'),
+    creatorProfile: model('findUnique'),
     $executeRaw: vi.fn(),
     $transaction: vi.fn(),
   };
@@ -27,9 +29,10 @@ vi.mock('../src/lib/businessRules', () => ({
 }));
 vi.mock('../src/lib/plus', () => ({ isPlus: vi.fn(async () => false) }));
 vi.mock('../src/lib/tell', () => ({ tell: vi.fn() }));
+vi.mock('../src/lib/email', () => ({ sendEmail: vi.fn(async () => undefined) }));
 
 import app from '../src/app';
-import { tell } from '../src/lib/tell';
+import { sendEmail } from '../src/lib/email';
 
 const db = h.db;
 const V1 = '/api/v1';
@@ -68,7 +71,7 @@ describe('GET /creator-access/status', () => {
   it('shows required, granted and no request', async () => {
     const u = userRow('s1');
     const r = await as(u).get('/creator-access/status').expect(200);
-    expect(r.body.data).toEqual({ required: true, granted: false, request: null });
+    expect(r.body.data).toEqual({ required: true, granted: false, kind: null, agencyName: null, plusUntil: null, plus: null, request: null, review: null });
   });
 
   it('shows the latest request status and reason', async () => {
@@ -76,7 +79,7 @@ describe('GET /creator-access/status', () => {
     db.creatorAccessRequest.findFirst.mockResolvedValue({ status: 'DECLINED', reason: 'Not yet', name: 'x' });
     h.rule.value = false;
     const r = await as(u).get('/creator-access/status').expect(200);
-    expect(r.body.data).toEqual({ required: false, granted: true, request: { status: 'DECLINED', reason: 'Not yet' } });
+    expect(r.body.data).toMatchObject({ required: false, granted: true, request: { status: 'DECLINED', reason: 'Not yet' } });
   });
 
   it('needs a login', async () => {
@@ -89,7 +92,7 @@ describe('POST /creator-access/redeem', () => {
     const u = userRow('r-ok');
     db.creatorAccessCode.findUnique.mockResolvedValue(code());
     const r = await as(u).post('/creator-access/redeem', { code: '  mk-start ' }).expect(200);
-    expect(r.body.data).toEqual({ granted: true });
+    expect(r.body.data).toMatchObject({ granted: true });
     expect(db.creatorAccessCode.findUnique).toHaveBeenCalledWith({ where: { code: 'MK-START' } });
     expect(db.$executeRaw).toHaveBeenCalledTimes(1);
     expect(db.creatorAccessRedemption.create).toHaveBeenCalledWith({ data: { codeId: 'k1', userId: 'r-ok' } });
@@ -99,7 +102,7 @@ describe('POST /creator-access/redeem', () => {
   it('is idempotent: the same user and code again counts nothing', async () => {
     const u = userRow('r-again', { creatorAccessAt: new Date(), creatorAccessRedemption: { code: { code: 'MK-START' } } });
     const r = await as(u).post('/creator-access/redeem', { code: 'mk-start' }).expect(200);
-    expect(r.body.data).toEqual({ granted: true });
+    expect(r.body.data).toMatchObject({ granted: true });
     expect(db.$executeRaw).not.toHaveBeenCalled();
     expect(db.creatorAccessRedemption.create).not.toHaveBeenCalled();
   });
@@ -137,7 +140,7 @@ describe('POST /creator-access/redeem', () => {
     db.creatorAccessCode.findUnique.mockResolvedValue(code());
     db.creatorAccessRedemption.create.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
     db.creatorAccessRedemption.findUnique.mockResolvedValue({ userId: 'r-race', code: { code: 'MK-START' } });
-    expect((await as(u).post('/creator-access/redeem', { code: 'MK-START' }).expect(200)).body.data).toEqual({ granted: true });
+    expect((await as(u).post('/creator-access/redeem', { code: 'MK-START' }).expect(200)).body.data).toMatchObject({ granted: true });
   });
 
   it('400 without a code', async () => {
@@ -160,14 +163,15 @@ describe('POST /creator-access/requests', () => {
     const u = userRow('q-ok');
     db.creatorAccessRequest.create.mockImplementation(async ({ data }: any) => ({ id: 'r9', status: 'PENDING', reason: null, ...data }));
     const r = await as(u).post('/creator-access/requests', body).expect(201);
-    expect(r.body.data).toMatchObject({ id: 'r9', status: 'PENDING', name: 'Ana Lee', city: 'Washington', userId: 'q-ok' });
+    expect(r.body.data).toEqual({ status: 'PENDING' });
+    expect(db.creatorAccessRequest.create).toHaveBeenCalledWith({ data: expect.objectContaining({ name: 'Ana Lee', city: 'Washington', userId: 'q-ok', email: 'q-ok@x.test' }) });
     expect(db.$executeRaw).toHaveBeenCalledTimes(1);
   });
 
-  it('only one PENDING request per user (409 REQUEST_PENDING)', async () => {
+  it('only one PENDING request per user (same 201, nothing created)', async () => {
     const u = userRow('q-dup');
     db.creatorAccessRequest.findFirst.mockResolvedValue(pending);
-    expect((await as(u).post('/creator-access/requests', body).expect(409)).body.code).toBe('REQUEST_PENDING');
+    expect((await as(u).post('/creator-access/requests', body).expect(201)).body.data).toEqual({ status: 'PENDING' });
     expect(db.creatorAccessRequest.create).not.toHaveBeenCalled();
   });
 
@@ -252,7 +256,8 @@ describe('admin creator codes and requests', () => {
 
   it('SUPPORT can read everything; reads are audit-logged', async () => {
     h.adminRole = 'SUPPORT';
-    db.creatorAccessCode.findMany.mockResolvedValue([code()]);
+    db.creatorAccessCode.findMany.mockResolvedValue([{ ...code(), _count: { redemptions: 0 } }]);
+    db.creatorAccessRedemption.groupBy.mockResolvedValue([]);
     db.creatorAccessCode.count.mockResolvedValue(1);
     db.creatorAccessCode.findUnique.mockResolvedValue(code());
     db.creatorAccessRedemption.findMany.mockResolvedValue([]);
@@ -307,15 +312,18 @@ describe('admin creator codes and requests', () => {
     await as(staff()).get('/admin/creator-access-requests?status=MAYBE').expect(400);
   });
 
-  it('approve sets creatorAccessAt, logs and notifies', async () => {
+  it('approve makes a PERSONAL code, logs and emails it', async () => {
     db.creatorAccessRequest.updateMany.mockResolvedValue({ count: 1 });
     db.creatorAccessRequest.findUniqueOrThrow.mockResolvedValue({ ...pending, status: 'APPROVED', reviewedById: 'a1' });
+    db.creatorAccessCode.create.mockImplementation(async ({ data }: any) => ({ id: 'kp', ...data }));
+    db.creatorAccessRequest.update.mockImplementation(async ({ data }: any) => ({ ...pending, email: 'ana@x.test', name: 'Ana', status: 'APPROVED', ...data }));
     const r = await as(staff()).post('/admin/creator-access-requests/r1/approve').expect(200);
-    expect(r.body.data.status).toBe('APPROVED');
+    expect(r.body.data).toMatchObject({ status: 'APPROVED', codeId: 'kp' });
+    expect(r.body.data.code).toMatch(/^MKR-[A-HJ-NP-Z2-9]{6}$/);
     expect(db.creatorAccessRequest.updateMany).toHaveBeenCalledWith({ where: { id: 'r1', status: 'PENDING' }, data: expect.objectContaining({ status: 'APPROVED', reviewedById: 'a1' }) });
-    expect(db.user.updateMany).toHaveBeenCalledWith({ where: { id: 'req-user', creatorAccessAt: null }, data: { creatorAccessAt: expect.any(Date) } });
+    expect(db.user.updateMany).not.toHaveBeenCalled();
     expect(db.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'CREATOR_REQUEST_APPROVE' }) });
-    expect(tell).toHaveBeenCalledWith('req-user', 'access.approved', expect.anything(), expect.any(String), expect.any(String));
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'ana@x.test', subject: "You're invited to Makora", text: expect.stringContaining(r.body.data.code) }));
   });
 
   it('approve: 409 when already reviewed, 404 when missing', async () => {
@@ -324,16 +332,16 @@ describe('admin creator codes and requests', () => {
     expect((await as(staff()).post('/admin/creator-access-requests/r1/approve').expect(409)).body.code).toBe('REQUEST_NOT_PENDING');
     db.creatorAccessRequest.findUnique.mockResolvedValueOnce(null);
     await as(staff()).post('/admin/creator-access-requests/zz/approve').expect(404);
-    expect(tell).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it('decline needs a reason, stores it and notifies', async () => {
     await as(staff()).post('/admin/creator-access-requests/r1/decline', {}).expect(400);
     db.creatorAccessRequest.updateMany.mockResolvedValue({ count: 1 });
-    db.creatorAccessRequest.findUniqueOrThrow.mockResolvedValue({ ...pending, status: 'DECLINED', reason: 'Portfolio too thin' });
+    db.creatorAccessRequest.findUniqueOrThrow.mockResolvedValue({ ...pending, email: 'ana@x.test', name: 'Ana', status: 'DECLINED', reason: 'Portfolio too thin' });
     const r = await as(staff()).post('/admin/creator-access-requests/r1/decline', { reason: 'Portfolio too thin' }).expect(200);
     expect(r.body.data).toMatchObject({ status: 'DECLINED', reason: 'Portfolio too thin' });
     expect(db.user.updateMany).not.toHaveBeenCalled();
-    expect(tell).toHaveBeenCalledWith('req-user', 'access.declined', expect.objectContaining({ reason: 'Portfolio too thin' }), expect.any(String), expect.any(String));
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'ana@x.test', subject: 'Your Makora invitation request' }));
   });
 });

@@ -174,6 +174,9 @@ describe('POST /verification/session', () => {
 
 describe('creator setup and requireVerifiedCreator', () => {
   it('checklist shows ID missing until verified', async () => {
+    // Photo, bio and portfolio are done, so only the ID item is left.
+    Object.assign(fakePrisma.user.rows[0], { avatarUrl: 'https://cdn.test/me.jpg' });
+    Object.assign(fakePrisma.creatorProfile.rows[0], { bio: 'Wedding photos', _count: { portfolio: 3 } });
     const r1 = await request(app).get('/api/v1/creator/setup-checklist').set('Authorization', `Bearer ${token()}`);
     expect(r1.status).toBe(200);
     expect(r1.body.data.done).toBe(false);

@@ -52,7 +52,7 @@ const near = '?lat=38.9&lng=-77.2';
 beforeEach(() => {
   vi.resetAllMocks();
   m.rule.mockImplementation(async (k: string) =>
-    ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 100, TEASER_MAX_COUNT: 12, EMPTY_STATE_RADIUS_MI: 25 })[k],
+    ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 100, TEASER_MAX_COUNT: 12 })[k],
   );
   m.userFind.mockResolvedValue({ lat: 38.9, lng: -77.2, privateBrowsing: false });
 });
@@ -68,7 +68,7 @@ describe('teasers', () => {
     expect(res.body.data.creators[0].id).toBe('a');
     const t = res.body.data.teasers;
     expect(t).toHaveLength(2);
-    expect(Object.keys(t[0]).sort()).toEqual(['blurredPhoto', 'distanceMi', 'locked', 'role']);
+    expect(Object.keys(t[0]).sort()).toEqual(['blurredPhoto', 'distanceMi', 'lat', 'lng', 'locked', 'role']);
     expect(t[0]).toMatchObject({ locked: true, blurredPhoto: true, role: 'Photographer', distanceMi: 55 });
     expect(res.body.data.teaserCount).toBe(3);
     const raw = JSON.stringify(t);
@@ -125,7 +125,7 @@ describe('goal filter', () => {
 });
 
 describe('map coordinates', () => {
-  it('unlocked results get lat/lng rounded to 2 decimals; teasers get none', async () => {
+  it('unlocked results get lat/lng rounded to 2 decimals; teasers get a 0.1 degree grid point', async () => {
     m.isPlus.mockResolvedValue(false);
     m.queryRaw
       .mockResolvedValueOnce([row('a', 5, 1, 38.912345, -77.198765), row('b', 6, 1, 38.876, -77.004)])
@@ -140,8 +140,7 @@ describe('map coordinates', () => {
       expect(Math.round(c.lng * 100) / 100).toBe(c.lng);
     }
     const t = res.body.data.teasers[0];
-    expect(t).not.toHaveProperty('lat');
-    expect(t).not.toHaveProperty('lng');
+    expect(t).toMatchObject({ lat: 39.5, lng: -76.1 });
     const raw = JSON.stringify(res.body.data);
     for (const s of ['38.912345', '77.198765', '39.45', '76.12']) expect(raw).not.toContain(s);
   });
@@ -249,7 +248,7 @@ describe('recording views', () => {
 
 const sqlOf = (call: number) => (m.queryRaw.mock.calls[call][0] as any).sql as string;
 const noLimitRules = async (k: string) =>
-  ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 0, TEASER_MAX_COUNT: 12, EMPTY_STATE_RADIUS_MI: 25 } as Record<string, number>)[k];
+  ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 0, TEASER_MAX_COUNT: 12 } as Record<string, number>)[k];
 
 describe('Plus radius: PLUS_MAX_RADIUS_MI 0 = no limit', () => {
   it('Plus radius is not capped; anywhere drops the distance filter', async () => {
@@ -274,7 +273,7 @@ describe('Plus radius: PLUS_MAX_RADIUS_MI 0 = no limit', () => {
     expect(res.body.data.radiusMi).toBe(30);
     expect(sqlOf(0)).toContain('ST_DWithin');
     expect(sqlOf(1)).not.toContain('ST_DWithin'); // teaser ring has no outer limit
-    expect(res.body.data.teasers[0]).toEqual({ locked: true, blurredPhoto: true, role: 'Photographer', distanceMi: 2500 });
+    expect(res.body.data.teasers[0]).toEqual({ locked: true, blurredPhoto: true, role: 'Photographer', distanceMi: 2500, lat: 38.9, lng: -77.2 });
   });
 });
 

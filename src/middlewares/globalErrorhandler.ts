@@ -15,6 +15,7 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
   let statusCode = 500;
   let message = 'Something went wrong!';
   let code: string | undefined;
+  let data: unknown;
   let errorSources: TErrorSources = [
     {
       path: '',
@@ -59,6 +60,7 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
     statusCode = err?.statusCode;
     message = err.message;
     code = err.code;
+    data = err.data;
     errorSources = [
       {
         path: '',
@@ -88,6 +90,7 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
     success: false,
     message,
     ...(code ? { code } : {}),
+    ...(data !== undefined ? { data } : {}),
     errorSources,
     err,
     stack: config.NODE_ENV === 'development' ? err?.stack : null,

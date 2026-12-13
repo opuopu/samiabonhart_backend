@@ -43,21 +43,21 @@ const near = '?lat=38.9&lng=-77.2';
 beforeEach(() => {
   vi.resetAllMocks();
   m.rule.mockImplementation(async (k: string) =>
-    ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 100, TEASER_MAX_COUNT: 12, EMPTY_STATE_RADIUS_MI: 25 })[k],
+    ({ FREE_MAX_RADIUS_MI: 30, PLUS_MAX_RADIUS_MI: 100, TEASER_MAX_COUNT: 12 })[k],
   );
   m.userFind.mockResolvedValue({ lat: 38.9, lng: -77.2 });
   m.isPlus.mockResolvedValue(true);
 });
 
 describe('empty city flag', () => {
-  it('is true when nothing is within the radius', async () => {
+  it('is true when no creator exists at any distance', async () => {
     m.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ n: 0n }]);
     const res = await request(app).get(`/creators${near}`);
     expect(res.status).toBe(200);
     expect(res.body.data.emptyCity).toBe(true);
   });
 
-  it('is false when a creator exists in the radius', async () => {
+  it('is false when a creator exists beyond the radius', async () => {
     m.queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ n: 3n }]);
     const res = await request(app).get(`/creators${near}`);
     expect(res.body.data.emptyCity).toBe(false);

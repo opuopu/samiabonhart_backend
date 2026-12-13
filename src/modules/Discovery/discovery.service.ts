@@ -37,6 +37,9 @@ export type Teaser = {
   blurredPhoto: true;
   role: string;
   distanceMi: number;
+  /** Snapped to a 0.1 degree grid (about 11 km) so the app can draw a blurred pin. */
+  lat: number | null;
+  lng: number | null;
 };
 
 const toMi = (m: number) => m / MILES_TO_METERS;
@@ -44,6 +47,8 @@ const toMi = (m: number) => m / MILES_TO_METERS;
 const roundMi = (m: number) => Math.max(1, Math.round(toMi(m)));
 /** Map coordinates: 2 decimals (about 1 km). Exact points never leave the server. */
 export const roundCoord = (v: number | null) => (v == null ? null : Math.round(v * 100) / 100);
+/** Locked pins: 0.1 degree grid (about 11 km), coarse enough that no one can be found from it. */
+export const snapCoord = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
 
 export function haversineMi(aLat: number, aLng: number, bLat: number, bLng: number): number {
   const r = (d: number) => (d * Math.PI) / 180;
@@ -189,27 +194,30 @@ function toCreator(r: Row) {
   };
 }
 
-/** Teaser: no id, name, photo or handle. Only role, rounded distance and a blur flag. */
+/** Teaser: no id, name, photo or handle. Only role, rounded distance, a blur flag and a coarse map point. */
 export function toTeaser(r: Row): Teaser {
   return {
     locked: true,
     blurredPhoto: true,
     role: r.skills?.[0] ?? 'Creator',
     distanceMi: roundMi(r.distanceM),
+    lat: snapCoord(r.lat),
+    lng: snapCoord(r.lng),
   };
 }
 
-/** True when no approved creator is within EMPTY_STATE_RADIUS_MI of the search centre. */
-async function isEmptyCity(userId: string, q: CreatorsQuery, rows: Row[]): Promise<boolean> {
-  const emptyMi = await getBusinessRule<number>('EMPTY_STATE_RADIUS_MI');
-  if (rows.some((r) => r.distanceM <= emptyMi * MILES_TO_METERS)) return false;
-  if (rows.length > 0) return true; // results exist, all farther than the empty-state radius
-  const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
+/**
+ * True only when there is no eligible approved creator at any distance (the viewer not counted).
+ * Creators beyond the search radius mean false: free users see them as teasers (ADR-0014).
+ */
+async function isEmptyCity(userId: string, rows: Row[]): Promise<boolean> {
+  if (rows.length > 0) return false;
   const res = await prisma.$queryRaw<{ n: bigint | number }[]>(Prisma.sql`
-    SELECT COUNT(*) AS "n" FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id"
-    WHERE u."location" IS NOT NULL AND ST_DWithin(u."location", ${point}, ${emptyMi * MILES_TO_METERS})
+    SELECT COUNT(*) AS "n" FROM (SELECT 1 FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id"
+    WHERE u."location" IS NOT NULL
       AND cp."status" = 'APPROVED' AND cp."idStatus" = 'VERIFIED' AND u."deletedAt" IS NULL AND u."id" <> ${userId}
-      AND (cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())`);
+      AND (cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())
+    LIMIT 1) x`);
   return Number(res?.[0]?.n ?? 0) === 0;
 }
 
@@ -231,7 +239,7 @@ async function run(userId: string, q: CreatorsQuery, text?: string) {
     plus: boolean;
     emptyCity?: boolean;
   } = { creators: await hidePhotos(rows.map(toCreator)), teasers: [], teaserCount: 0, radiusMi: radius, plus };
-  if (!text) result.emptyCity = await isEmptyCity(userId, q, rows);
+  if (!text) result.emptyCity = await isEmptyCity(userId, rows);
 
   if (!plus) {
     const teaserMax = await getTeaserMax();

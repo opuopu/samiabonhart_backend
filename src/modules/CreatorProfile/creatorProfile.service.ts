@@ -7,6 +7,7 @@ import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { FREE_PROFILE_STYLES } from './creatorProfile.constant';
 import { recordViolation } from '../Strike/violation.service';
+import { assertCreatorReady } from '../CreatorSetup/creatorSetup.readiness';
 
 type TUpdate = {
   displayName?: string;
@@ -101,6 +102,7 @@ const setOnline = async (userId: string, online: boolean) => {
 /**
  * Send the profile for review (DRAFT or REJECTED -> PENDING). A declined creator waits
  * CREATOR_REAPPLY_DAYS after the decline: earlier answers 409 REAPPLY_TOO_SOON (ADR-0013).
+ * A creator who is not ready gets 422 CREATOR_NOT_READY with the missing keys (ADR-0014).
  */
 const submit = async (userId: string) => {
   const creator = await getOwnCreator(userId);
@@ -111,6 +113,8 @@ const submit = async (userId: string) => {
   if (reapplyAt && reapplyAt > new Date()) {
     throw codedError(httpStatus.CONFLICT, `You can submit again after ${reapplyAt.toISOString().slice(0, 10)}.`, REAPPLY_TOO_SOON);
   }
+  // Photo, bio, portfolio, ID and payout must be done first (ADR-0014): 422 CREATOR_NOT_READY.
+  await assertCreatorReady(userId);
   // Only moves on from the status we read, so two taps cannot double-submit.
   const moved = await prisma.creatorProfile.updateMany({ where: { id: creator.id, status: creator.status }, data: { status: 'PENDING' } });
   if (moved.count === 0) throw new AppError(httpStatus.CONFLICT, 'Your profile changed. Please try again.');

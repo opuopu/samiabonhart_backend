@@ -43,7 +43,6 @@ BUSINESS_RULE_DEFAULTS.CHECKIN_MAX_ATTEMPTS = { value: 3, note: 'Wrong check-in 
 BUSINESS_RULE_DEFAULTS.NO_SHOW_GRACE_MINUTES = { value: 30, note: 'Minutes after start before a client can report a creator no-show' };
 
 // Added with schema v1.2 (ADR-0010).
-BUSINESS_RULE_DEFAULTS.EMPTY_STATE_RADIUS_MI = { value: 25, note: 'Radius (miles) checked before showing the empty state' };
 BUSINESS_RULE_DEFAULTS.MIN_APP_VERSION_IOS = { value: '1.0.0', note: 'Oldest iOS app version allowed; older builds must update' };
 BUSINESS_RULE_DEFAULTS.MIN_APP_VERSION_ANDROID = { value: '1.0.0', note: 'Oldest Android app version allowed; older builds must update' };
 BUSINESS_RULE_DEFAULTS.VIOLATIONS_PER_WARNING = { value: 3, note: 'Contact-blocker violations that add one automatic strike' };
@@ -73,3 +72,6 @@ BUSINESS_RULE_DEFAULTS.COMP_PLUS_REMINDER_DAYS = { value: 30, note: 'Days before
 // Added by credit expiry (ADR-0013).
 BUSINESS_RULE_DEFAULTS.CREDIT_EXPIRY_DAYS = { value: 365, note: 'Days after issue before unspent Makora credit expires' };
 BUSINESS_RULE_DEFAULTS.CREDIT_EXPIRY_REMINDER_DAYS = { value: 30, note: 'Days before credit expires when the user gets a reminder' };
+
+// Added by creator readiness (ADR-0014).
+BUSINESS_RULE_DEFAULTS.CREATOR_MIN_PORTFOLIO = { value: 3, note: 'Portfolio items a creator needs before submitting for review and approval' };

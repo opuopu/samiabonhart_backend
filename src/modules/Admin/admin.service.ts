@@ -9,6 +9,7 @@ import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
 import { tell } from '../../lib/tell';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
+import { assertCreatorReady, portfolioMin, readinessOf } from '../CreatorSetup/creatorSetup.readiness';
 
 type Q = Record<string, unknown>;
 const range = (q: Q, field: string) => {
@@ -104,15 +105,20 @@ export const AdminService = {
       // Agency-code creators first (AGENCY sorts before PERSONAL; no code sorts last), then oldest first.
       prisma.creatorProfile.findMany({ where, skip: p.skip, take: p.limit,
         orderBy: [{ user: { creatorAccessRedemption: { code: { kind: 'asc' } } } }, { updatedAt: 'asc' }],
-        include: { user: { select: { id: true, email: true, handle: true, displayName: true,
+        include: { user: { select: { id: true, email: true, handle: true, displayName: true, avatarUrl: true, idStatus: true, blueCheck: true,
           idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 },
           creatorAccessRedemption: { select: { code: { select: { kind: true, agencyName: true } } } } } }, portfolio: true } }),
       prisma.creatorProfile.count({ where }),
     ]);
+    const min = await portfolioMin();
     return {
       rows: rows.map((r) => {
         const code = r.user.creatorAccessRedemption?.code;
-        return { ...r, agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null };
+        const readiness = readinessOf({
+          avatarUrl: r.user.avatarUrl, bio: r.bio, portfolioCount: r.portfolio?.length ?? 0,
+          idStatus: r.user.idStatus, blueCheck: r.user.blueCheck, payoutReady: r.payoutReady,
+        }, min);
+        return { ...r, agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null, readiness };
       }),
       total,
     };
@@ -124,6 +130,8 @@ export const AdminService = {
       include: { user: { select: { creatorAccessRedemption: { select: { code: { select: { kind: true } } } } } } },
     });
     if (!c) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+    // Same bar as submit: photo, bio, portfolio, ID and payout (ADR-0014).
+    if (decision === 'APPROVE') await assertCreatorReady(c.userId);
     const now = new Date();
     // Agency creators become Featured on approval, with no end date (ADR-0013).
     const agency = c.user.creatorAccessRedemption?.code.kind === 'AGENCY';

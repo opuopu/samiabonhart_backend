@@ -33,6 +33,8 @@ vi.mock('../src/lib/tell', () => ({ tell: vi.fn() }));
 vi.mock('../src/lib/email', () => ({ sendEmail: vi.fn(async () => undefined) }));
 vi.mock('../src/modules/Trusted/trusted.service', async (orig) => ({ ...(await orig<object>()), refreshTrusted: vi.fn(async () => false) }));
 vi.mock('../src/modules/Discovery/discovery.emptyState', async (orig) => ({ ...(await orig<object>()), notifyCreatorJoined: vi.fn(async () => 0) }));
+// Readiness has its own tests (creator-readiness.test.ts); here every creator counts as ready.
+vi.mock('../src/modules/CreatorSetup/creatorSetup.readiness', async (orig) => ({ ...(await orig<object>()), assertCreatorReady: vi.fn(async () => ({ ready: true })) }));
 
 import app from '../src/app';
 import { runCompPlusReminders } from '../src/jobs/compPlusJobs';

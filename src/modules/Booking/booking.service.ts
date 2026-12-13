@@ -108,7 +108,12 @@ function announce(l: TLoaded, to: TBookingStatus, actorId: string | null) {
       return tell(maker, 'payment.dispute_resolved', p, 'Report decided', 'This booking was refunded after a report.');
     case 'DISPUTED': {
       const other = actorId === client ? maker : client;
-      return tell(other, 'payment.dispute_opened', p, 'Problem reported', 'A problem was reported on this booking. Payment is paused while we look into it.');
+      tell(other, 'payment.dispute_opened', p, 'Problem reported', 'A problem was reported on this booking. Payment is paused while we look into it.');
+      // The reporter gets a receipt; payment stays frozen until an admin decides.
+      if (actorId === client || actorId === maker) {
+        tell(actorId, 'payment.dispute_received', p, 'We got it', 'We got your report and will reply within 1 business day.');
+      }
+      return;
     }
     default:
       return;

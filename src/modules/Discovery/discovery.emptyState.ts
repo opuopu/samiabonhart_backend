@@ -1,8 +1,8 @@
 import { Prisma } from '../../../generated/prisma/client';
-import { getBusinessRule } from '../../lib/businessRules';
 import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
 import { prisma } from '../../lib/prisma';
+import { ruleNumber } from '../../lib/ruleNumber';
 import { MILES_TO_METERS } from './discovery.constant';
 
 export const CREATOR_JOINED = 'discovery.creator_joined';
@@ -20,7 +20,7 @@ export function markSeen(userId: string, placeName?: string) {
 
 /**
  * Call when a creator is approved or ID-verified. If the creator now shows in search,
- * tell users who saw the empty state within EMPTY_STATE_RADIUS_MI. Never throws.
+ * tell users who saw the empty state and now have it inside their free search radius. Never throws.
  */
 export async function notifyCreatorJoined(creatorUserId: string): Promise<number> {
   try {
@@ -31,7 +31,7 @@ export async function notifyCreatorJoined(creatorUserId: string): Promise<number
     if (!cp || cp.status !== 'APPROVED' || cp.idStatus !== 'VERIFIED') return 0;
     // On vacation = hidden from search, so nobody should be told this creator is near.
     if (cp.vacationUntil && cp.vacationUntil.getTime() > Date.now()) return 0;
-    const radiusM = (await getBusinessRule<number>('EMPTY_STATE_RADIUS_MI')) * MILES_TO_METERS;
+    const radiusM = (await ruleNumber('FREE_MAX_RADIUS_MI')) * MILES_TO_METERS;
     const since = new Date(Date.now() - QUIET_HOURS * 3600_000);
     const rows = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT v."userId" AS "id" FROM "empty_state_seen" v

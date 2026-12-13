@@ -45,3 +45,6 @@ export const LEDGER_STATUS = {
   processing: 'PROCESSING',
   failed: 'FAILED',
 } as const;
+
+/** Statuses with no next step (nothing open, no money still moving on the booking). */
+export const FINAL_STATUSES = (Object.keys(TRANSITIONS) as BookingStatus[]).filter((s) => TRANSITIONS[s].length === 0);

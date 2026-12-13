@@ -1,6 +1,7 @@
 import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
+import { getLeaveCheck, leaveMakora } from './creatorProfile.leave';
 import { getCreatorStats } from './creatorProfile.stats';
 import { CreatorProfileService } from './creatorProfile.service';
 
@@ -24,4 +25,11 @@ const stats = catchAsync(async (req, res) => {
   respond(res, await getCreatorStats(req.user.id), 'Creator stats');
 });
 
-export const CreatorProfileController = { create, getOwn, update, setOnline, submit, stats };
+const leaveCheck = catchAsync(async (req, res) => {
+  respond(res, await getLeaveCheck(req.user.id), 'Leave check');
+});
+const leave = catchAsync(async (req, res) => {
+  respond(res, await leaveMakora(req.user.id), 'You have left Makora as a creator');
+});
+
+export const CreatorProfileController = { create, getOwn, update, setOnline, submit, stats, leaveCheck, leave };

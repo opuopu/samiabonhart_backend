@@ -57,6 +57,8 @@ enum CreatorStatus {
   APPROVED
   REJECTED
   SUSPENDED
+  /// The creator closed their creator profile (ADR-0015). Coming back needs a new invite and review.
+  LEFT
 }
 
 enum IdStatus {
@@ -299,6 +301,8 @@ model CreatorProfile {
   featuredAt       DateTime?
   declineReason    String?
   declinedAt       DateTime?
+  /// When the creator left Makora or deleted the account (ADR-0015).
+  leftAt           DateTime?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
@@ -728,9 +732,10 @@ model ModerationItem {
 }
 
 model AuditLog {
-  id      String    @id @default(uuid())
-  adminId String
-  admin   AdminUser @relation(fields: [adminId], references: [id])
+  id      String     @id @default(uuid())
+  /// Null when the user did it themselves (e.g. a creator leaving, ADR-0015); meta.userId says who.
+  adminId String?
+  admin   AdminUser? @relation(fields: [adminId], references: [id], onDelete: Restrict)
   action  String
   target  String
   meta    Json?

@@ -23,6 +23,8 @@ router.get('/users', C.listUsers);
 router.get('/users/:id', C.userDetail);
 router.post('/users/:id/strikes', A, validateRequest(V.strikeSchema), C.addStrike);
 router.post('/users/:id/grant-plus', A, validateRequest(V.grantPlusSchema), C.grantPlus);
+// ADR-0015: creators who left or deleted their account, newest first.
+router.get('/creators/left', A, C.listLeftCreators);
 router.post('/creators/:id/feature', A, validateRequest(V.featureSchema), C.setFeatured);
 router.get('/verifications', A, C.listVerifications);
 router.post('/verifications/:creatorId/decision', A, validateRequest(V.verificationSchema), C.decideVerification);

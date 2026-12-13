@@ -49,4 +49,5 @@ export const AdminController = {
   createCity: act('City created', (req, res) => AdminService.createCity(adminId(res), req.body), httpStatus.CREATED),
   updateCity: act('City updated', (req, res) => AdminService.updateCity(adminId(res), req.params.id, req.body)),
   listAudit: list('Audit log', (p, q) => AdminService.listAudit(p, q)),
+  listLeftCreators: list('Creators who left', (p) => AdminService.listLeftCreators(p)),
 };

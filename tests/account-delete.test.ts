@@ -20,6 +20,9 @@ const db = vi.hoisted(() => {
     creatorAccessRequest: { deleteMany: fn() },
     offer: { updateMany: fn() },
     portfolioItem: { deleteMany: fn() },
+    subscription: { findFirst: fn(), updateMany: fn() },
+    creatorAccessRedemption: { deleteMany: fn() },
+    auditLog: { create: fn() },
     $executeRaw: fn(),
   };
   d.$transaction = vi.fn(async (cb: (tx: any) => unknown) => cb(d));
@@ -44,6 +47,8 @@ beforeEach(async () => {
   db.creatorProfile.findUnique.mockResolvedValue(null);
   db.booking.count.mockResolvedValue(0);
   db.ledgerEntry.count.mockResolvedValue(0);
+  db.subscription.updateMany.mockResolvedValue({ count: 0 });
+  db.creatorAccessRedemption.deleteMany.mockResolvedValue({ count: 0 });
   storage.deleteUserObjects.mockResolvedValue(0);
   plus.isPlus.mockResolvedValue(false);
 });
@@ -76,11 +81,11 @@ describe('DELETE /users/me (AUTH-11)', () => {
     db.ledgerEntry.count.mockResolvedValueOnce(2);
     expect(await codeOf(deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW }))).toBe('409:PENDING_PAYOUT');
     expect(db.user.update).not.toHaveBeenCalled();
-    // Creator side is checked too.
-    db.creatorProfile.findUnique.mockResolvedValue({ id: 'c1' });
+    // Creator side gets the same block as leaving (ADR-0015).
+    db.creatorProfile.findUnique.mockResolvedValue({ id: 'c1', userId: 'u1', status: 'APPROVED' });
     db.booking.count.mockResolvedValueOnce(1);
-    await codeOf(deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW }));
-    expect(db.booking.count.mock.calls.at(-1)[0].where.OR).toEqual([{ clientId: 'u1' }, { creatorId: 'c1' }]);
+    expect(await codeOf(deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW }))).toBe('409:CREATOR_LEAVE_BLOCKED');
+    expect(db.booking.count.mock.calls.at(-1)[0].where.creatorId).toBe('c1');
   });
 
   it('anonymises personal data, revokes tokens and devices', async () => {
@@ -93,7 +98,7 @@ describe('DELETE /users/me (AUTH-11)', () => {
     expect(db.refreshToken.updateMany).toHaveBeenCalledWith({ where: { userId: 'u1', revokedAt: null }, data: { revokedAt: NOW } });
     expect(db.device.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u1' } });
     expect(db.authCode.deleteMany).toHaveBeenCalledWith({ where: { email: 'a@b.co' } });
-    expect(db.creatorProfile.update.mock.calls[0][0].data).toMatchObject({ status: 'SUSPENDED', online: false, bio: '' });
+    expect(db.creatorProfile.update.mock.calls[0][0].data).toMatchObject({ status: 'LEFT', leftAt: NOW, online: false, featured: false, trusted: false, bio: '' });
     expect(db.offer.updateMany).toHaveBeenCalledWith({ where: { creatorId: 'c1' }, data: { active: false } });
     expect(db.portfolioItem.deleteMany).toHaveBeenCalled();
   });

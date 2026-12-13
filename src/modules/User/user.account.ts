@@ -5,6 +5,7 @@ import { logger } from '../../lib/logger';
 import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
+import { assertCanLeave, leftColumns, removeCreatorPerks } from '../CreatorProfile/creatorProfile.leave';
 import { deleteUserObjects } from '../Upload/upload.service';
 import { DELETE_ACCOUNT_CODES as CODES, OPEN_BOOKING_STATUSES, RECENT_SIGNIN_MINUTES } from './user.constant';
 
@@ -29,15 +30,17 @@ export function assertReauth(passwordHash: string | null, passwordOk: boolean | 
   );
 }
 
-/** Throws a coded 409 when the account still has an open booking or money waiting to be paid out. */
+/**
+ * Throws a coded 409 when the account still has an open booking or money waiting to be paid out.
+ * A creator gets the same block as leaving (409 CREATOR_LEAVE_BLOCKED, ADR-0015).
+ */
 export async function assertCanDelete(userId: string) {
-  const profile = await prisma.creatorProfile.findUnique({ where: { userId }, select: { id: true } });
-  const open = await prisma.booking.count({
-    where: {
-      status: { in: [...OPEN_BOOKING_STATUSES] },
-      OR: [{ clientId: userId }, ...(profile ? [{ creatorId: profile.id }] : [])],
-    },
+  const profile = await prisma.creatorProfile.findUnique({
+    where: { userId },
+    select: { id: true, userId: true, status: true, featured: true, trusted: true, leftAt: true },
   });
+  if (profile && profile.status !== 'LEFT') await assertCanLeave(prisma, profile);
+  const open = await prisma.booking.count({ where: { status: { in: [...OPEN_BOOKING_STATUSES] }, clientId: userId } });
   if (open > 0) {
     throw codedError(httpStatus.CONFLICT, 'You have an open booking. Finish or cancel it before deleting your account.', CODES.openBooking);
   }
@@ -108,11 +111,15 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
           skills: [],
           languages: [],
           gear: [],
-          status: 'SUSPENDED',
-          online: false,
+          ...leftColumns(profile.leftAt ?? now),
           availability: {},
           vacationUntil: null,
         },
+      });
+      // Same as leaving (ADR-0015): agency Plus ends, creator access is cleared.
+      const perks = await removeCreatorPerks(tx, userId, now);
+      await tx.auditLog.create({
+        data: { adminId: null, action: 'CREATOR_ACCOUNT_DELETED', target: `creator:${profile.id}`, meta: { userId, ...perks } },
       });
       await tx.offer.updateMany({ where: { creatorId: profile.id }, data: { active: false } });
       await tx.portfolioItem.deleteMany({ where: { creatorId: profile.id } });

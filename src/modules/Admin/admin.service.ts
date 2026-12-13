@@ -292,6 +292,28 @@ export const AdminService = {
   updateCity: (adminId: string, id: string, d: { name?: string; country?: string; active?: boolean; currency?: string; units?: string; lat?: number; lng?: number }) =>
     withAudit(adminId, 'CITY_UPDATE', `city:${id}`, { ...d }, (tx) => tx.city.update({ where: { id }, data: d })),
 
+  // ----- creators who left (ADR-0015) -----
+  async listLeftCreators(p: Page) {
+    const where = { status: 'LEFT' as const };
+    const [rows, total] = await Promise.all([
+      prisma.creatorProfile.findMany({
+        where, skip: p.skip, take: p.limit, orderBy: [{ leftAt: 'desc' }, { id: 'asc' }],
+        select: { userId: true, displayName: true, leftAt: true, user: { select: { handle: true, deletedAt: true } } },
+      }),
+      prisma.creatorProfile.count({ where }),
+    ]);
+    return {
+      rows: rows.map((r) => ({
+        userId: r.userId,
+        handle: r.user.handle,
+        displayName: r.displayName,
+        leftAt: r.leftAt,
+        reason: r.user.deletedAt ? ('ACCOUNT_DELETED' as const) : ('LEFT' as const),
+      })),
+      total,
+    };
+  },
+
   // ----- audit log -----
   listAudit(p: Page, q: Q) {
     const where = { ...(str(q.adminId) ? { adminId: str(q.adminId) } : {}), ...(str(q.action) ? { action: str(q.action) } : {}), ...range(q, 'at') };

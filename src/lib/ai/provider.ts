@@ -4,7 +4,10 @@ import { codedError } from '../../errors/AppError';
 /** How hard the model should think. Chat and classify use low, admin summaries medium. */
 export type AiEffort = 'low' | 'medium' | 'high';
 
-export type AiTurn = { role: 'user' | 'assistant'; content: string };
+/** A picture sent with a user turn, as base64 (no data: prefix). */
+export type AiImage = { mediaType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif'; base64: string };
+
+export type AiTurn = { role: 'user' | 'assistant'; content: string; images?: AiImage[] };
 
 export type AiRequest = {
   model: string;

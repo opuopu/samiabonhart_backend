@@ -88,3 +88,10 @@ BUSINESS_RULE_DEFAULTS.PLUS_PRICES = {
   value: [{ plan: 'WEEKLY', cents: 499 }, { plan: 'MONTHLY', cents: 999 }, { plan: 'ANNUAL', cents: 5999 }],
   note: 'Makora Plus store prices (cents), shown to the assistant; the stores bill the real price',
 };
+
+// Added by AI phase 3 (ADR-0018).
+BUSINESS_RULE_DEFAULTS.AI_BIO_DAILY = { value: 5, note: 'AI bio suggestions a creator can ask for per day' };
+BUSINESS_RULE_DEFAULTS.AI_SEARCH_DAILY = { value: 30, note: 'AI smart searches a user can run per day; after that search falls back to plain text' };
+BUSINESS_RULE_DEFAULTS.AI_TRANSLATE_DAILY = { value: 50, note: 'AI message translations a user can ask for per day (cached ones are free)' };
+BUSINESS_RULE_DEFAULTS.AI_SCREEN_PHOTOS = { value: true, note: 'AI checks new avatar and portfolio photos and flags them for admin review (never hides)' };
+BUSINESS_RULE_DEFAULTS.AI_SCREEN_MESSAGES = { value: true, note: 'AI checks new chat messages and flags them for admin review (never hides)' };

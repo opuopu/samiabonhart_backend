@@ -5,6 +5,7 @@ import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { notify } from '../../lib/notify';
 import { emitToRoom, threadRoom, userRoom } from '../../realtime/io';
+import { screenMessageLater } from '../Moderation/moderation.ai';
 import { recordViolation } from '../Strike/violation.service';
 import {
   CHAT_OPEN_STATUSES, PRE_TRIP_STATUSES, QUICK_REPLIES,
@@ -86,6 +87,7 @@ export async function sendMessage(bookingId: string, senderId: string, text: str
     data: { bookingId, senderId, body: text },
   });
   emitToRoom(threadRoom(bookingId), 'message:new', message);
+  screenMessageLater(message.id);
   void notify(otherId, 'chat.message', { bookingId, messageId: message.id }, {
     title: 'New message',
     body: text.length > 80 ? `${text.slice(0, 77)}...` : text,
@@ -181,7 +183,7 @@ export async function listInbox(userId: string) {
 
 // ---------- Plus pre-trip conversations ----------
 
-async function getConversation(id: string, userId: string) {
+export async function getConversation(id: string, userId: string) {
   const c = await prisma.conversation.findUnique({
     where: { id },
     select: {
@@ -236,6 +238,7 @@ export async function sendConversationMessage(conversationId: string, senderId: 
   }
   const message = await prisma.message.create({ data: { conversationId, senderId, body: text } });
   emitToRoom(conversationRoom(conversationId), 'message:new', message);
+  screenMessageLater(message.id);
   void notify(otherId, 'chat.message', { conversationId, messageId: message.id }, {
     title: 'New message',
     body: text.length > 80 ? `${text.slice(0, 77)}...` : text,

@@ -5,7 +5,9 @@ import { ruleBool, ruleNumber } from '../ruleNumber';
 import { AiEffort, aiUnavailable, AiStopReason, AiTurn, costMicros, getAiProvider } from './provider';
 import { redact } from './redact';
 
-export type AiKind = 'assistant' | 'ticket_draft' | 'creator_summary' | 'dispute_summary' | 'report_urgency';
+export type AiKind =
+  | 'assistant' | 'ticket_draft' | 'creator_summary' | 'dispute_summary' | 'report_urgency'
+  | 'bio_suggest' | 'smart_search' | 'translate' | 'screen_photo' | 'screen_message';
 
 export type RunAiInput = {
   kind: AiKind;
@@ -52,7 +54,8 @@ export async function aiAvailable(): Promise<boolean> {
   }
 }
 
-const transcript = (messages: AiTurn[]) => messages.map((m) => `${m.role}: ${m.content}`).join('\n\n');
+const transcript = (messages: AiTurn[]) =>
+  messages.map((m) => `${m.role}: ${m.images?.length ? `[${m.images.length} image(s)] ` : ''}${m.content}`).join('\n\n');
 
 /**
  * The one way to call the AI. Checks the kill switch, provider and budget (503 AI_UNAVAILABLE),
@@ -62,7 +65,7 @@ const transcript = (messages: AiTurn[]) => messages.map((m) => `${m.role}: ${m.c
 export async function runAi(input: RunAiInput): Promise<RunAiResult> {
   if (!(await aiAvailable())) throw aiUnavailable();
   const provider = getAiProvider();
-  const messages = input.messages.map((m) => ({ role: m.role, content: redact(m.content) }));
+  const messages = input.messages.map((m) => ({ role: m.role, content: redact(m.content), ...(m.images?.length ? { images: m.images } : {}) }));
   const requestText = transcript(messages);
   const base = { kind: input.kind, userId: input.userId ?? null, actorId: input.actorId ?? null, model: input.model, requestText };
 
@@ -103,4 +106,9 @@ export async function runAi(input: RunAiInput): Promise<RunAiResult> {
     },
   });
   return { ok, text: result.text, json: ok ? json : undefined, stopReason: result.stopReason, aiLogId: log.id };
+}
+
+/** AI calls of this kind the user made today (UTC), from AiLog. */
+export async function usedToday(userId: string, kind: AiKind): Promise<number> {
+  return prisma.aiLog.count({ where: { userId, kind, createdAt: { gte: startOfDay() } } });
 }

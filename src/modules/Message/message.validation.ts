@@ -13,3 +13,7 @@ export const listMessagesQuery = z.object({
 export const startConversationSchema = z.object({
   body: z.object({ creatorId: z.string().uuid() }),
 });
+
+export const translateSchema = z.object({
+  body: z.object({ target: z.string().trim().min(2).max(12).optional() }).optional().default({}),
+});

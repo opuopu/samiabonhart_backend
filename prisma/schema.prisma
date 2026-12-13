@@ -213,6 +213,35 @@ enum ModerationStatus {
   REMOVED
 }
 
+/// Who put the item in the moderation queue: an upload (scanner) or an AI screening flag (ADR-0018).
+enum ModerationSource {
+  UPLOAD
+  AI
+}
+
+enum AiFlagCategory {
+  NUDITY
+  VIOLENCE
+  HATE
+  CONTACT_INFO
+  SCAM
+  SPAM
+  OTHER
+}
+
+enum AiFlagSeverity {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+/// Admin review state of an AI flag. The flag itself never hides or removes anything.
+enum AiFlagStatus {
+  OPEN
+  DISMISSED
+  ACTIONED
+}
+
 /// Payment state of a paid seat (meetup RSVP or workshop enrolment). FREE when price is 0.
 enum SeatPaymentStatus {
   FREE
@@ -643,10 +672,26 @@ model Message {
   blocked        Boolean       @default(false)
   readAt         DateTime?
   createdAt      DateTime      @default(now())
+  moderation     ModerationItem?
+  translations   MessageTranslation[]
 
   @@index([bookingId, createdAt])
   @@index([conversationId, createdAt])
   @@map("messages")
+}
+
+/// Cached AI translation of one message into one language (ADR-0018).
+model MessageTranslation {
+  id         String   @id @default(uuid())
+  messageId  String
+  message    Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  targetLang String
+  sourceLang String
+  text       String
+  createdAt  DateTime @default(now())
+
+  @@unique([messageId, targetLang])
+  @@map("message_translations")
 }
 
 model Notification {
@@ -750,10 +795,21 @@ model ModerationItem {
   id           String           @id @default(uuid())
   ownerId      String
   owner        User             @relation(fields: [ownerId], references: [id])
-  storageKey   String           @unique
+  /// Uploaded media. Null for chat message items.
+  storageKey   String?          @unique
+  /// Chat message items (AI screening, ADR-0018). Null for media.
+  messageId    String?          @unique
+  message      Message?         @relation(fields: [messageId], references: [id], onDelete: Cascade)
   kind         String
   status       ModerationStatus @default(PENDING)
   labels       Json             @default("[]")
+  source       ModerationSource @default(UPLOAD)
+  /// AI screening result (advice only; never hides, deletes or bans).
+  aiCategory   AiFlagCategory?
+  aiSeverity   AiFlagSeverity?
+  aiReason     String?
+  aiStatus     AiFlagStatus?
+  aiCheckedAt  DateTime?
   reviewedById String?
   reviewedBy   AdminUser?       @relation(fields: [reviewedById], references: [id])
   createdAt    DateTime         @default(now())
@@ -761,6 +817,7 @@ model ModerationItem {
 
   @@index([status, createdAt])
   @@index([ownerId])
+  @@index([source, aiStatus, createdAt])
   @@map("moderation_items")
 }
 

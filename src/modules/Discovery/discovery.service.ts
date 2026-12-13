@@ -12,6 +12,9 @@ import {
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
 import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
 import { CreatorsQuery } from './discovery.validation';
+
+/** CreatorsQuery plus filters only smart search sets (ADR-0018). */
+export type RunQuery = CreatorsQuery & { skills?: string[] };
 import { hiddenUrls, visibleUrl } from '../Moderation/moderation.service';
 
 type Row = {
@@ -94,7 +97,7 @@ async function assertCentreAllowed(
 
 const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
-function filters(q: CreatorsQuery, viewerId: string, text?: string): Prisma.Sql[] {
+function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
   const f: Prisma.Sql[] = [
     Prisma.sql`cp."status" = 'APPROVED'`,
     Prisma.sql`cp."idStatus" = 'VERIFIED'`,
@@ -123,6 +126,10 @@ function filters(q: CreatorsQuery, viewerId: string, text?: string): Prisma.Sql[
       Prisma.sql`(cp."online" = true OR jsonb_array_length(CASE WHEN jsonb_typeof(cp."availability"->'weekly'->${day}) = 'array' THEN cp."availability"->'weekly'->${day} ELSE '[]'::jsonb END) > 0)`,
     );
   }
+  if (q.skills?.length) {
+    const any = q.skills.map((sk) => Prisma.sql`s ILIKE ${`%${sk.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`);
+    f.push(Prisma.sql`EXISTS (SELECT 1 FROM unnest(cp."skills") s WHERE ${Prisma.join(any, ' OR ')})`);
+  }
   if (text) {
     const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     f.push(
@@ -138,7 +145,7 @@ const FEATURED_SQL = Prisma.sql`(cp."featured" = true OR (cp."ratingCount" > 0 A
 
 /** Creators between minM and maxM metres (maxM null = no outer limit), featured first, then nearest. */
 function ring(
-  q: CreatorsQuery,
+  q: RunQuery,
   viewerId: string,
   minM: number,
   maxM: number | null,
@@ -221,7 +228,7 @@ async function isEmptyCity(userId: string, rows: Row[]): Promise<boolean> {
   return Number(res?.[0]?.n ?? 0) === 0;
 }
 
-async function run(userId: string, q: CreatorsQuery, text?: string) {
+async function run(userId: string, q: RunQuery, text?: string) {
   const { plus, free, plusMax } = await getLimits(userId);
   await assertCentreAllowed(userId, plus, free, q.lat, q.lng);
 
@@ -364,4 +371,4 @@ async function listCities() {
   return prisma.city.findMany({ where: { active: true }, orderBy: { name: 'asc' } });
 }
 
-export const DiscoveryService = { creators, featured, search, getCreator, listCities, getAvailability };
+export const DiscoveryService = { creators, featured, search, run, getCreator, listCities, getAvailability };

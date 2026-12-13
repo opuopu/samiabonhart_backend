@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { logger } from '../logger';
-import { AiProvider, AiRequest, AiResult, AiStopReason, aiUnavailable, setAiProvider } from './provider';
+import { AiProvider, AiRequest, AiResult, AiStopReason, AiTurn, aiUnavailable, setAiProvider } from './provider';
 
 /**
  * The only file that imports the vendor SDK (ADR-0017). The key comes from ANTHROPIC_API_KEY and
@@ -40,6 +40,20 @@ function describe(err: unknown): Record<string, unknown> {
   return { type: 'unknown' };
 }
 
+/** Plain text turns stay strings; turns with pictures become image blocks followed by the text. */
+function toMessages(turns: AiTurn[]): Anthropic.MessageParam[] {
+  return turns.map((t) => {
+    if (!t.images?.length) return { role: t.role, content: t.content };
+    return {
+      role: t.role,
+      content: [
+        ...t.images.map((img) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: img.mediaType, data: img.base64 } })),
+        { type: 'text' as const, text: t.content },
+      ],
+    };
+  });
+}
+
 export function createAnthropicProvider(apiKey: string): AiProvider {
   const client = new Anthropic({ apiKey, timeout: 30_000, maxRetries: 2 });
 
@@ -53,20 +67,21 @@ export function createAnthropicProvider(apiKey: string): AiProvider {
         ...(req.jsonSchema ? { format: { type: 'json_schema' as const, schema: req.jsonSchema } } : {}),
       };
       const max_tokens = req.maxTokens ?? 1024;
+      const messages = toMessages(req.messages);
       try {
         if (req.model.includes('sonnet')) {
           const msg = await client.beta.messages.create({
             model: req.model,
             max_tokens,
             system,
-            messages: req.messages,
+            messages: messages as Anthropic.Beta.BetaMessageParam[],
             output_config,
             betas: ['server-side-fallback-2026-07-01'],
             fallbacks: 'default',
           });
           return toResult(msg.content as Block[], msg.usage, msg.stop_reason, !!req.jsonSchema);
         }
-        const msg = await client.messages.create({ model: req.model, max_tokens, system, messages: req.messages, output_config });
+        const msg = await client.messages.create({ model: req.model, max_tokens, system, messages, output_config });
         return toResult(msg.content as Block[], msg.usage, msg.stop_reason, !!req.jsonSchema);
       } catch (err) {
         logger.warn({ ai: describe(err), model: req.model }, 'AI provider error');

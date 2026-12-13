@@ -33,6 +33,13 @@ export const searchQuerySchema = creatorsQuerySchema.extend({
   q: z.string().trim().min(1).max(80),
 });
 
+export const smartSearchSchema = z.object({
+  q: z.string().trim().min(1).max(200),
+  lat: num(-90, 90),
+  lng: num(-180, 180),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
 export type CreatorsQuery = z.infer<typeof creatorsQuerySchema>;
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
 

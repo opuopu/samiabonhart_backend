@@ -6,7 +6,8 @@ import { ProfileViewService } from '../ProfileView/profileView.service';
 import { UpgradeRequiredError } from './discovery.constant';
 import { DiscoveryService } from './discovery.service';
 import { markSeen } from './discovery.emptyState';
-import { availabilityQuerySchema, creatorsQuerySchema, emptyStateSeenSchema, featuredQuerySchema, searchQuerySchema } from './discovery.validation';
+import { smartSearch as runSmartSearch } from './discovery.smart';
+import { availabilityQuerySchema, creatorsQuerySchema, emptyStateSeenSchema, featuredQuerySchema, searchQuerySchema, smartSearchSchema } from './discovery.validation';
 
 /** 402 body the app reads to open the Plus paywall. */
 export function sendUpgrade(res: Response, err: UpgradeRequiredError) {
@@ -47,6 +48,12 @@ const search = guard(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Search results', data });
 });
 
+const smartSearch = guard(async (req, res) => {
+  const body = smartSearchSchema.parse(req.body ?? {});
+  const data = await runSmartSearch(req.user.id, body);
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Search results', data });
+});
+
 const getCreator = guard(async (req, res) => {
   const data = await DiscoveryService.getCreator(req.user.id, req.params.id);
   await ProfileViewService.record(req.user.id, req.params.id);
@@ -70,4 +77,4 @@ const emptyStateSeen = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Recorded', data });
 });
 
-export const DiscoveryController = { emptyStateSeen, creators, featured, search, getCreator, cities, availability };
+export const DiscoveryController = { emptyStateSeen, creators, featured, search, smartSearch, getCreator, cities, availability };

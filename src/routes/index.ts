@@ -34,6 +34,7 @@ import { AppVersionRoutes } from '../modules/AppVersion/appVersion.route';
 import { CreatorAccessRoutes } from '../modules/CreatorAccess/creatorAccess.route';
 import { AnalyticsRoutes } from '../modules/Analytics/analytics.route';
 import { AssistantRoutes } from '../modules/Assistant/assistant.route';
+import { AiHelpRoutes } from '../modules/AiHelp/aiHelp.route';
 import { SupportRoutes } from '../modules/Support/support.route';
 
 type TModuleRoutes = {
@@ -85,6 +86,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/creator-access', route: CreatorAccessRoutes },
   { path: '/analytics', route: AnalyticsRoutes },
   { path: '/assistant', route: AssistantRoutes },
+  { path: '/ai', route: AiHelpRoutes },
   { path: '/support', route: SupportRoutes },
 ];
 

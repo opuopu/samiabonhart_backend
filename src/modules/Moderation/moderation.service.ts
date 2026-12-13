@@ -5,11 +5,13 @@ import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { withAudit } from '../Admin/admin.audit';
 import { publicUrlFor } from '../Upload/upload.service';
+import { screenPhotoLater } from './moderation.ai';
 import { getModerationProvider, isScannableImage } from './moderation.provider';
 
 // SAFE-04: every confirmed upload gets a ModerationItem. With a provider (Rekognition) images are
 // scanned; FLAGGED and REMOVED media are hidden from public views. Without one, items stay PENDING
-// and visible until an admin looks at them.
+// and visible until an admin looks at them. AI screening (ADR-0018) only adds a flag for review
+// (source AI, aiStatus OPEN); it never changes status or hides anything.
 
 export type MediaKind = 'avatar' | 'portfolio' | 'delivery' | 'inspiration';
 const HIDDEN = ['FLAGGED', 'REMOVED'] as const;
@@ -45,9 +47,13 @@ export async function moderateUpload(ownerId: string, url: string, kind: MediaKi
   }
 }
 
-/** Queue several uploads without blocking the request. */
+/** Queue several uploads without blocking the request. Avatars and portfolio photos also get AI screening. */
 export function moderateUploads(ownerId: string, urls: (string | null | undefined)[], kind: MediaKind) {
-  for (const url of urls) if (url) void moderateUpload(ownerId, url, kind);
+  for (const url of urls) {
+    if (!url) continue;
+    void moderateUpload(ownerId, url, kind);
+    screenPhotoLater(ownerId, url, kind);
+  }
 }
 
 /** URLs from the list that must not be shown publicly (FLAGGED or REMOVED). */
@@ -62,7 +68,7 @@ export async function hiddenUrls(urls: (string | null | undefined)[]): Promise<S
     where: { storageKey: { in: [...byKey.keys()] }, status: { in: [...HIDDEN] } },
     select: { storageKey: true },
   });
-  return new Set(rows.map((r) => byKey.get(r.storageKey)!));
+  return new Set(rows.map((r) => byKey.get(r.storageKey ?? '')!).filter(Boolean));
 }
 
 /** Drop items whose media is hidden. */
@@ -78,7 +84,13 @@ export async function visibleUrl(url: string | null | undefined): Promise<string
 }
 
 const owner = { select: { id: true, displayName: true, handle: true } };
-const withUrl = <T extends { storageKey: string }>(i: T) => ({ ...i, url: publicUrlFor(i.storageKey) });
+const message = { select: { id: true, body: true, bookingId: true, conversationId: true, createdAt: true } };
+const withUrl = <T extends { storageKey: string | null }>(i: T) => ({ ...i, url: i.storageKey ? publicUrlFor(i.storageKey) : null });
+const SOURCES = ['UPLOAD', 'AI'];
+const AI_STATUSES = ['OPEN', 'DISMISSED', 'ACTIONED'];
+
+/** An open AI flag is closed when the admin approves (DISMISSED) or removes (ACTIONED) the item. */
+const aiDone = (item: { aiStatus: string | null }, to: 'DISMISSED' | 'ACTIONED') => (item.aiStatus === 'OPEN' ? { aiStatus: to } : {});
 
 async function load(id: string) {
   const item = await prisma.moderationItem.findUnique({ where: { id } });
@@ -89,30 +101,50 @@ async function load(id: string) {
 export const ModerationAdminService = {
   async list(p: Page, q: Record<string, unknown>) {
     const status = str(q.status);
+    const source = str(q.source)?.toUpperCase();
+    const aiStatus = str(q.aiStatus)?.toUpperCase();
     const where = {
       ...(status ? { status: status as never } : {}),
       ...(str(q.kind) ? { kind: str(q.kind) } : {}),
+      ...(source && SOURCES.includes(source) ? { source: source as never } : {}),
+      ...(aiStatus && AI_STATUSES.includes(aiStatus) ? { aiStatus: aiStatus as never } : {}),
     };
     const [rows, total] = await Promise.all([
-      prisma.moderationItem.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' }, include: { owner } }),
+      prisma.moderationItem.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' }, include: { owner, message } }),
       prisma.moderationItem.count({ where }),
     ]);
     return { rows: rows.map(withUrl), total };
   },
 
   async approve(adminId: string, id: string) {
-    await load(id);
+    const item = await load(id);
     const out = await withAudit(adminId, 'MODERATION_APPROVE', `moderation:${id}`, undefined, (tx) =>
-      tx.moderationItem.update({ where: { id }, data: { status: 'OK', reviewedById: adminId } }));
+      tx.moderationItem.update({ where: { id }, data: { status: 'OK', reviewedById: adminId, ...aiDone(item, 'DISMISSED') } }));
     return withUrl(out);
   },
 
-  /** Hide for good: status REMOVED, and the media is taken off the profile, portfolio and board. Deliveries stay for disputes. */
+  /** Close an AI flag without acting on the item (status and media stay as they are). */
+  async dismiss(adminId: string, id: string) {
+    const item = await load(id);
+    if (!item.aiStatus) throw new AppError(httpStatus.BAD_REQUEST, 'This item has no AI flag');
+    const out = await withAudit(adminId, 'MODERATION_AI_DISMISS', `moderation:${id}`, { aiCategory: item.aiCategory, aiSeverity: item.aiSeverity }, (tx) =>
+      tx.moderationItem.update({ where: { id }, data: { aiStatus: 'DISMISSED', reviewedById: adminId } }));
+    return withUrl(out);
+  },
+
+  /**
+   * Hide for good: status REMOVED, and the media is taken off the profile, portfolio and board.
+   * Deliveries stay for disputes. For a chat message item the message is hidden from the thread.
+   */
   async remove(adminId: string, id: string, reason?: string) {
     const item = await load(id);
-    const url = publicUrlFor(item.storageKey);
     const out = await withAudit(adminId, 'MODERATION_REMOVE', `moderation:${id}`, { reason, kind: item.kind, ownerId: item.ownerId }, async (tx) => {
-      const updated = await tx.moderationItem.update({ where: { id }, data: { status: 'REMOVED', reviewedById: adminId } });
+      const updated = await tx.moderationItem.update({ where: { id }, data: { status: 'REMOVED', reviewedById: adminId, ...aiDone(item, 'ACTIONED') } });
+      if (item.messageId) {
+        await tx.message.update({ where: { id: item.messageId }, data: { blocked: true } });
+      }
+      if (!item.storageKey) return updated;
+      const url = publicUrlFor(item.storageKey);
       await tx.portfolioItem.deleteMany({ where: { mediaUrl: url } });
       await tx.inspirationItem.deleteMany({ where: { mediaUrl: url } });
       await tx.user.updateMany({ where: { id: item.ownerId, avatarUrl: url }, data: { avatarUrl: null } });
@@ -122,4 +154,5 @@ export const ModerationAdminService = {
   },
 
   flaggedCount: () => prisma.moderationItem.count({ where: { status: 'FLAGGED' } }),
+  aiOpenCount: () => prisma.moderationItem.count({ where: { aiStatus: 'OPEN' } }),
 };

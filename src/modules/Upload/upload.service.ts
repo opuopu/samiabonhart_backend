@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { DeleteObjectsCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
@@ -89,4 +89,21 @@ export async function deleteUserObjects(userId: string): Promise<number> {
   return removed;
 }
 
-export const UploadService = { createPresignedUpload, deleteUserObjects };
+/**
+ * Read one stored object server-side. Returns null when storage is not set up or the object is
+ * larger than maxBytes (checked before the body is read).
+ */
+export async function readStoredObject(key: string, maxBytes: number): Promise<{ bytes: Buffer; contentType: string | null } | null> {
+  const Bucket = process.env.S3_BUCKET;
+  if (!Bucket) return null;
+  const out = await s3().send(new GetObjectCommand({ Bucket, Key: key }));
+  if (!out.Body || (out.ContentLength ?? 0) > maxBytes) {
+    (out.Body as { destroy?: () => void } | undefined)?.destroy?.();
+    return null;
+  }
+  const bytes = Buffer.from(await out.Body.transformToByteArray());
+  if (bytes.byteLength > maxBytes) return null;
+  return { bytes, contentType: out.ContentType ?? null };
+}
+
+export const UploadService = { createPresignedUpload, deleteUserObjects, readStoredObject };

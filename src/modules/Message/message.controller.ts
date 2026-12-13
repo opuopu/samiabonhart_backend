@@ -4,6 +4,7 @@ import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import { listMessagesQuery } from './message.validation';
 import * as MessageService from './message.service';
+import { translateMessage } from './message.translate';
 
 const sendResult = (res: Response, result: Awaited<ReturnType<typeof MessageService.sendConversationMessage>>) => {
   if (!result.sent) {
@@ -64,6 +65,11 @@ const readConversation = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
 });
 
+const translate = catchAsync(async (req, res) => {
+  const data = await translateMessage(req.params.id, req.user.id, { target: req.body?.target, acceptLanguage: req.get('accept-language') });
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
+});
+
 export const MessageController = {
-  send, list, read, inbox, startConversation, listConversations, listConversationMessages, sendConversationMessage, readConversation,
+  translate, send, list, read, inbox, startConversation, listConversations, listConversationMessages, sendConversationMessage, readConversation,
 };

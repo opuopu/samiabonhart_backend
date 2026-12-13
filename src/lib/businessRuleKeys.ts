@@ -79,3 +79,12 @@ BUSINESS_RULE_DEFAULTS.CREATOR_MIN_PORTFOLIO = { value: 3, note: 'Portfolio item
 // Added by reminders and metrics (ADR-0016).
 BUSINESS_RULE_DEFAULTS.PLUS_TRIAL_REMINDER_HOURS = { value: 24, note: 'Hours before a Plus trial ends when the user gets a reminder' };
 BUSINESS_RULE_DEFAULTS.MEETUP_REMINDER_HOURS = { value: 2, note: 'Hours before a meetup starts when the host and attendees get a reminder' };
+
+// Added by the AI assistant and support tickets (ADR-0017).
+BUSINESS_RULE_DEFAULTS.AI_ENABLED = { value: true, note: 'Kill switch for every AI feature (assistant, drafts, summaries, report urgency)' };
+BUSINESS_RULE_DEFAULTS.AI_MONTHLY_BUDGET_CENTS = { value: 5000, note: 'AI provider spend cap per calendar month (cents); over it, AI features return 503' };
+BUSINESS_RULE_DEFAULTS.AI_ASSISTANT_DAILY_MESSAGES = { value: 20, note: 'In-app assistant messages a user can send per day' };
+BUSINESS_RULE_DEFAULTS.PLUS_PRICES = {
+  value: [{ plan: 'WEEKLY', cents: 499 }, { plan: 'MONTHLY', cents: 999 }, { plan: 'ANNUAL', cents: 5999 }],
+  note: 'Makora Plus store prices (cents), shown to the assistant; the stores bill the real price',
+};

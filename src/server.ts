@@ -6,6 +6,7 @@ import { prisma } from './lib/prisma';
 import { startJobs } from './jobs';
 import { initRealtime } from './realtime';
 import { logger } from './lib/logger';
+import { installAiProvider } from './lib/ai/anthropicProvider';
 
 let server: Server;
 
@@ -14,6 +15,7 @@ async function main() {
     // Prisma connects automatically on first query, but we can explicitly connect
     await prisma.$connect();
     logger.info('database connected');
+    installAiProvider();
 
     server = app.listen(config.port, () => {
       logger.info({ port: config.port }, 'server listening');

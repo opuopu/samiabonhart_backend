@@ -2,6 +2,7 @@ import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
+import { classifyReportLater } from '../AiTools/aiTools.service';
 
 /**
  * You can only report people you booked or messaged (messages only exist inside bookings),
@@ -30,7 +31,7 @@ async function reportReview(reporterId: string, input: { reviewId: string; reaso
   if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   const open = await prisma.report.findFirst({ where: { reporterId, reviewId: review.id, status: { in: ['OPEN', 'REVIEWING'] } } });
   if (open) return open;
-  return prisma.report.create({
+  const report = await prisma.report.create({
     data: {
       reporterId,
       targetUserId: review.authorId,
@@ -40,6 +41,8 @@ async function reportReview(reporterId: string, input: { reviewId: string; reaso
       details: input.details,
     },
   });
+  classifyReportLater(report.id);
+  return report;
 }
 
 export const ReportService = {
@@ -50,7 +53,7 @@ export const ReportService = {
       throw new AppError(httpStatus.FORBIDDEN, 'You can only report people you booked or messaged');
     }
     if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
-    return prisma.report.create({
+    const report = await prisma.report.create({
       data: {
         reporterId,
         targetUserId: input.targetUserId,
@@ -59,5 +62,7 @@ export const ReportService = {
         details: input.details,
       },
     });
+    classifyReportLater(report.id);
+    return report;
   },
 };

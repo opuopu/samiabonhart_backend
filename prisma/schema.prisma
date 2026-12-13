@@ -25,6 +25,34 @@ enum AdminRole {
   SUPPORT
 }
 
+enum SupportTicketStatus {
+  OPEN
+  ANSWERED
+  CLOSED
+}
+
+enum SupportTicketSource {
+  APP
+  ASSISTANT_HANDOFF
+}
+
+enum SupportMessageFrom {
+  USER
+  SUPPORT
+}
+
+enum AiMessageRole {
+  USER
+  ASSISTANT
+}
+
+/// Declared most urgent first, so ascending order puts HIGH on top.
+enum AiUrgency {
+  HIGH
+  MEDIUM
+  LOW
+}
+
 enum CreatorAccessCodeKind {
   AGENCY
   PERSONAL
@@ -264,6 +292,8 @@ model User {
   idempotencyKeys         IdempotencyKey[]
   creatorAccessRedemption CreatorAccessRedemption?
   creatorAccessRequests   CreatorAccessRequest[]
+  supportTickets          SupportTicket[]
+  aiConversations         AiConversation[]
 
   @@index([location], type: Gist)
   @@index([role])
@@ -670,6 +700,9 @@ model Report {
   reason       String
   details      String?
   status       ReportStatus @default(OPEN)
+  /// Set in the background by the AI classifier (ADR-0017). Advice only; never acts.
+  aiUrgency       AiUrgency?
+  aiUrgencyReason String?
   createdAt    DateTime     @default(now())
 
   @@index([status])
@@ -1097,4 +1130,85 @@ model AnalyticsEvent {
 
   @@index([kind, createdAt])
   @@map("analytics_events")
+}
+
+// ==================== SUPPORT AND AI (ADR-0017) ====================
+
+/// A user's question to the Makora team. Opened from the app or handed over by the assistant.
+model SupportTicket {
+  id        String              @id @default(uuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id])
+  bookingId String?
+  subject   String
+  status    SupportTicketStatus @default(OPEN)
+  source    SupportTicketSource @default(APP)
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  messages SupportMessage[]
+
+  @@index([userId, updatedAt])
+  @@index([status, updatedAt])
+  @@map("support_tickets")
+}
+
+/// authorId is the user (from USER) or the admin account (from SUPPORT).
+model SupportMessage {
+  id        String             @id @default(uuid())
+  ticketId  String
+  ticket    SupportTicket      @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  authorId  String?
+  from      SupportMessageFrom
+  body      String
+  createdAt DateTime           @default(now())
+
+  @@index([ticketId, createdAt])
+  @@map("support_messages")
+}
+
+/// In-app assistant chat. User text is stored redacted.
+model AiConversation {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  messages AiMessage[]
+
+  @@index([userId])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String         @id @default(uuid())
+  conversationId String
+  conversation   AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           AiMessageRole
+  text           String
+  createdAt      DateTime       @default(now())
+
+  @@index([conversationId, createdAt])
+  @@map("ai_messages")
+}
+
+/// One row per AI provider call. costMicros is US dollars x 1,000,000. Text is redacted.
+model AiLog {
+  id           String   @id @default(uuid())
+  kind         String
+  userId       String?
+  actorId      String?
+  model        String
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  costMicros   Int      @default(0)
+  requestText  String
+  responseText String
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([kind, createdAt])
+  @@index([userId, kind, createdAt])
+  @@map("ai_logs")
 }

@@ -6,6 +6,8 @@ import { MeetupController } from '../Meetup/meetup.controller';
 import { WorkshopController } from '../Workshop/workshop.controller';
 import { MetricsController } from '../Metrics/metrics.controller';
 import { CreatorAccessAdminRoutes } from '../CreatorAccess/creatorAccess.route';
+import { SupportAdminRoutes } from '../Support/support.route';
+import { AiAdminRoutes } from '../AiTools/aiTools.route';
 import { adminOnly, requireAdminForReportAction, requireAdminRole as A } from './admin.audit';
 import { AdminAccountRoutes } from './adminAccounts';
 import { AdminController as C } from './admin.controller';
@@ -54,6 +56,9 @@ router.get('/cities', A, C.listCities);
 router.post('/cities', A, validateRequest(V.cityCreateSchema), C.createCity);
 router.patch('/cities/:id', A, validateRequest(V.cityUpdateSchema), C.updateCity);
 router.get('/audit-log', A, C.listAudit);
+// ADR-0017: support inbox and AI tools (logs and usage are ADMIN only inside).
+router.use('/tickets', SupportAdminRoutes);
+router.use('/ai', AiAdminRoutes);
 // Creator access codes and requests (ADR-0012).
 router.use('/', CreatorAccessAdminRoutes);
 

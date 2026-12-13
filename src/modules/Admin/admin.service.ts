@@ -231,7 +231,11 @@ export const AdminService = {
   // ----- reports and strikes -----
   listReports(p: Page, q: Q) {
     const where = { ...(str(q.status) ? { status: str(q.status) as never } : {}), ...(str(q.reason) ? { reason: str(q.reason) } : {}), ...range(q, 'createdAt') };
-    return paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' }, include: { reporter: who, target: who, review: { select: { id: true, rating: true, text: true, reply: true, authorId: true, subjectId: true } } } }), prisma.report.count({ where }));
+    // sort=urgency: AI label first (HIGH, MEDIUM, LOW, then unlabelled), oldest first inside each.
+    const orderBy = str(q.sort) === 'urgency'
+      ? [{ aiUrgency: { sort: 'asc' as const, nulls: 'last' as const } }, { createdAt: 'asc' as const }]
+      : [{ createdAt: 'asc' as const }];
+    return paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy, include: { reporter: who, target: who, review: { select: { id: true, rating: true, text: true, reply: true, authorId: true, subjectId: true } } } }), prisma.report.count({ where }));
   },
 
   async updateReport(adminId: string, id: string, status: 'REVIEWING' | 'ACTIONED' | 'DISMISSED', strikeReason?: string) {

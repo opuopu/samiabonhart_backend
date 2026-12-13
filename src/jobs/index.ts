@@ -4,6 +4,8 @@ import { runTrustedJob } from '../modules/Trusted/trusted.service';
 import { expireSeatHolds, settleSeats } from '../modules/SeatPayment/seatPayment.service';
 import { runCreditExpiry, runCreditExpiryReminders } from './creditJobs';
 import { runCompPlusReminders } from './compPlusJobs';
+import { runMeetupReminders } from './meetupJobs';
+import { runPlusTrialReminders } from './plusTrialJobs';
 import { runAutoRelease, runAutoReleaseReminders, runExpiry, runPayouts } from './bookingJobs';
 
 type TJob = { name: string; run: () => Promise<number>; everyMs?: number };
@@ -21,6 +23,8 @@ const JOBS: TJob[] = [
   { name: 'credit-expiry', everyMs: DAY_MS, run: () => runCreditExpiry() },
   { name: 'credit-expiry-reminder', everyMs: DAY_MS, run: () => runCreditExpiryReminders() },
   { name: 'comp-plus-reminder', everyMs: 60 * 60 * 1000, run: () => runCompPlusReminders() },
+  { name: 'plus-trial-reminder', everyMs: 60 * 60 * 1000, run: () => runPlusTrialReminders() },
+  { name: 'meetup-reminder', everyMs: 5 * 60 * 1000, run: () => runMeetupReminders() },
   { name: 'trusted-refresh', everyMs: DAY_MS, run: async () => (await runTrustedJob()).changed },
 ];
 

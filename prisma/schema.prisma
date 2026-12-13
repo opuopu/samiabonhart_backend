@@ -763,6 +763,8 @@ model Meetup {
   approved    Boolean                               @default(false)
   /// Set when the host or an admin cancels. Cancelled meetups are hidden and cannot be joined (ADR-0011).
   cancelledAt DateTime?
+  /// Set when the start reminder went out to the host and attendees (ADR-0016). Sent once.
+  reminderAt  DateTime?
   createdAt   DateTime                              @default(now())
 
   rsvps MeetupRsvp[]
@@ -876,6 +878,9 @@ model Subscription {
   lastEventId String?
   grantedById String?
   reminderAt  DateTime?
+  /// When a store trial started and when it turned into a paid plan (ADR-0016 metrics).
+  trialStartedAt   DateTime?
+  trialConvertedAt DateTime?
   createdAt   DateTime           @default(now())
   updatedAt   DateTime           @updatedAt
 
@@ -1080,4 +1085,16 @@ model CreatorAccessRequest {
   @@index([status])
   @@index([email, status])
   @@map("creator_access_requests")
+}
+
+/// Small product events for admin metrics (ADR-0016). Never stores location.
+model AnalyticsEvent {
+  id        String   @id @default(uuid())
+  userId    String?
+  kind      String
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  @@index([kind, createdAt])
+  @@map("analytics_events")
 }

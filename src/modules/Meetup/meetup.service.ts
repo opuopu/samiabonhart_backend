@@ -11,6 +11,7 @@ import {
   assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, refundEvent, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
 import { meetupCancelled, TAKEN_STATUSES } from '../SeatPayment/seatPayment.store';
+import { tellHostOfRsvp } from './meetup.notify';
 
 const MILES_TO_METERS = 1609.344;
 /** Words that mean the host is selling something. A paid meetup sets priceCents; the text may not sell. */
@@ -184,7 +185,10 @@ export async function rsvp(userId: string, meetupId: string, now = new Date()) {
     return { done: true as const, already: null, price };
   });
 
-  if (first.done && !first.already) return { going: true, alreadyJoined: false, paymentPending: false, clientSecret: null };
+  if (first.done && !first.already) {
+    await tellHostOfRsvp(meetupId, userId);
+    return { going: true, alreadyJoined: false, paymentPending: false, clientSecret: null };
+  }
   if (first.done && first.already) {
     if (first.already.paymentStatus === 'PENDING' && first.already.paymentIntentId) {
       const { clientSecret } = await resumeSeatPayment(first.already.paymentIntentId);

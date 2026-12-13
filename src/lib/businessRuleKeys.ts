@@ -75,3 +75,7 @@ BUSINESS_RULE_DEFAULTS.CREDIT_EXPIRY_REMINDER_DAYS = { value: 30, note: 'Days be
 
 // Added by creator readiness (ADR-0014).
 BUSINESS_RULE_DEFAULTS.CREATOR_MIN_PORTFOLIO = { value: 3, note: 'Portfolio items a creator needs before submitting for review and approval' };
+
+// Added by reminders and metrics (ADR-0016).
+BUSINESS_RULE_DEFAULTS.PLUS_TRIAL_REMINDER_HOURS = { value: 24, note: 'Hours before a Plus trial ends when the user gets a reminder' };
+BUSINESS_RULE_DEFAULTS.MEETUP_REMINDER_HOURS = { value: 2, note: 'Hours before a meetup starts when the host and attendees get a reminder' };

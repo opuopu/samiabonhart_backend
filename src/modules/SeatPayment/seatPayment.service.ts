@@ -8,6 +8,7 @@ import { prisma } from '../../lib/prisma';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { writeLedger } from '../Payment/payment.ledger';
 import { getPaymentProvider, isPaymentConfigured } from '../Payment/payment.provider';
+import { tellHostOfRsvp } from '../Meetup/meetup.notify';
 import { seatRule } from './seatPayment.rules';
 import { eventSeats, findSeatByIntent, pendingSeatsBefore, removePendingSeat, setSeatStatus, startedPaidSeats, TSeat, TSeatKind } from './seatPayment.store';
 
@@ -116,13 +117,15 @@ export async function confirmSeatPayment(paymentIntentId: string, amountCapturab
   }
   // Throws on failure, so Stripe retries the webhook.
   await provider.capture(paymentIntentId, `${key}:capture`);
-  return prisma.$transaction(async (tx) => {
+  const paid = await prisma.$transaction(async (tx) => {
     if ((await setSeatStatus(tx, seat.kind, paymentIntentId, 'PENDING', 'PAID')) === 0) return false;
     await writeLedger(tx, [
       { userId: seat.userId, kind: 'CHARGE', amountCents: seat.amountCents, currency: CURRENCY, providerRef: paymentIntentId, idempotencyKey: `${key}:charge` },
     ]);
     return true;
   });
+  if (paid && seat.kind === 'meetup') await tellHostOfRsvp(seat.eventId, seat.userId);
+  return paid;
 }
 
 /** Webhook `payment_intent.canceled` for a seat: free the place. */

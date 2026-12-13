@@ -4,6 +4,7 @@ import { CmsAdminRoutes } from '../Content/content.route';
 import { ModerationAdminRoutes } from '../Moderation/moderation.route';
 import { MeetupController } from '../Meetup/meetup.controller';
 import { WorkshopController } from '../Workshop/workshop.controller';
+import { MetricsController } from '../Metrics/metrics.controller';
 import { CreatorAccessAdminRoutes } from '../CreatorAccess/creatorAccess.route';
 import { adminOnly, requireAdminForReportAction, requireAdminRole as A } from './admin.audit';
 import { AdminAccountRoutes } from './adminAccounts';
@@ -19,6 +20,8 @@ router.use('/cms', A, CmsAdminRoutes);
 router.use('/moderation', ModerationAdminRoutes);
 
 router.get('/overview', C.overview);
+// ADR-0016: product metrics for a period. SUPPORT may read.
+router.get('/metrics', MetricsController.metrics);
 router.get('/users', C.listUsers);
 router.get('/users/:id', C.userDetail);
 router.post('/users/:id/strikes', A, validateRequest(V.strikeSchema), C.addStrike);

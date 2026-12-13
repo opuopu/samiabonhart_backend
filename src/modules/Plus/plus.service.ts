@@ -39,6 +39,16 @@ export function periodFromProduct(productId: string): TSubPeriod {
   return 'MONTHLY';
 }
 
+/**
+ * Trial marks for metrics (ADR-0016): a new trial sets trialStartedAt (and clears the reminder guard);
+ * a trial that becomes a paid ACTIVE plan sets trialConvertedAt.
+ */
+export function trialMarks(existing: { trial: boolean } | null, next: { status: string; trial: boolean }, now = new Date()) {
+  if (next.trial && !existing?.trial) return { trialStartedAt: now, trialConvertedAt: null, reminderAt: null };
+  if (existing?.trial && !next.trial && next.status === 'ACTIVE') return { trialConvertedAt: now };
+  return {};
+}
+
 const msToDate = (ms?: number | null) => (typeof ms === 'number' ? new Date(ms) : null);
 
 /** Maps one RevenueCat event onto the subscription row. null = event not used. */
@@ -132,6 +142,7 @@ const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
   if (!next) return 'ignored';
   const data = {
     ...next,
+    ...trialMarks(existing, next),
     period: periodFromProduct(next.product),
     rcAppUserId: ev.app_user_id ?? null,
     lastEventId: ev.id,
@@ -205,8 +216,9 @@ const sync = async (userId: string, now = new Date()) => {
     where: { userId, store },
     orderBy: { updatedAt: 'desc' },
   });
-  if (existing) await prisma.subscription.update({ where: { id: existing.id }, data });
-  else await prisma.subscription.create({ data: { userId, store, ...data } });
+  const marks = trialMarks(existing, data, now);
+  if (existing) await prisma.subscription.update({ where: { id: existing.id }, data: { ...data, ...marks } });
+  else await prisma.subscription.create({ data: { userId, store, ...data, ...marks } });
   return getStatus(userId);
 };
 

@@ -133,12 +133,20 @@ export function makeDb() {
 
 export type FakeDb = ReturnType<typeof makeDb>;
 
-export function makeProvider(): PaymentProvider & { calls: { name: string; args: any }[]; failCapture: boolean; piStatus: string } {
+export function makeProvider(): PaymentProvider & {
+  calls: { name: string; args: any }[];
+  failCapture: boolean;
+  piStatus: string;
+  account: { chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean };
+  failRetrieveAccount: boolean;
+} {
   const calls: { name: string; args: any }[] = [];
   const p = {
     calls,
     failCapture: false,
     piStatus: 'requires_payment_method',
+    account: { chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false },
+    failRetrieveAccount: false,
     async getClientSecret(id: string) {
       calls.push({ name: 'getClientSecret', args: { id } });
       return { clientSecret: `secret_${id}`, status: p.piStatus };
@@ -168,6 +176,11 @@ export function makeProvider(): PaymentProvider & { calls: { name: string; args:
     },
     async onboardingLink() {
       return 'https://connect.stripe.test/onboard';
+    },
+    async retrieveAccount(id: string) {
+      calls.push({ name: 'retrieveAccount', args: { id } });
+      if (p.failRetrieveAccount) throw new Error('stripe unavailable');
+      return { id, ...p.account };
     },
     constructEvent(): any {
       throw new Error('not used');

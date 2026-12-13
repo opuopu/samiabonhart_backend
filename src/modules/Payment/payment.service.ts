@@ -28,15 +28,60 @@ export async function onboardingLink(userId: string) {
   return { url: await provider.onboardingLink(accountId) };
 }
 
+/** Payouts are ready only when Stripe allows charges, payouts and has the details. */
+export function isPayoutReady(a: { chargesEnabled?: boolean | null; payoutsEnabled?: boolean | null; detailsSubmitted?: boolean | null }) {
+  return !!(a.chargesEnabled && a.payoutsEnabled && a.detailsSubmitted);
+}
+
+/** Compare-and-set: only writes when the stored value differs. Returns true when a row changed. */
+async function setPayoutReady(accountId: string, ready: boolean): Promise<boolean> {
+  const res = await prisma.creatorProfile.updateMany({
+    where: { payoutAccountRef: accountId, payoutReady: !ready },
+    data: { payoutReady: ready },
+  });
+  return res.count > 0;
+}
+
+export const PAYOUT_SYNC_THROTTLE_MS = 30_000;
+const lastPayoutSync = new Map<string, number>();
+
+/** Test hook: forget throttle timestamps. */
+export function resetPayoutSyncThrottle(): void {
+  lastPayoutSync.clear();
+}
+
+/**
+ * Fallback for a missed account.updated webhook: ask Stripe directly, at most once per
+ * 30 s per creator. Provider errors are logged and the stored value is kept.
+ */
+async function syncPayoutReady(creatorId: string, accountId: string, stored: boolean): Promise<boolean> {
+  const now = Date.now();
+  const last = lastPayoutSync.get(creatorId);
+  if (last !== undefined && now - last < PAYOUT_SYNC_THROTTLE_MS) return stored;
+  lastPayoutSync.set(creatorId, now);
+  try {
+    const ready = isPayoutReady(await getPaymentProvider().retrieveAccount(accountId));
+    if (ready !== stored) await setPayoutReady(accountId, ready);
+    return ready;
+  } catch (err) {
+    logger.warn({ err, creatorId }, 'connect account status check failed');
+    return stored;
+  }
+}
+
 export async function payoutStatus(userId: string) {
   const creator = await prisma.creatorProfile.findUnique({ where: { userId } });
   if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'Create your creator profile first');
+  const payoutReady =
+    creator.payoutAccountRef && !creator.payoutReady
+      ? await syncPayoutReady(creator.id, creator.payoutAccountRef, creator.payoutReady)
+      : creator.payoutReady;
   const transfers = await prisma.ledgerEntry.findMany({
     where: { userId, kind: 'TRANSFER' },
     orderBy: { createdAt: 'desc' },
     take: 50,
   });
-  return { hasAccount: !!creator.payoutAccountRef, payoutReady: creator.payoutReady, transfers };
+  return { hasAccount: !!creator.payoutAccountRef, payoutReady, transfers };
 }
 
 // ---------- Webhook (PAY-09) ----------
@@ -68,12 +113,12 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
   switch (event.type) {
     case 'account.updated': {
       const acct = event.data.object as Stripe.Account;
-      const ready = !!(acct.charges_enabled && acct.payouts_enabled && acct.details_submitted);
-      const res = await prisma.creatorProfile.updateMany({
-        where: { payoutAccountRef: acct.id, payoutReady: !ready },
-        data: { payoutReady: ready },
+      const ready = isPayoutReady({
+        chargesEnabled: acct.charges_enabled,
+        payoutsEnabled: acct.payouts_enabled,
+        detailsSubmitted: acct.details_submitted,
       });
-      return res.count > 0;
+      return setPayoutReady(acct.id, ready);
     }
 
     case 'charge.dispute.created': {

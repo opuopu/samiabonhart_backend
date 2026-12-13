@@ -1,6 +1,13 @@
 import Stripe from 'stripe';
 
 /** PAY-01: payment provider abstraction. Stripe Connect Express, separate charges and transfers. */
+export interface ConnectAccountState {
+  id: string;
+  chargesEnabled: boolean;
+  payoutsEnabled: boolean;
+  detailsSubmitted: boolean;
+}
+
 export interface PaymentProvider {
   createPaymentIntent(input: {
     bookingId: string;
@@ -26,6 +33,8 @@ export interface PaymentProvider {
   }): Promise<{ id: string }>;
   createConnectAccount(input: { email: string; userId: string }): Promise<{ id: string }>;
   onboardingLink(accountId: string): Promise<string>;
+  /** Read a Connect account's capability flags (fallback when account.updated is missed). */
+  retrieveAccount(accountId: string): Promise<ConnectAccountState>;
   /** Verify the Stripe-Signature header and parse the event. Throws on a bad signature. */
   constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event;
 }
@@ -115,6 +124,16 @@ export class StripeProvider implements PaymentProvider {
       refresh_url: this.refreshUrl,
     });
     return link.url;
+  }
+
+  async retrieveAccount(accountId: string): Promise<ConnectAccountState> {
+    const a = await this.stripe.accounts.retrieve(accountId);
+    return {
+      id: a.id,
+      chargesEnabled: !!a.charges_enabled,
+      payoutsEnabled: !!a.payouts_enabled,
+      detailsSubmitted: !!a.details_submitted,
+    };
   }
 
   constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event {

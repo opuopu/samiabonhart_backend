@@ -114,6 +114,10 @@ export class FakeStripe implements PaymentProvider {
     return `https://connect.example.test/${accountId}`;
   }
 
+  async retrieveAccount(accountId: string) {
+    return { id: accountId, chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true };
+  }
+
   constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event {
     if (signature !== STRIPE_SIG) throw new Error('bad signature');
     return JSON.parse(rawBody.toString()) as Stripe.Event;

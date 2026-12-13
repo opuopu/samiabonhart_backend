@@ -19,7 +19,7 @@ services:
       retries: 5
 
   backend:
-    image: ghcr.io/opuopu/samiabonhart_backend:latest
+    image: ghcr.io/opuopu/makora-backend:latest
     container_name: makora-backend
     restart: unless-stopped
     env_file: .env
@@ -30,7 +30,7 @@ services:
       - "127.0.0.1:5000:5000"
 
   web:
-    image: ghcr.io/opuopu/samiabonhart_web:latest
+    image: ghcr.io/opuopu/makora-web:latest
     container_name: makora-web
     restart: unless-stopped
     profiles: [web]
@@ -38,7 +38,7 @@ services:
       - "127.0.0.1:3000:3000"
 
   admin:
-    image: ghcr.io/opuopu/samiabonhart_admin:latest
+    image: ghcr.io/opuopu/makora-admin:latest
     container_name: makora-admin
     restart: unless-stopped
     profiles: [web]

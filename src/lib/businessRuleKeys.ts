@@ -2,7 +2,17 @@
 // Unconfirmed numbers are listed in docs/05-delivery/blockers.md.
 export const BUSINESS_RULE_DEFAULTS: Record<string, { value: unknown; note: string }> = {
   PLATFORM_FEE_RATE: { value: 0.1, note: 'Makora fee: 10% of price (creator gets 90%)' },
-  REQUEST_TTL_HOURS: { value: 24, note: 'Hours a creator has to answer a request before it expires' },
+  REQUEST_WINDOW_NOW_MIN: { value: 20, note: 'Minutes a creator has to answer a Now request' },
+  REQUEST_WINDOW_UNDER_6H_MIN: { value: 30, note: 'Minutes to answer when the session starts in under 6 hours' },
+  REQUEST_WINDOW_6_24H_MIN: { value: 120, note: 'Minutes to answer when the session starts in 6 to 24 hours' },
+  REQUEST_WINDOW_1_3D_MIN: { value: 360, note: 'Minutes to answer when the session starts in over 24 hours, up to 3 days' },
+  REQUEST_WINDOW_OVER_3D_MIN: { value: 720, note: 'Minutes to answer when the session starts in over 3 days' },
+  REQUEST_CLOSE_BEFORE_START_MIN: { value: 30, note: 'A scheduled request closes at least this many minutes before the start' },
+  REQUEST_MIN_LEAD_MIN: { value: 60, note: 'Earliest start for a scheduled request (minutes from now)' },
+  REQUEST_ASK_MAX: { value: 3, note: 'Creators a client can ask at once (Now requests only)' },
+  REQUEST_SUGGEST_AFTER_MIN: { value: 8, note: 'Minutes before the app suggests asking another creator' },
+  AVAILABLE_NOW_MAX_MIN: { value: 120, note: 'Minutes before "Available now" turns off by itself' },
+  NOW_IGNORED_LIMIT: { value: 3, note: 'Now requests ignored in a row before "Available now" turns off' },
   FREE_MAX_RADIUS_MI: { value: 30, note: 'Free search radius cap (miles)' },
   PLUS_MAX_RADIUS_MI: { value: 0, note: 'Plus search radius cap (miles); 0 = no limit' },
   RADIUS_CHIPS_FREE_MI: { value: [5, 10, 30], note: 'Free radius chips' },

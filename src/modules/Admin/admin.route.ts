@@ -42,6 +42,7 @@ router.patch('/reports/:id', requireAdminForReportAction, validateRequest(V.repo
 router.get('/strikes', A, C.listStrikes);
 router.get('/meetups', A, C.listMeetups);
 router.patch('/meetups/:id/approval', A, validateRequest(V.meetupApprovalSchema), C.setMeetupApproval);
+router.get('/workshops', A, C.listWorkshops);
 // Cancel and refund everyone (COMM-07, COMM-02).
 router.post('/meetups/:id/cancel', A, MeetupController.adminCancel);
 router.post('/workshops/:id/cancel', A, WorkshopController.adminCancel);

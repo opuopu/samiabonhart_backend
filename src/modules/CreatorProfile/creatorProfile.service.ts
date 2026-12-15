@@ -4,6 +4,7 @@ import { canReapplyAt } from '../CreatorAccess/creatorAccess.service';
 import { REAPPLY_TOO_SOON } from '../CreatorAccess/creatorAccess.constant';
 import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
+import { ruleNumber } from '../../lib/ruleNumber';
 import { prisma } from '../../lib/prisma';
 import { FREE_PROFILE_STYLES } from './creatorProfile.constant';
 import { recordViolation } from '../Strike/violation.service';
@@ -94,9 +95,14 @@ const update = async (userId: string, input: TUpdate) => {
   });
 };
 
-const setOnline = async (userId: string, online: boolean) => {
+/** "Available now" switch. On: ends by itself after AVAILABLE_NOW_MAX_MIN, and the old off reason is cleared (ADR-0019). */
+const setOnline = async (userId: string, online: boolean, now = new Date()) => {
   const creator = await getOwnCreator(userId);
-  return prisma.creatorProfile.update({ where: { id: creator.id }, data: { online } });
+  const availableUntil = online ? new Date(now.getTime() + Math.max(1, await ruleNumber('AVAILABLE_NOW_MAX_MIN')) * 60_000) : null;
+  return prisma.creatorProfile.update({
+    where: { id: creator.id },
+    data: { online, availableUntil, onlineOffReason: null, ...(online ? { nowIgnoredCount: 0 } : {}) },
+  });
 };
 
 /**

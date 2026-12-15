@@ -116,6 +116,21 @@ enum BookingStatus {
   CANCELLED_BY_CREATOR
   DISPUTED
   REFUNDED
+  /// Another creator in the same request group accepted first (ADR-0019).
+  TAKEN
+}
+
+/// NOW: no start time until accept. SCHEDULED: the client picked a start time (ADR-0019).
+enum BookingKind {
+  NOW
+  SCHEDULED
+}
+
+/// Why "Available now" turned itself off.
+enum OnlineOffReason {
+  EXPIRED
+  BOOKED
+  IGNORED
 }
 
 enum CancelTier {
@@ -291,6 +306,7 @@ model User {
   idVerifications         IdVerification[]
   subscriptions           Subscription[]
   clientBookings          Booking[]                @relation("ClientBookings")
+  bookingGroups           BookingGroup[]
   favorites               Favorite[]
   credits                 CreditEntry[]
   ledger                  LedgerEntry[]
@@ -330,40 +346,45 @@ model User {
 }
 
 model CreatorProfile {
-  id               String        @id @default(uuid())
-  userId           String        @unique
-  user             User          @relation(fields: [userId], references: [id])
+  id               String           @id @default(uuid())
+  userId           String           @unique
+  user             User             @relation(fields: [userId], references: [id])
   displayName      String
-  bio              String        @default("")
+  bio              String           @default("")
   city             String?
   skills           String[]
   languages        String[]
   gear             String[]
   level            String?
   goals            Goal[]
-  status           CreatorStatus @default(DRAFT)
-  idStatus         IdStatus      @default(NONE)
+  status           CreatorStatus    @default(DRAFT)
+  idStatus         IdStatus         @default(NONE)
   payoutAccountRef String?
-  payoutReady      Boolean       @default(false)
-  online           Boolean       @default(false)
-  travelRadiusMi   Int           @default(5)
-  availability     Json          @default("{}")
-  profileStyle     String        @default("classic")
-  trusted          Boolean       @default(false)
-  ratingSum        Int           @default(0)
-  ratingCount      Int           @default(0)
-  completedCount   Int           @default(0)
-  cancelCount      Int           @default(0)
-  uniqueClients    Int           @default(0)
+  payoutReady      Boolean          @default(false)
+  online           Boolean          @default(false)
+  /// "Available now" turns off by itself at this time (ADR-0019).
+  availableUntil   DateTime?
+  onlineOffReason  OnlineOffReason?
+  /// Now requests that expired in a row without an answer.
+  nowIgnoredCount  Int              @default(0)
+  travelRadiusMi   Int              @default(5)
+  availability     Json             @default("{}")
+  profileStyle     String           @default("classic")
+  trusted          Boolean          @default(false)
+  ratingSum        Int              @default(0)
+  ratingCount      Int              @default(0)
+  completedCount   Int              @default(0)
+  cancelCount      Int              @default(0)
+  uniqueClients    Int              @default(0)
   vacationUntil    DateTime?
-  featured         Boolean       @default(false)
+  featured         Boolean          @default(false)
   featuredAt       DateTime?
   declineReason    String?
   declinedAt       DateTime?
   /// When the creator left Makora or deleted the account (ADR-0015).
   leftAt           DateTime?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
 
   offers        Offer[]
   portfolio     PortfolioItem[]
@@ -495,7 +516,18 @@ model Booking {
   offerId          String
   offer            Offer          @relation(fields: [offerId], references: [id])
   status           BookingStatus  @default(REQUESTED)
+  kind             BookingKind    @default(SCHEDULED)
+  groupId          String?
+  group            BookingGroup?  @relation(fields: [groupId], references: [id])
+  /// For a NOW request this is the request time until a creator accepts, then accept time + arrival.
   startsAt         DateTime
+  arrivalMinutes   Int?
+  /// When the answer clock started. Null on rows older than ADR-0019 (use createdAt).
+  requestedAt      DateTime?
+  /// Set while an accept is capturing the card; blocks expiry, cancel and decline.
+  acceptClaimedAt  DateTime?
+  /// The request is closed and its card hold still has to be released.
+  voidPending      Boolean        @default(false)
   whereKind        WhereKind
   placeText        String?
   platforms        String[]
@@ -536,7 +568,30 @@ model Booking {
   @@index([status])
   @@index([clientId])
   @@index([creatorId])
+  @@index([groupId])
+  @@index([voidPending])
   @@map("bookings")
+}
+
+/// One "Now" request sent to up to REQUEST_ASK_MAX creators. Only one of its bookings can be accepted.
+model BookingGroup {
+  id               String    @id @default(uuid())
+  clientId         String
+  client           User      @relation(fields: [clientId], references: [id])
+  /// Booking whose accept is running. Taken before any card is captured.
+  claimedBookingId String?
+  claimedAt        DateTime?
+  wonBookingId     String?
+  /// Set once every other request of a won group is closed.
+  closedAt         DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  bookings Booking[]
+
+  @@index([clientId])
+  @@index([closedAt, wonBookingId])
+  @@map("booking_groups")
 }
 
 model BookingEvent {
@@ -660,18 +715,18 @@ model Conversation {
 
 /// A message belongs to a booking thread or a pre-booking conversation (DB check: at least one is set).
 model Message {
-  id             String        @id @default(uuid())
+  id             String               @id @default(uuid())
   bookingId      String?
-  booking        Booking?      @relation(fields: [bookingId], references: [id])
+  booking        Booking?             @relation(fields: [bookingId], references: [id])
   conversationId String?
-  conversation   Conversation? @relation(fields: [conversationId], references: [id])
+  conversation   Conversation?        @relation(fields: [conversationId], references: [id])
   senderId       String?
-  sender         User?         @relation(fields: [senderId], references: [id])
+  sender         User?                @relation(fields: [senderId], references: [id])
   body           String
-  system         Boolean       @default(false)
-  blocked        Boolean       @default(false)
+  system         Boolean              @default(false)
+  blocked        Boolean              @default(false)
   readAt         DateTime?
-  createdAt      DateTime      @default(now())
+  createdAt      DateTime             @default(now())
   moderation     ModerationItem?
   translations   MessageTranslation[]
 
@@ -733,22 +788,22 @@ model Review {
 }
 
 model Report {
-  id           String       @id @default(uuid())
-  reporterId   String
-  reporter     User         @relation("Reporter", fields: [reporterId], references: [id])
-  targetUserId String?
-  target       User?        @relation("ReportTarget", fields: [targetUserId], references: [id])
-  bookingId    String?
-  booking      Booking?     @relation(fields: [bookingId], references: [id])
-  reviewId     String?
-  review       Review?      @relation(fields: [reviewId], references: [id])
-  reason       String
-  details      String?
-  status       ReportStatus @default(OPEN)
+  id              String       @id @default(uuid())
+  reporterId      String
+  reporter        User         @relation("Reporter", fields: [reporterId], references: [id])
+  targetUserId    String?
+  target          User?        @relation("ReportTarget", fields: [targetUserId], references: [id])
+  bookingId       String?
+  booking         Booking?     @relation(fields: [bookingId], references: [id])
+  reviewId        String?
+  review          Review?      @relation(fields: [reviewId], references: [id])
+  reason          String
+  details         String?
+  status          ReportStatus @default(OPEN)
   /// Set in the background by the AI classifier (ADR-0017). Advice only; never acts.
   aiUrgency       AiUrgency?
   aiUrgencyReason String?
-  createdAt    DateTime     @default(now())
+  createdAt       DateTime     @default(now())
 
   @@index([status])
   @@map("reports")
@@ -829,7 +884,7 @@ model AuditLog {
   action  String
   target  String
   meta    Json?
-  at      DateTime  @default(now())
+  at      DateTime   @default(now())
 
   @@index([adminId])
   @@map("audit_logs")
@@ -955,24 +1010,24 @@ model Favorite {
 // ==================== PLUS ====================
 
 model Subscription {
-  id          String             @id @default(uuid())
-  userId      String
-  user        User               @relation(fields: [userId], references: [id])
-  product     String
-  period      SubscriptionPeriod
-  status      SubscriptionStatus
-  trial       Boolean            @default(false)
-  periodEnd   DateTime?
-  store       SubscriptionStore
-  rcAppUserId String?
-  lastEventId String?
-  grantedById String?
-  reminderAt  DateTime?
+  id               String             @id @default(uuid())
+  userId           String
+  user             User               @relation(fields: [userId], references: [id])
+  product          String
+  period           SubscriptionPeriod
+  status           SubscriptionStatus
+  trial            Boolean            @default(false)
+  periodEnd        DateTime?
+  store            SubscriptionStore
+  rcAppUserId      String?
+  lastEventId      String?
+  grantedById      String?
+  reminderAt       DateTime?
   /// When a store trial started and when it turned into a paid plan (ADR-0016 metrics).
   trialStartedAt   DateTime?
   trialConvertedAt DateTime?
-  createdAt   DateTime           @default(now())
-  updatedAt   DateTime           @updatedAt
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 
   @@index([userId, status])
   @@map("subscriptions")

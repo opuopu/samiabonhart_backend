@@ -46,7 +46,7 @@ describe('VER-04: only verified creators go online or accept', () => {
   it('verified creator can go online', async () => {
     asUser(verified);
     expect((await goOnline(true)).status).toBe(200);
-    expect(db.creatorProfile.update).toHaveBeenCalledWith(expect.objectContaining({ data: { online: true } }));
+    expect(db.creatorProfile.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ online: true, availableUntil: expect.any(Date), onlineOffReason: null }) }));
   });
 
   it('online cannot be set through the profile update', async () => {

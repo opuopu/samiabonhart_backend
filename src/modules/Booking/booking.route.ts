@@ -19,6 +19,8 @@ router.post('/', anyUser, idem, validateRequest(V.request), C.request);
 router.get('/', anyUser, C.list);
 // BOOK-12: public, no login. Must sit above '/:id'.
 router.get('/shared/:token', Sh.getPublic);
+// ADR-0019: how long a creator will have to answer. Must sit above '/:id'.
+router.get('/response-window', anyUser, C.responseWindow);
 router.get('/:id', anyUser, C.get);
 router.get('/:id/payment-secret', anyUser, C.paymentSecret);
 router.get('/:id/cancel-quote', anyUser, C.cancelQuote);

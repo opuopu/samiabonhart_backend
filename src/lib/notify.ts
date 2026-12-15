@@ -13,6 +13,10 @@ export type NotifyOptions = {
   /** Skip the email channel (e.g. chat messages). Default: push + in-app only for chat. */
   email?: boolean;
   push?: boolean;
+  /** Time-critical push: default sound and high priority. */
+  urgent?: boolean;
+  /** Push services drop the message after this time (e.g. the request deadline). */
+  expiresAt?: Date;
 };
 
 type Prefs = { push?: boolean; email?: boolean; muted?: string[] };
@@ -28,6 +32,12 @@ export function channelsFor(prefs: Prefs, type: string, opts: NotifyOptions) {
     email: allowed && (opts.email ?? !type.startsWith('chat.')) && (mandatory || prefs.email !== false),
   };
 }
+
+/** Delivery options of the push message. */
+export const pushDelivery = (opts: NotifyOptions): Pick<ExpoPushMessage, 'sound' | 'priority' | 'expiration'> => ({
+  ...(opts.urgent ? { sound: 'default' as const, priority: 'high' as const } : {}),
+  ...(opts.expiresAt ? { expiration: Math.floor(opts.expiresAt.getTime() / 1000) } : {}),
+});
 
 const expo = new Expo();
 
@@ -52,7 +62,7 @@ export async function notify(
     const messages: ExpoPushMessage[] = user.devices
       .map((d) => d.pushToken)
       .filter((t) => Expo.isExpoPushToken(t))
-      .map((to) => ({ to, title: opts.title, body: opts.body, data: { type, ...payload } }));
+      .map((to) => ({ to, title: opts.title, body: opts.body, data: { type, ...payload }, ...pushDelivery(opts) }));
     try {
       for (const chunk of expo.chunkPushNotifications(messages)) {
         await expo.sendPushNotificationsAsync(chunk);

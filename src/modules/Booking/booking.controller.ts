@@ -5,6 +5,8 @@ import { prisma } from '../../lib/prisma';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import * as BookingService from './booking.service';
+import { windowQuery } from './booking.validation';
+import { quoteWindow } from './booking.window';
 
 /** User id from the access token (falls back to an email lookup for older tokens). */
 export async function currentUserId(req: Request): Promise<string> {
@@ -18,6 +20,10 @@ const ok = (res: Parameters<typeof sendResponse>[0], message: string, data: unkn
   sendResponse(res, { statusCode, success: true, message, data });
 
 export const BookingController = {
+  responseWindow: catchAsync(async (req, res) => {
+    const q = await windowQuery.parseAsync({ kind: req.query.kind, startsAt: req.query.startsAt });
+    ok(res, 'Response window', await quoteWindow(q.kind, q.startsAt ? new Date(q.startsAt) : null));
+  }),
   request: catchAsync(async (req, res) => {
     const data = await BookingService.requestBooking(await currentUserId(req), req.body);
     ok(res, 'Booking requested', data, httpStatus.CREATED);
@@ -61,7 +67,7 @@ export const BookingController = {
     ok(res, 'Problem reported, payment paused', null);
   }),
   accept: catchAsync(async (req, res) => {
-    await BookingService.accept(await currentUserId(req), req.params.id);
+    await BookingService.accept(await currentUserId(req), req.params.id, new Date(), { arrivalMinutes: req.body?.arrivalMinutes });
     ok(res, 'Booking accepted', null);
   }),
   decline: catchAsync(async (req, res) => {

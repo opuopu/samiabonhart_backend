@@ -37,6 +37,7 @@ export const AdminController = {
   updateReport: act('Report updated', (req, res) => AdminService.updateReport(adminId(res), req.params.id, req.body.status, req.body.strikeReason)),
   listStrikes: list('Strikes', (p, q) => AdminService.listStrikes(p, q)),
   listMeetups: list('Meetups', (p, q) => AdminService.listMeetups(p, q)),
+  listWorkshops: list('Workshops', (p, q) => AdminService.listWorkshops(p, q)),
   setMeetupApproval: act('Meetup updated', (req, res) => AdminService.setMeetupApproval(adminId(res), req.params.id, req.body.approved)),
   listPayouts: list('Payouts', (p, q) => AdminService.listPayouts(p, q)),
   listPromos: list('Promo codes', (p) => AdminService.listPromos(p)),

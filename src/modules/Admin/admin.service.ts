@@ -7,6 +7,7 @@ import { prisma } from '../../lib/prisma';
 import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
+import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
 import { tell } from '../../lib/tell';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
 import { assertCreatorReady, portfolioMin, readinessOf } from '../CreatorSetup/creatorSetup.readiness';
@@ -255,9 +256,31 @@ export const AdminService = {
   },
 
   // ----- meetups -----
-  listMeetups(p: Page, q: Q) {
+  async listMeetups(p: Page, q: Q) {
     const where = q.approved === undefined ? {} : { approved: q.approved === 'true' };
-    return paged(p, prisma.meetup.findMany({ where, skip: p.skip, take: p.limit, orderBy: { startsAt: 'asc' } }), prisma.meetup.count({ where }));
+    const { rows, total } = await paged(p, prisma.meetup.findMany({ where, skip: p.skip, take: p.limit, orderBy: { startsAt: 'asc' } }), prisma.meetup.count({ where }));
+    const counts = await seatCounts('meetup', rows.map((m) => m.id));
+    return { rows: rows.map((m) => ({ ...m, status: eventStatus(m), ...counts(m.id) })), total };
+  },
+
+  // ----- workshops -----
+  async listWorkshops(p: Page, q: Q) {
+    const s = str(q.q);
+    const status = str(q.status);
+    const where = {
+      ...(s ? { title: { contains: s, mode: 'insensitive' as const } } : {}),
+      ...workshopStatusWhere(status),
+    };
+    const { rows, total } = await paged(p,
+      prisma.workshop.findMany({
+        where, skip: p.skip, take: p.limit,
+        // Upcoming: next one first. Otherwise newest first.
+        orderBy: [{ startsAt: status === 'upcoming' ? ('asc' as const) : ('desc' as const) }, { id: 'asc' as const }],
+        select: { id: true, title: true, placeText: true, startsAt: true, durationMin: true, priceCents: true, seats: true, cancelledAt: true, createdAt: true, host: who },
+      }),
+      prisma.workshop.count({ where }));
+    const counts = await seatCounts('workshop', rows.map((w) => w.id));
+    return { rows: rows.map((w) => ({ ...w, status: eventStatus(w), ...counts(w.id) })), total };
   },
 
   async setMeetupApproval(adminId: string, id: string, approved: boolean) {

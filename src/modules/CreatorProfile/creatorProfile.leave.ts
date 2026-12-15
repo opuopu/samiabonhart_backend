@@ -87,6 +87,7 @@ export const leftColumns = (now: Date) => ({
   featured: false,
   trusted: false,
   online: false,
+  availableUntil: null,
 });
 
 const LEAVE_SELECT = { id: true, userId: true, status: true, featured: true, trusted: true, leftAt: true } as const;

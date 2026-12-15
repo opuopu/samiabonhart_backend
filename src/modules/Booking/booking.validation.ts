@@ -1,8 +1,15 @@
 import { z } from 'zod';
+import { ARRIVAL_MINUTES } from './booking.constant';
 
-const requestBody = z.object({
+const startsAt = z.string().datetime({ offset: true });
+
+const requestFields = z.object({
   offerId: z.string().uuid(),
-  startsAt: z.string().datetime({ offset: true }),
+  kind: z.enum(['NOW', 'SCHEDULED']).default('SCHEDULED'),
+  /** Required for SCHEDULED, ignored for NOW. */
+  startsAt: startsAt.optional(),
+  /** NOW only: ask another creator in the client's own open request. */
+  groupId: z.string().uuid().optional(),
   whereKind: z.enum(['MY_LOCATION', 'MEET_HALFWAY', 'CREATOR_SPOT', 'VIDEO_CALL']),
   placeText: z.string().max(300).optional(),
   platforms: z.array(z.string().max(40)).max(10).optional(),
@@ -14,6 +21,19 @@ const requestBody = z.object({
   useCredit: z.boolean().optional(),
   promoCode: z.string().min(2).max(40).optional(),
 });
+
+const requestBody = requestFields.superRefine((b, ctx) => {
+  if (b.kind === 'SCHEDULED' && !b.startsAt) ctx.addIssue({ code: 'custom', path: ['startsAt'], message: 'Please choose a start time' });
+  if (b.kind === 'SCHEDULED' && b.groupId) ctx.addIssue({ code: 'custom', path: ['groupId'], message: 'Only a request for now can be sent to another creator' });
+});
+
+/** GET /bookings/response-window */
+export const windowQuery = z
+  .object({ kind: z.enum(['NOW', 'SCHEDULED']), startsAt: startsAt.optional() })
+  .refine((q) => q.kind === 'NOW' || !!q.startsAt, { path: ['startsAt'], message: 'Please choose a start time' });
+
+/** Body of accept. Checked by the service, because only a NOW booking needs it. */
+export const arrivalMinutes = z.number().int().min(ARRIVAL_MINUTES.min).max(ARRIVAL_MINUTES.max);
 
 const deliverBody = z.object({
   files: z

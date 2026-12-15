@@ -1,7 +1,7 @@
 import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
-import { withAudit } from '../Admin/admin.audit';
+import { auditCancel } from '../Admin/admin.audit';
 import { MeetupService } from './meetup.service';
 
 const create = catchAsync(async (req, res) => {
@@ -29,10 +29,10 @@ const leave = catchAsync(async (req, res) => {
 const cancel = catchAsync(async (req, res) => {
   respond(res, await MeetupService.cancelMeetup(req.user.id, req.params.id), 'Meetup cancelled');
 });
-/** Admin cancel: refunds everyone, written to the audit log. */
+/** Admin cancel: refunds everyone, written to the audit log (also when a refund fails). */
 const adminCancel = catchAsync(async (req, res) => {
-  const out = await MeetupService.cancelMeetup(null, req.params.id);
-  await withAudit(res.locals.adminId, 'MEETUP_CANCEL', `meetup:${req.params.id}`, out, async () => out);
+  const { id } = req.params;
+  const out = await auditCancel(res.locals.adminId, 'MEETUP_CANCEL', `meetup:${id}`, () => MeetupService.cancelMeetup(null, id));
   respond(res, out, 'Meetup cancelled');
 });
 

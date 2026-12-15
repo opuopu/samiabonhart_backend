@@ -88,7 +88,7 @@ describe('creator does not see an unconfirmed hold', () => {
     expect((await S.listBookings(CLIENT, 'client')).data[0].paymentPending).toBe(true);
 
     expect(await handleStripeEvent(piEvent('payment_intent.amount_capturable_updated', `pi_${booking.id}`, 6000))).toBe(true);
-    expect(notified()).toEqual([[CREATOR, 'booking.requested', { bookingId: booking.id }, expect.any(Object)]]);
+    expect(notified()).toEqual([[CREATOR, 'booking.requested', { bookingId: booking.id, kind: 'SCHEDULED', expiresAt: row(booking.id).expiresAt.toISOString() }, expect.any(Object)]]);
     expect((await S.listBookings(CREATOR, 'creator')).data).toHaveLength(1);
     expect((await S.listBookings(CLIENT, 'client')).data[0].paymentPending).toBe(false);
     await S.accept(CREATOR, booking.id);

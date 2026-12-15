@@ -39,6 +39,21 @@ export interface PaymentProvider {
   constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event;
 }
 
+/** Bounds a capture to about 40 seconds, well under ACCEPT_CLAIM_STALE_MS, so a stale accept is never still capturing. */
+const CAPTURE_REQUEST = { timeout: 20_000, maxNetworkRetries: 1 } as const;
+
+/** Status reads run between a capture and the claim deadline, so they are bounded too. */
+const READ_REQUEST = { timeout: 10_000, maxNetworkRetries: 1 } as const;
+
+/**
+ * True only when Stripe looked at the request and refused it, so it can never take effect later.
+ * Timeouts, connection errors, idempotency conflicts, rate limits and 5xx are not definite.
+ */
+export function isDefiniteRejection(err: unknown): boolean {
+  const type = (err as { type?: unknown } | null)?.type;
+  return type === 'StripeCardError' || type === 'StripeInvalidRequestError';
+}
+
 export class StripeProvider implements PaymentProvider {
   private stripe: Stripe;
 
@@ -75,12 +90,12 @@ export class StripeProvider implements PaymentProvider {
   }
 
   async getClientSecret(paymentIntentId: string) {
-    const pi = await this.stripe.paymentIntents.retrieve(paymentIntentId);
+    const pi = await this.stripe.paymentIntents.retrieve(paymentIntentId, {}, READ_REQUEST);
     return { clientSecret: pi.client_secret, status: pi.status };
   }
 
   async capture(paymentIntentId: string, idempotencyKey: string) {
-    await this.stripe.paymentIntents.capture(paymentIntentId, {}, { idempotencyKey });
+    await this.stripe.paymentIntents.capture(paymentIntentId, {}, { idempotencyKey, ...CAPTURE_REQUEST });
   }
 
   async cancel(paymentIntentId: string, idempotencyKey: string) {

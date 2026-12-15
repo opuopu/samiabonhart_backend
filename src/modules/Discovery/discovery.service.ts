@@ -10,6 +10,7 @@ import {
   UpgradeRequiredError,
 } from './discovery.constant';
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
+import { isAvailableNow } from '../CreatorProfile/availableNow';
 import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
 import { CreatorsQuery } from './discovery.validation';
 
@@ -44,6 +45,9 @@ export type Teaser = {
   lat: number | null;
   lng: number | null;
 };
+
+/** On and not past its end time (ADR-0019). Columns hold UTC without a zone, so compare in UTC. */
+const ONLINE_SQL = Prisma.sql`(cp."online" = true AND COALESCE(cp."availableUntil" > (now() AT TIME ZONE 'UTC'), false))`;
 
 const toMi = (m: number) => m / MILES_TO_METERS;
 /** Distance shown to the app: whole miles, never below 1. */
@@ -116,14 +120,14 @@ function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
   if (offer.length) {
     f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND ${Prisma.join(offer, ' AND ')})`);
   }
-  if (q.availableNow) f.push(Prisma.sql`cp."online" = true`);
+  if (q.availableNow) f.push(ONLINE_SQL);
   if (q.minRating != null)
     f.push(Prisma.sql`cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${q.minRating}`);
   if (q.trustedOnly) f.push(Prisma.sql`cp."trusted" = true`);
   if (q.availableToday) {
     const day = DAY_KEYS[new Date().getUTCDay()];
     f.push(
-      Prisma.sql`(cp."online" = true OR jsonb_array_length(CASE WHEN jsonb_typeof(cp."availability"->'weekly'->${day}) = 'array' THEN cp."availability"->'weekly'->${day} ELSE '[]'::jsonb END) > 0)`,
+      Prisma.sql`(${ONLINE_SQL} OR jsonb_array_length(CASE WHEN jsonb_typeof(cp."availability"->'weekly'->${day}) = 'array' THEN cp."availability"->'weekly'->${day} ELSE '[]'::jsonb END) > 0)`,
     );
   }
   if (q.skills?.length) {
@@ -163,7 +167,7 @@ function ring(
       cp."skills", ST_Distance(u."location", ${point}) AS "distanceM",
       ROUND(ST_Y(u."location"::geometry)::numeric, 2)::float AS "lat", ROUND(ST_X(u."location"::geometry)::numeric, 2)::float AS "lng",
       CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
-      cp."ratingCount", cp."online",
+      cp."ratingCount", ${ONLINE_SQL} AS "online",
       ${FEATURED_SQL} AS "featured",
       (SELECT MIN(o."priceCents") FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active") AS "fromPriceCents",
       COUNT(*) OVER() AS "total"
@@ -305,7 +309,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
           id: true, handle: true, displayName: true, avatarUrl: true, lat: true, lng: true,
           creator: {
             select: {
-              id: true, displayName: true, bio: true, city: true, skills: true, level: true, online: true,
+              id: true, displayName: true, bio: true, city: true, skills: true, level: true, online: true, availableUntil: true,
               ratingSum: true, ratingCount: true, completedCount: true, trusted: true,
               offers: {
                 where: { active: true },
@@ -335,7 +339,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
     city: c.city,
     skills: c.skills,
     level: c.level,
-    availableNow: c.online,
+    availableNow: isAvailableNow(c),
     rating: c.ratingCount > 0 ? Math.round((c.ratingSum / c.ratingCount) * 10) / 10 : null,
     ratingCount: c.ratingCount,
     completedCount: c.completedCount,

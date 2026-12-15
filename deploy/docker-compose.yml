@@ -1,49 +1,19 @@
-# Copy to /opt/makora on the VPS, next to a .env file with the production values.
-# Images come from ghcr.io (built by each repo's deploy.yml).
-#   docker compose up -d                  -> db + backend
-#   docker compose --profile web up -d    -> also the website and admin
-services:
-  db:
-    image: postgis/postgis:16-3.4
-    container_name: makora-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-    volumes:
-      - db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
-      interval: 10s
-      retries: 5
+# Production. The deploy workflow copies this file to /opt/makora/backend/.
+# The server is managed by Ansible: Nginx, the makora-db container, the
+# makora-net network and /opt/makora/backend.env already exist there.
+name: makora-backend
 
+services:
   backend:
     image: ghcr.io/opuopu/makora-backend:latest
     container_name: makora-backend
     restart: unless-stopped
-    env_file: .env
-    depends_on:
-      db:
-        condition: service_healthy
+    # Database host in backend.env is makora-db:5432.
+    env_file: ../backend.env
     ports:
       - "127.0.0.1:5000:5000"
 
-  web:
-    image: ghcr.io/opuopu/makora-web:latest
-    container_name: makora-web
-    restart: unless-stopped
-    profiles: [web]
-    ports:
-      - "127.0.0.1:3000:3000"
-
-  admin:
-    image: ghcr.io/opuopu/makora-admin:latest
-    container_name: makora-admin
-    restart: unless-stopped
-    profiles: [web]
-    ports:
-      - "127.0.0.1:3001:3000"
-
-volumes:
-  db-data:
+networks:
+  default:
+    name: makora-net
+    external: true

@@ -17,7 +17,10 @@ RUN npm run build
 
 # ---- runtime: production dependencies + the prisma CLI for migrations
 FROM node:22-alpine AS runtime
-ENV NODE_ENV=production
+# Links the ghcr.io package to this repo so GITHUB_TOKEN can push to it.
+LABEL org.opencontainers.image.source="https://github.com/opuopu/samiabonhart_backend"
+ENV NODE_ENV=production \
+    PORT=5000
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -36,9 +39,6 @@ RUN chmod +x docker-entrypoint.sh
 
 USER node
 EXPOSE 5000
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||5000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["node", "dist/src/server.js"]

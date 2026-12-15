@@ -1,17 +1,22 @@
 # Production. The deploy workflow copies this file to /opt/makora/backend/.
-# The server is managed by Ansible: Nginx, the makora-db container, the
-# makora-net network and /opt/makora/backend.env already exist there.
+# Nginx, the database, the network and env files on the server are managed by Ansible.
 name: makora-backend
 
 services:
   backend:
     image: ghcr.io/opuopu/makora-backend:latest
     container_name: makora-backend
-    restart: unless-stopped
-    # Database host in backend.env is makora-db:5432.
+    restart: always
+    # Database host in this file is makora-db:5432.
     env_file: ../backend.env
     ports:
       - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
 
 networks:
   default:

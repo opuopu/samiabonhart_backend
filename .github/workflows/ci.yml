@@ -1,15 +1,18 @@
 name: CI
 
-# Type check, tests, build and lint on pull requests and pushes to stage.
-# deploy.yml reuses this workflow before it builds an image.
+# On pushes and pull requests to stage, and called by deploy.yml before it builds an image.
 on:
   push:
     branches: [stage]
   pull_request:
+    branches: [stage]
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
-  test:
+  check:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -38,12 +41,28 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma migrate deploy
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: npm run lint
+
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lockfile sources
+        run: npx --yes lockfile-lint@5.1.0 --path package-lock.json --type npm --allowed-hosts npm --validate-https
+      - name: Malware scan
+        run: node .github/scripts/malware-scan.mjs package-lock.json
+      - name: Install (scripts disabled)
+        run: npm ci --ignore-scripts
+      - name: Verify registry signatures and provenance
+        run: npm audit signatures

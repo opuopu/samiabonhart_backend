@@ -1,34 +1,36 @@
 name: Deploy
 
-# push to main -> CI -> build Docker image -> push to GitHub Container
-# Registry (ghcr.io) -> the VPS pulls the new image and restarts the backend.
-# Can also be started by hand from the Actions tab (Run workflow).
+# push to main -> CI -> build the image -> push to ghcr.io -> the VPS pulls it and restarts.
+# Can also be started by hand from the Actions tab.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: deploy-backend
   cancel-in-progress: false
 
+env:
+  IMAGE: ghcr.io/opuopu/makora-backend
+  APP_DIR: /opt/makora/backend
+
 jobs:
-  test:
+  ci:
     uses: ./.github/workflows/ci.yml
 
-  image:
+  build:
     name: Build and push image
-    needs: test
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
-
-      # ghcr.io image names must be lowercase; must match deploy/docker-compose.yml (makora-*).
-      - id: name
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/makora-backend" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -43,43 +45,55 @@ jobs:
           context: .
           push: true
           tags: |
-            ${{ steps.name.outputs.image }}:latest
-            ${{ steps.name.outputs.image }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
   deploy:
     name: Deploy to VPS
-    needs: image
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
     steps:
-      # Until the VPS secrets exist the image is still built; only this step is skipped.
+      # Skip cleanly until the VPS secrets exist.
       - id: check
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
         run: |
-          if [ -n "$VPS_HOST" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "VPS_HOST secret not set: skipping deploy"; fi
+          if [ -n "$VPS_HOST" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; else echo "::warning::VPS_HOST secret not set: skipping deploy"; fi
 
       - if: steps.check.outputs.ready == 'true'
         uses: actions/checkout@v4
 
-      # Only this app's compose file goes to the server, into its own folder.
       - if: steps.check.outputs.ready == 'true'
-        uses: appleboy/scp-action@v1
+        name: Make the app folder
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: mkdir -p ${{ env.APP_DIR }}
+
+      # Only the compose file is copied. Env files on the server belong to Ansible.
+      - if: steps.check.outputs.ready == 'true'
+        name: Copy docker-compose.yml
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_PORT || 22 }}
           source: deploy/docker-compose.yml
-          target: /opt/makora/backend
+          target: ${{ env.APP_DIR }}
           strip_components: 1
 
       - if: steps.check.outputs.ready == 'true'
-        uses: appleboy/ssh-action@v1
+        name: Pull and restart
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
@@ -87,17 +101,16 @@ jobs:
           port: ${{ secrets.VPS_PORT || 22 }}
           script: |
             set -e
-            cd /opt/makora/backend
             # Short-lived job token, so the server needs no saved registry login.
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            cd ${{ env.APP_DIR }}
             docker compose pull
             docker compose up -d
-            # Wait for the container health check (migrations run on start).
+            # Wait up to 150 s for the health check (migrations run on start).
             for i in $(seq 1 30); do
               s=$(docker inspect -f '{{.State.Health.Status}}' makora-backend 2>/dev/null || echo starting)
               [ "$s" = "healthy" ] && break
               sleep 5
             done
-            docker ps --filter name=makora-backend --format '{{.Names}}: {{.Status}}'
-            [ "$s" = "healthy" ] || { docker logs makora-backend --tail=60; exit 1; }
-            docker image prune -f
+            echo "makora-backend: $s"
+            [ "$s" = "healthy" ] || { docker logs --tail=60 makora-backend; exit 1; }

@@ -108,8 +108,8 @@ BUSINESS_RULE_DEFAULTS.AI_SCREEN_PHOTOS = { value: true, note: 'AI checks new av
 BUSINESS_RULE_DEFAULTS.AI_SCREEN_MESSAGES = { value: true, note: 'AI checks new chat messages and flags them for admin review (never hides)' };
 
 // Added by the earnings goal calculator (T-059).
-BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_DEFAULT = { value: 5, note: 'Earnings goal calculator: bookings per month the slider starts on' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_DEFAULT = { value: 5, note: 'Earnings goal calculator: bookings per week the slider starts on' };
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_DEFAULT_CENTS = { value: 7500, note: 'Earnings goal calculator: starting rate (cents) when the creator has no active offer' };
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_MAX_CENTS = { value: 50000, note: 'Earnings goal calculator: highest rate (cents) on the slider' };
-BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_MAX = { value: 30, note: 'Earnings goal calculator: most bookings per month on the slider' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_MAX = { value: 30, note: 'Earnings goal calculator: most bookings per week on the slider' };
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_NOTE = { value: 'Illustrative only, not guaranteed. Based on keeping 90% of each booking, before taxes.', note: 'Earnings goal calculator: disclaimer shown under the result' };

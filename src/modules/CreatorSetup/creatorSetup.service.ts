@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma';
+import { ruleNumber, ruleValue } from '../../lib/ruleNumber';
 import { portfolioMin, readinessOf } from './creatorSetup.readiness';
 
 /**
@@ -7,7 +8,7 @@ import { portfolioMin, readinessOf } from './creatorSetup.readiness';
  */
 const getChecklist = async (userId: string) => {
   const [user, profile, min] = await Promise.all([
-    prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true, blueCheck: true, avatarUrl: true } }),
+    prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true, blueCheck: true, avatarUrl: true, lat: true, lng: true } }),
     prisma.creatorProfile.findUnique({
       where: { userId },
       select: { displayName: true, skills: true, city: true, bio: true, payoutReady: true, _count: { select: { portfolio: true } } },
@@ -15,8 +16,9 @@ const getChecklist = async (userId: string) => {
     portfolioMin(),
   ]);
 
+  // The place needs coordinates, not only a city name: search works on the saved point.
   const profileDone = Boolean(
-    profile && profile.displayName.trim() && profile.skills.length > 0 && profile.city,
+    profile && profile.displayName.trim() && profile.skills.length > 0 && profile.city && user?.lat != null && user?.lng != null,
   );
   const r = readinessOf(
     {
@@ -43,4 +45,37 @@ const getChecklist = async (userId: string) => {
   };
 };
 
-export const CreatorSetupService = { getChecklist };
+const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), hi);
+
+/** Defaults for the creator "earnings goal" calculator (T-059). The sums are done in the app. */
+const getEarningsGoal = async (userId: string) => {
+  const [feeRate, rateMin, rateMaxRaw, rateFallback, bookingsDefault, bookingsMaxRaw, note, offer] = await Promise.all([
+    ruleNumber('PLATFORM_FEE_RATE'),
+    ruleNumber('MIN_OFFER_PRICE_CENTS'),
+    ruleNumber('EARNINGS_GOAL_RATE_MAX_CENTS'),
+    ruleNumber('EARNINGS_GOAL_RATE_DEFAULT_CENTS'),
+    ruleNumber('EARNINGS_GOAL_BOOKINGS_DEFAULT'),
+    ruleNumber('EARNINGS_GOAL_BOOKINGS_MAX'),
+    ruleValue<string>('EARNINGS_GOAL_NOTE'),
+    prisma.offer.findFirst({
+      where: { active: true, creator: { userId } },
+      orderBy: { priceCents: 'desc' },
+      select: { priceCents: true },
+    }),
+  ]);
+
+  const rateMax = Math.max(rateMaxRaw, rateMin);
+  const bookingsMax = Math.max(0, Math.round(bookingsMaxRaw));
+  return {
+    creatorSharePercent: Math.round((1 - feeRate) * 100),
+    rateMinCents: rateMin,
+    rateMaxCents: rateMax,
+    rateStepCents: 500,
+    rateDefaultCents: clamp(offer?.priceCents ?? rateFallback, rateMin, rateMax),
+    bookingsDefault: clamp(Math.round(bookingsDefault), 0, bookingsMax),
+    bookingsMax,
+    note,
+  };
+};
+
+export const CreatorSetupService = { getChecklist, getEarningsGoal };

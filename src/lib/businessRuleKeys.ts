@@ -51,6 +51,7 @@ BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_HOURS = { value: 48, note: 'Hours after deli
 BUSINESS_RULE_DEFAULTS.PAYOUT_DELAY_HOURS = { value: 24, note: 'Hours after release before the creator transfer is sent' };
 BUSINESS_RULE_DEFAULTS.CHECKIN_MAX_ATTEMPTS = { value: 3, note: 'Wrong check-in code tries before check-in locks' };
 BUSINESS_RULE_DEFAULTS.NO_SHOW_GRACE_MINUTES = { value: 30, note: 'Minutes after start before a client can report a creator no-show' };
+BUSINESS_RULE_DEFAULTS.CLIENT_NO_SHOW_MINUTES = { value: 15, note: 'Minutes after start before a creator can mark a client no-show (Refund Policy: no refund, creator paid in full less the fee)' };
 
 // Added with schema v1.2 (ADR-0010).
 BUSINESS_RULE_DEFAULTS.MIN_APP_VERSION_IOS = { value: '1.0.0', note: 'Oldest iOS app version allowed; older builds must update' };
@@ -105,3 +106,10 @@ BUSINESS_RULE_DEFAULTS.AI_SEARCH_DAILY = { value: 30, note: 'AI smart searches a
 BUSINESS_RULE_DEFAULTS.AI_TRANSLATE_DAILY = { value: 50, note: 'AI message translations a user can ask for per day (cached ones are free)' };
 BUSINESS_RULE_DEFAULTS.AI_SCREEN_PHOTOS = { value: true, note: 'AI checks new avatar and portfolio photos and flags them for admin review (never hides)' };
 BUSINESS_RULE_DEFAULTS.AI_SCREEN_MESSAGES = { value: true, note: 'AI checks new chat messages and flags them for admin review (never hides)' };
+
+// Added by the earnings goal calculator (T-059).
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_DEFAULT = { value: 5, note: 'Earnings goal calculator: bookings per month the slider starts on' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_DEFAULT_CENTS = { value: 7500, note: 'Earnings goal calculator: starting rate (cents) when the creator has no active offer' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_MAX_CENTS = { value: 50000, note: 'Earnings goal calculator: highest rate (cents) on the slider' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_MAX = { value: 30, note: 'Earnings goal calculator: most bookings per month on the slider' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_NOTE = { value: 'Illustrative only, not guaranteed. Based on keeping 90% of each booking, before taxes.', note: 'Earnings goal calculator: disclaimer shown under the result' };

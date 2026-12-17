@@ -25,8 +25,12 @@ const env = {
   RESEND_API_KEY: '',
   EXPO_ACCESS_TOKEN: '',
   S3_BUCKET: '',
+  // Only a URL prefix for media links; nothing is fetched.
+  S3_PUBLIC_BASE_URL: 'https://media.example.test',
   AWS_REGION: '',
   SENTRY_DSN: '',
+  // No AI calls from tests (photo and message screening stay off).
+  ANTHROPIC_API_KEY: '',
 };
 Object.assign(process.env, env);
 

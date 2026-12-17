@@ -34,10 +34,13 @@ async function seedAdmin() {
   // Admin API access needs an AdminUser row with the same email.
   await prisma.adminUser.upsert({ where: { email }, update: {}, create: { email, role: 'ADMIN', passwordHash } });
   if (existing) return;
+  // Another account may already use @admin (e.g. after SEED_ADMIN_EMAIL changed): pick a free handle.
+  let handle = 'admin';
+  for (let n = 2; await prisma.user.findUnique({ where: { handle } }); n++) handle = `admin${n}`;
   await prisma.user.create({
     data: {
       email,
-      handle: 'admin',
+      handle,
       displayName: 'Super Admin',
       passwordHash,
       role: 'ADMIN',

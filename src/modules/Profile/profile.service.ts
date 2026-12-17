@@ -2,6 +2,7 @@ import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
+import { TNotificationPrefs } from '../../lib/notificationPrefs';
 import { prisma } from '../../lib/prisma';
 import { publicOnline } from '../CreatorProfile/availableNow';
 import { ProfileViewService } from '../ProfileView/profileView.service';
@@ -88,7 +89,7 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
 
 const updateSettings = async (
   userId: string,
-  input: { privateBrowsing?: boolean; publicProfile?: boolean; notificationPrefs?: Record<string, boolean> },
+  input: { privateBrowsing?: boolean; publicProfile?: boolean; notificationPrefs?: TNotificationPrefs },
 ) => {
   const data: Record<string, unknown> = {};
   if (input.privateBrowsing !== undefined) {

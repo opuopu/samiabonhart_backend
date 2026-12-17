@@ -28,9 +28,16 @@ export const userKeyPrefix = (userId: string) => `users/${userId}/`;
 export const publicUrlFor = (key: string) =>
   `${(process.env.S3_PUBLIC_BASE_URL || '').replace(/\/$/, '')}/${key}`;
 
-/** True only when the URL points at a file inside this user's own folder. */
-export const isOwnMediaUrl = (userId: string, url: string): boolean =>
-  url.startsWith(publicUrlFor(userKeyPrefix(userId)));
+const FILE_NAME = new RegExp(`^[0-9a-f-]{36}\\.(${Object.values(ALLOWED_TYPES).map((t) => t.ext).join('|')})$`);
+
+/**
+ * True only when the URL points at a file inside this user's own folder. With a purpose, the URL must
+ * be exactly one file we named in that purpose's folder: no sub-path, query or "..".
+ */
+export const isOwnMediaUrl = (userId: string, url: string, purpose?: TUploadPurpose): boolean => {
+  const prefix = publicUrlFor(`${userKeyPrefix(userId)}${purpose ? `${purpose}/` : ''}`);
+  return url.startsWith(prefix) && (!purpose || FILE_NAME.test(url.slice(prefix.length)));
+};
 
 const createPresignedUpload = async (
   userId: string,

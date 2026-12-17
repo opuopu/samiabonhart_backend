@@ -306,10 +306,10 @@ async function getCreator(viewerId: string, creatorUserId: string) {
           creator: { is: { status: 'APPROVED', idStatus: 'VERIFIED' } },
         },
         select: {
-          id: true, handle: true, displayName: true, avatarUrl: true, lat: true, lng: true,
+          id: true, handle: true, displayName: true, avatarUrl: true, blueCheck: true, lat: true, lng: true,
           creator: {
             select: {
-              id: true, displayName: true, bio: true, city: true, skills: true, level: true, online: true, availableUntil: true,
+              id: true, displayName: true, bio: true, city: true, skills: true, languages: true, profileStyle: true, level: true, online: true, availableUntil: true,
               ratingSum: true, ratingCount: true, completedCount: true, trusted: true,
               offers: {
                 where: { active: true },
@@ -321,10 +321,12 @@ async function getCreator(viewerId: string, creatorUserId: string) {
       });
   if (!user || !user.creator) throw new AppError(404, 'Creator not found');
 
-  if (!plus && viewerId !== user.id) {
+  let miles: number | null = null;
+  if (viewerId !== user.id) {
     const me = await prisma.user.findUnique({ where: { id: viewerId }, select: { lat: true, lng: true } });
     if (me?.lat != null && me?.lng != null && user.lat != null && user.lng != null) {
-      if (haversineMi(me.lat, me.lng, user.lat, user.lng) > free) throw new UpgradeRequiredError();
+      miles = haversineMi(me.lat, me.lng, user.lat, user.lng);
+      if (!plus && miles > free) throw new UpgradeRequiredError();
     }
   }
 
@@ -337,6 +339,11 @@ async function getCreator(viewerId: string, creatorUserId: string) {
     photoUrl: viewerId === user.id ? user.avatarUrl : await visibleUrl(user.avatarUrl),
     bio: c.bio,
     city: c.city,
+    // Whole miles only, same as in the lists. The creator's point never leaves the server.
+    distanceMi: miles == null ? null : roundMi(miles * MILES_TO_METERS),
+    blueCheck: user.blueCheck,
+    languages: c.languages,
+    profileStyle: c.profileStyle,
     skills: c.skills,
     level: c.level,
     availableNow: isAvailableNow(c),

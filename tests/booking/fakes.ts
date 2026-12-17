@@ -2,6 +2,11 @@
 import { randomUUID } from 'crypto';
 import type { PaymentProvider } from '../../src/modules/Payment/payment.provider';
 
+// Delivery URLs must sit in the creator's own delivery folder.
+process.env.S3_PUBLIC_BASE_URL = 'https://cdn.test';
+export const deliveryUrl = (n = 1, userId = 'creator-user-1') =>
+  `https://cdn.test/users/${userId}/delivery/00000000-0000-4000-8000-${String(n).padStart(12, '0')}.jpg`;
+
 type Row = Record<string, any>;
 
 function matchValue(actual: any, cond: any): boolean {

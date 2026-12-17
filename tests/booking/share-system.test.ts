@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { inHours, makeDb, makeProvider, seed } from './fakes';
+import { deliveryUrl, inHours, makeDb, makeProvider, seed } from './fakes';
 
 const h = vi.hoisted(() => ({ db: null as any }));
 vi.mock('../../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
@@ -79,7 +79,7 @@ describe('system messages (CHAT-03)', () => {
     const id = await booked();
     await S.onTheWay(CREATOR, id);
     await S.checkIn(CREATOR, id, row(id).sessionCode);
-    await S.deliver(CREATOR, id, { files: [{ fileUrl: 'https://cdn.test/a.jpg' }] });
+    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl() }] });
     expect(systemRows(id)).toEqual([SYSTEM_TEXT.onTheWay, SYSTEM_TEXT.checkedIn, SYSTEM_TEXT.started, SYSTEM_TEXT.delivered]);
     expect(h.db.message.rows.every((m: any) => m.senderId === undefined)).toBe(true);
   });

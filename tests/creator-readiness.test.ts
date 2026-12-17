@@ -35,9 +35,9 @@ function withRelations(db: any) {
   return db;
 }
 
-async function seedCreator(o: { photo?: boolean; bio?: string; items?: number; id?: boolean; payout?: boolean; status?: string } = {}) {
+async function seedCreator(o: { photo?: boolean; bio?: string; items?: number; id?: boolean; payout?: boolean; status?: string; position?: boolean } = {}) {
   await h.db.user.create({
-    data: { id: USER, avatarUrl: o.photo === false ? null : 'https://cdn.test/me.jpg', idStatus: o.id === false ? 'NONE' : 'VERIFIED', blueCheck: o.id !== false },
+    data: { id: USER, avatarUrl: o.photo === false ? null : 'https://cdn.test/me.jpg', idStatus: o.id === false ? 'NONE' : 'VERIFIED', blueCheck: o.id !== false, ...(o.position === false ? { lat: null, lng: null } : { lat: 53.8, lng: -1.55 }) },
   });
   await h.db.creatorProfile.create({
     data: {
@@ -96,6 +96,18 @@ describe('submit', () => {
     expect(err.data.missing).toEqual(['id']);
   });
 
+  it('no saved position blocks submit and leaves the profile item open', async () => {
+    await seedCreator({ position: false });
+    const err: any = await CreatorProfileService.submit(USER).catch((e) => e);
+    expect(err.statusCode).toBe(422);
+    expect(err.code).toBe('CREATOR_NOT_READY');
+    expect(err.data.missing).toEqual(['location']);
+    expect(h.db.creatorProfile.rows[0].status).toBe('DRAFT');
+    const c = await CreatorSetupService.getChecklist(USER);
+    expect(c.items.find((i) => i.key === 'profile')?.done).toBe(false);
+    expect(c.done).toBe(false);
+  });
+
   it('ready creator moves to PENDING', async () => {
     await seedCreator();
     expect((await CreatorProfileService.submit(USER)).status).toBe('PENDING');
@@ -122,6 +134,12 @@ describe('admin approve and queue', () => {
     h.db.user.rows[0].avatarUrl = null;
     await AdminService.decideVerification('admin-1', CP, 'REJECT', 'More work');
     expect(h.db.creatorProfile.rows[0].status).toBe('REJECTED');
+  });
+
+  it('approve does not ask for a position: creators already in review are not stuck', async () => {
+    await seedCreator({ status: 'PENDING', position: false });
+    await AdminService.decideVerification('admin-1', CP, 'APPROVE');
+    expect(h.db.creatorProfile.rows[0].status).toBe('APPROVED');
   });
 
   it('queue rows carry readiness', async () => {

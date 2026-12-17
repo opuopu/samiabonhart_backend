@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { inHours, makeDb, makeProvider, seed } from './fakes';
+import { deliveryUrl, inHours, makeDb, makeProvider, seed } from './fakes';
 
 const h = vi.hoisted(() => ({ db: null as any }));
 vi.mock('../../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
@@ -31,7 +31,7 @@ describe('dispute receipt to the reporter', () => {
     await S.confirmCardHold(`pi_${booking.id}`, 6000);
     await S.accept('creator-user-1', booking.id);
     await S.checkIn('creator-user-1', booking.id, row(booking.id).sessionCode);
-    await S.deliver('creator-user-1', booking.id, { files: [{ fileUrl: 'https://cdn.test/a.jpg' }] });
+    await S.deliver('creator-user-1', booking.id, { files: [{ fileUrl: deliveryUrl() }] });
     const before = provider.calls.length;
 
     await S.openDispute('client-1', booking.id, 'Files missing', { asClientId: 'client-1' });

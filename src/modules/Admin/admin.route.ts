@@ -35,6 +35,7 @@ router.get('/verifications', A, C.listVerifications);
 router.post('/verifications/:creatorId/decision', A, validateRequest(V.verificationSchema), C.decideVerification);
 router.get('/bookings', C.listBookings);
 router.get('/bookings/:id', C.bookingDetail);
+router.post('/bookings/:id/unlock-checkin', A, C.unlockCheckIn);
 router.get('/disputes', C.listDisputes);
 router.post('/disputes/:id/resolve', A, validateRequest(V.disputeSchema), C.resolveDispute);
 router.get('/reports', C.listReports);

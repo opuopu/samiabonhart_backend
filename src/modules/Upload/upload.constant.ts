@@ -15,4 +15,6 @@ export const ALLOWED_TYPES: Record<string, { ext: string; kind: 'image' | 'video
 
 export const MAX_SIZE_BYTES = { image: 10 * MB, video: 200 * MB } as const;
 export const AVATAR_MAX_BYTES = 5 * MB;
+/** Files in one booking delivery. */
+export const DELIVERY_MAX_FILES = 20;
 export const PRESIGN_EXPIRES_SECONDS = 300;

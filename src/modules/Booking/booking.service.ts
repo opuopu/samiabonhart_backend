@@ -23,10 +23,14 @@ import type { TDeliverInput, TRequestInput } from './booking.validation';
 import { deadlineFor } from './booking.window';
 import { recordViolation } from '../Strike/violation.service';
 import { moderateUploads } from '../Moderation/moderation.service';
+import { DELIVERY_MAX_FILES } from '../Upload/upload.constant';
+import { isOwnMediaUrl } from '../Upload/upload.service';
 
 type Tx = Prisma.TransactionClient;
 const HOUR = 3_600_000;
 const MINUTE = 60_000;
+/** Longest time a booking may stay locked while its refund runs at Stripe (see REFUND_REQUEST). */
+const REFUND_TX_TIMEOUT_MS = 40_000;
 
 type TBookingRow = NonNullable<Awaited<ReturnType<typeof prisma.booking.findUnique>>>;
 type TCreatorRow = NonNullable<Awaited<ReturnType<typeof prisma.creatorProfile.findUnique>>>;
@@ -265,8 +269,9 @@ async function releaseLateHold(bookingId: string, now: Date) {
 
 /**
  * Close a booking and move the money per `s`. A request that was never accepted is closed first
- * (only while no accept is running) and its card hold is released after. For captured bookings provider calls run first with one idempotency
- * key per booking ("settle"), so a booking can only ever be refunded once at Stripe.
+ * (only while no accept is running) and its card hold is released after. For captured bookings the status
+ * change comes first and locks the row, then the refund runs with one idempotency key per booking ("settle").
+ * So of two exits at the same moment only the winner moves money, and a failed refund undoes the status change.
  */
 async function finish(
   l: TLoaded,
@@ -286,6 +291,10 @@ async function finish(
     /** False when the creator never saw the request. */
     seen?: boolean;
     now?: Date;
+    /** Replaces the usual notifications and chat row of this status. */
+    tellAs?: { announce: () => void; note: string };
+    /** Both sides get a receipt, as after a release. */
+    paidInFull?: boolean;
   } = {},
 ) {
   const { b, creator } = l;
@@ -299,21 +308,20 @@ async function finish(
     }
   }
 
-  let refundRef: string | null = null;
-  if (s.toCardCents > 0) {
-    if (!b.paymentIntentId) throw new Error(`Booking ${b.id} has card refund but no payment intent`);
-    const r = await getPaymentProvider().refund({ paymentIntentId: b.paymentIntentId, amountCents: s.toCardCents, idempotencyKey: `${b.id}:settle:refund` });
-    refundRef = r.id;
-  }
-
   const payoutAt = new Date(Date.now() + (await rule('PAYOUT_DELAY_HOURS')) * HOUR);
   await prisma.$transaction(async (tx) => {
     await transition(
       tx, b, to, actorId,
       { ...extra.data, ...(holdToRelease ? { voidPending: true } : {}) },
       { ...extra.meta, settlement: s },
-      captured ? {} : { ...extra.guard, acceptClaimedAt: null },
+      captured ? (extra.guard ?? {}) : { ...extra.guard, acceptClaimedAt: null },
     );
+    let refundRef: string | null = null;
+    if (s.toCardCents > 0) {
+      if (!b.paymentIntentId) throw new Error(`Booking ${b.id} has card refund but no payment intent`);
+      const r = await getPaymentProvider().refund({ paymentIntentId: b.paymentIntentId, amountCents: s.toCardCents, idempotencyKey: `${b.id}:settle:refund` });
+      refundRef = r.id;
+    }
     if (s.toCreditCents > 0) {
       await grantCredit(tx, { userId: b.clientId, amountCents: s.toCreditCents, reason: `booking:${to.toLowerCase()}`, bookingId: b.id });
     }
@@ -327,15 +335,16 @@ async function finish(
     if (extra.countCancel) await tx.creatorProfile.update({ where: { id: creator.id }, data: { cancelCount: { increment: 1 } } });
     if (extra.countComplete) await tx.creatorProfile.update({ where: { id: creator.id }, data: { completedCount: { increment: 1 } } });
     await extra.inTx?.(tx);
-  });
+  }, { timeout: REFUND_TX_TIMEOUT_MS });
   if (holdToRelease) await releaseHold(b);
-  announce(l, to, actorId, extra.seen, !captured && !holdToRelease);
+  if (extra.tellAs) extra.tellAs.announce();
+  else announce(l, to, actorId, extra.seen, !captured && !holdToRelease);
   // PAY-08: email receipts (best effort, never throws).
-  void emailBookingReceipts(b.id, to, s.toCardCents + s.toCreditCents, captured);
+  void emailBookingReceipts(b.id, extra.paidInFull ? 'RELEASED' : to, s.toCardCents + s.toCreditCents, captured);
   // CHAT-03: cancellation row, then the chat locks (CHAT_OPEN_STATUSES excludes cancelled).
   if (to === 'CANCELLED_BY_CLIENT' || to === 'CANCELLED_BY_CREATOR') {
     const who = to === 'CANCELLED_BY_CLIENT' ? SYSTEM_TEXT.cancelledByClient : SYSTEM_TEXT.cancelledByCreator;
-    await systemNote(b.id, who, SYSTEM_TEXT.chatLocked);
+    await systemNote(b.id, extra.tellAs?.note ?? who, SYSTEM_TEXT.chatLocked);
   }
 }
 
@@ -893,6 +902,63 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   await systemNote(bookingId, SYSTEM_TEXT.checkedIn, SYSTEM_TEXT.started);
 }
 
+/** When the creator may mark a client no-show. `startsAt` of an accepted Now booking is accept time + arrival. */
+const clientNoShowAt = async (b: TBookingRow) => new Date(b.startsAt.getTime() + (await rule('CLIENT_NO_SHOW_MINUTES')) * MINUTE);
+
+/** What the creator's app shows before marking: the time it opens and the exact amounts. Null when it cannot happen. */
+async function clientNoShowInfo(b: TBookingRow) {
+  if (b.status !== 'ACCEPTED' && b.status !== 'ON_THE_WAY') return null;
+  return { availableAt: await clientNoShowAt(b), priceCents: b.priceCents, feeCents: b.platformFeeCents, payoutCents: b.creatorCents };
+}
+
+/**
+ * Refund Policy "You do not show up": the creator is at the agreed place and has no code after
+ * CLIENT_NO_SHOW_MINUTES. No refund; the creator is paid like on a normal release. Stored as
+ * CANCELLED_BY_CLIENT + tier NO_SHOW (a creator no-show is CANCELLED_BY_CREATOR + NO_SHOW), because
+ * the session never took place: no review, no tip, no completed booking.
+ */
+export async function markClientNoShow(creatorUserId: string, bookingId: string, input: { atPlace?: unknown }, now = new Date()) {
+  const l = await load(bookingId);
+  asCreator(l, creatorUserId);
+  assertTransition(l.b.status, 'CANCELLED_BY_CLIENT');
+  const info = await clientNoShowInfo(l.b);
+  if (!info) throw new AppError(httpStatus.CONFLICT, 'Only an accepted booking can be marked as a client no-show');
+  if (input.atPlace !== true) throw new AppError(httpStatus.BAD_REQUEST, 'Confirm that you are at the agreed place');
+  if (now.getTime() < info.availableAt.getTime()) throw new AppError(httpStatus.BAD_REQUEST, 'Too early to mark a client no-show');
+
+  await finish(l, 'CANCELLED_BY_CLIENT', creatorUserId, await releaseSettlement(l.b), {
+    data: { cancelledAt: now, cancelledBy: creatorUserId, cancelTier: 'NO_SHOW' },
+    meta: { tier: 'NO_SHOW', clientNoShow: true, atPlace: true, startsAt: l.b.startsAt.toISOString(), markedAt: now.toISOString() },
+    // A new start time accepted meanwhile means it is too early again.
+    guard: { startsAt: l.b.startsAt, startedAt: null },
+    ledger: [releaseLine(l.b)],
+    paidInFull: true,
+    tellAs: {
+      note: SYSTEM_TEXT.clientNoShow,
+      announce: () => {
+        const p = { bookingId };
+        tell(l.b.clientId, 'payment.client_no_show', p, 'You were marked as a no-show',
+          'Your creator waited at the agreed place and did not get your code. This booking is not refunded. If this is wrong, contact support from Help in the app.');
+        tell(creatorUserId, 'payment.client_no_show', p, 'Client no-show recorded',
+          'You are paid in full for this booking, less the Makora fee. Your payout is scheduled.');
+      },
+    },
+  });
+  return { priceCents: info.priceCents, feeCents: info.feeCents, payoutCents: info.payoutCents };
+}
+
+/** Only the creator's own delivery uploads, and no preview that gives away a full file. */
+function assertDeliveryFiles(creatorUserId: string, files: NonNullable<TDeliverInput['files']>) {
+  const bad = (message: string) => new AppError(httpStatus.BAD_REQUEST, message);
+  if (files.length > DELIVERY_MAX_FILES) throw bad(`You can deliver up to ${DELIVERY_MAX_FILES} files`);
+  const full = new Set(files.map((f) => f.fileUrl));
+  for (const { fileUrl, previewUrl } of files) {
+    const urls = previewUrl ? [fileUrl, previewUrl] : [fileUrl];
+    if (!urls.every((u) => isOwnMediaUrl(creatorUserId, u, 'delivery'))) throw bad('Upload the files in the app first');
+    if (previewUrl && full.has(previewUrl)) throw bad('A preview cannot be the full file');
+  }
+}
+
 export async function deliver(creatorUserId: string, bookingId: string, input: TDeliverInput, now = new Date()) {
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
@@ -900,32 +966,41 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   const offer = await prisma.offer.findUnique({ where: { id: l.b.offerId } });
   const files = input.files ?? [];
   if (offer?.mode !== 'TEACH' && files.length === 0) throw new AppError(httpStatus.BAD_REQUEST, 'Upload at least one file');
+  assertDeliveryFiles(creatorUserId, files);
   await prisma.$transaction(async (tx) => {
     await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now }, { files: files.length });
     for (const f of files) {
       await tx.delivery.create({ data: { bookingId, fileUrl: f.fileUrl, previewUrl: f.previewUrl ?? null } });
     }
   });
-  moderateUploads(creatorUserId, files.map((f) => f.fileUrl), 'delivery');
+  moderateUploads(creatorUserId, files.flatMap((f) => [f.fileUrl, f.previewUrl]), 'delivery');
   announce(l, 'DELIVERED', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.delivered);
 }
 
 // ---------- money exits (also used by admin and jobs) ----------
 
+/** The creator is paid in full less the fee fixed at booking time. Fails when the booking was not fully paid. */
+async function releaseSettlement(b: TBookingRow): Promise<TSettlement> {
+  const paid = await paidOf(prisma, b.id);
+  if (paid.cardCents + paid.creditCents !== b.priceCents) {
+    throw new Error(`Booking ${b.id} paid ${paid.cardCents + paid.creditCents} but price is ${b.priceCents}`);
+  }
+  return { toCardCents: 0, toCreditCents: 0, platformFeeCents: b.platformFeeCents, toCreatorCents: b.creatorCents };
+}
+
+const releaseLine = (b: TBookingRow): TLedgerInput => ({
+  bookingId: b.id, kind: 'RELEASE', amountCents: b.priceCents, currency: b.currency, idempotencyKey: `${b.id}:release`,
+});
+
 /** Release to the creator: client approved, auto-release, or admin closes a dispute for the creator. */
 export async function releaseBooking(bookingId: string, actorId: string | null) {
   const l = await load(bookingId);
   assertTransition(l.b.status, 'RELEASED');
-  const paid = await paidOf(prisma, bookingId);
-  if (paid.cardCents + paid.creditCents !== l.b.priceCents) {
-    throw new Error(`Booking ${bookingId} paid ${paid.cardCents + paid.creditCents} but price is ${l.b.priceCents}`);
-  }
-  const s: TSettlement = { toCardCents: 0, toCreditCents: 0, platformFeeCents: l.b.platformFeeCents, toCreatorCents: l.b.creatorCents };
-  await finish(l, 'RELEASED', actorId, s, {
+  await finish(l, 'RELEASED', actorId, await releaseSettlement(l.b), {
     data: { releasedAt: new Date() },
     countComplete: true,
-    ledger: [{ bookingId, kind: 'RELEASE', amountCents: l.b.priceCents, currency: l.b.currency, idempotencyKey: `${bookingId}:release` }],
+    ledger: [releaseLine(l.b)],
   });
 }
 
@@ -1092,14 +1167,18 @@ export async function getBooking(userId: string, bookingId: string) {
   if (!viewer) throw new AppError(httpStatus.FORBIDDEN, 'Not your booking');
   const pending = (await pendingHoldIds([l.b])).size > 0;
   if (viewer === 'creator') await assertCreatorCanSee(l);
-  const deliveries = await prisma.delivery.findMany({ where: { bookingId } });
+  const deliveries = await prisma.delivery.findMany({ where: { bookingId }, orderBy: { createdAt: 'asc' } });
   const unlocked = viewer === 'creator' || l.b.status === 'RELEASED';
+  // Older rows may hold a preview that is the full file: that must stay locked too.
+  const bare = (url: string) => url.split(/[?#]/)[0];
+  const full = new Set(deliveries.map((d) => bare(d.fileUrl)));
+  const safePreview = (url: string | null) => (url && !full.has(bare(url)) ? url : null);
   const [extra] = await withCounterparts([l.b], viewer);
   return {
     ...viewFor(l.b, viewer),
-    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), ...(await groupInfo(l.b)) } : {}),
+    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
     ...extra,
-    deliveries: deliveries.map((d) => ({ ...d, fileUrl: unlocked ? d.fileUrl : null })),
+    deliveries: deliveries.map((d) => (unlocked ? d : { ...d, fileUrl: null, previewUrl: safePreview(d.previewUrl) })),
   };
 }
 

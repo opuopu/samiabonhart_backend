@@ -13,6 +13,9 @@ export type TUserPayload = {
   avatarUrl?: string;
 };
 
+// The password hash never leaves the server, not even for admins.
+const omit = { passwordHash: true } as const;
+
 const createUser = async (user: TUserPayload) => {
   const hashedPassword = await bcryptJs.hash(
     user.password,
@@ -28,12 +31,14 @@ const createUser = async (user: TUserPayload) => {
       role: user.role || 'CLIENT',
       avatarUrl: user.avatarUrl,
     },
+    omit,
   });
 };
 
 const findUserById = async (userId: string) => {
   return await prisma.user.findUnique({
     where: { id: userId },
+    omit,
   });
 };
 
@@ -80,6 +85,7 @@ const getAllUsers = async (query: Record<string, unknown>) => {
       skip,
       take: limit,
       orderBy: { [sortBy]: sortOrder },
+      omit,
     }),
     prisma.user.count({ where: whereClause }),
   ]);
@@ -108,6 +114,7 @@ const updateUserById = async (userId: string, payload: Partial<TUserPayload>) =>
         ? await bcryptJs.hash(payload.password, Number(config.bcrypt_salt_rounds))
         : undefined,
     },
+    omit,
   });
   return result;
 };

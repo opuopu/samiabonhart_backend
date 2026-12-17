@@ -119,8 +119,8 @@ const submit = async (userId: string) => {
   if (reapplyAt && reapplyAt > new Date()) {
     throw codedError(httpStatus.CONFLICT, `You can submit again after ${reapplyAt.toISOString().slice(0, 10)}.`, REAPPLY_TOO_SOON);
   }
-  // Photo, bio, portfolio, ID and payout must be done first (ADR-0014): 422 CREATOR_NOT_READY.
-  await assertCreatorReady(userId);
+  // Photo, bio, portfolio, ID, payout and a saved place must be done first (ADR-0014): 422 CREATOR_NOT_READY.
+  await assertCreatorReady(userId, { needPosition: true });
   // Only moves on from the status we read, so two taps cannot double-submit.
   const moved = await prisma.creatorProfile.updateMany({ where: { id: creator.id, status: creator.status }, data: { status: 'PENDING' } });
   if (moved.count === 0) throw new AppError(httpStatus.CONFLICT, 'Your profile changed. Please try again.');

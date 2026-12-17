@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DELIVERY_MAX_FILES } from '../Upload/upload.constant';
 import { ARRIVAL_MINUTES } from './booking.constant';
 
 const startsAt = z.string().datetime({ offset: true });
@@ -38,13 +39,15 @@ export const arrivalMinutes = z.number().int().min(ARRIVAL_MINUTES.min).max(ARRI
 const deliverBody = z.object({
   files: z
     .array(z.object({ fileUrl: z.string().url(), previewUrl: z.string().url().optional() }))
-    .max(50)
+    .max(DELIVERY_MAX_FILES, `You can deliver up to ${DELIVERY_MAX_FILES} files`)
     .optional(),
 });
 
 export const BookingValidation = {
   request: z.object({ body: requestBody }),
   checkIn: z.object({ body: z.object({ code: z.string().regex(/^\d{4}$/, 'Code is 4 digits') }) }),
+  // The creator must say they are at the agreed place; the answer is kept in the booking event.
+  clientNoShow: z.object({ body: z.object({ atPlace: z.literal(true, { errorMap: () => ({ message: 'Confirm that you are at the agreed place' }) }) }) }),
   deliver: z.object({ body: deliverBody }),
   report: z.object({ body: z.object({ reason: z.string().min(3).max(1000) }) }),
 };

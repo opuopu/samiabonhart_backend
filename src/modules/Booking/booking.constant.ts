@@ -45,6 +45,7 @@ export const BOOKING_RULE_DEFAULTS = {
   PAYOUT_DELAY_HOURS: 24,
   CHECKIN_MAX_ATTEMPTS: 3,
   NO_SHOW_GRACE_MINUTES: 30,
+  CLIENT_NO_SHOW_MINUTES: 15,
 } as const;
 
 export type TBookingRuleKey = keyof typeof BOOKING_RULE_DEFAULTS;

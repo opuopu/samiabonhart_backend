@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { inHours, makeDb, makeProvider, seed } from './fakes';
+import { deliveryUrl, inHours, makeDb, makeProvider, seed } from './fakes';
 
 const h = vi.hoisted(() => ({ db: null as any }));
 vi.mock('../../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
@@ -54,7 +54,7 @@ describe('happy path', () => {
     expect(calls('capture')).toHaveLength(1);
     await S.onTheWay(CREATOR, booking.id);
     await S.checkIn(CREATOR, booking.id, row(booking.id).sessionCode);
-    await S.deliver(CREATOR, booking.id, { files: [{ fileUrl: 'https://cdn.test/a.jpg', previewUrl: 'https://cdn.test/a-p.jpg' }] });
+    await S.deliver(CREATOR, booking.id, { files: [{ fileUrl: deliveryUrl(), previewUrl: deliveryUrl(2) }] });
 
     // Client sees only the preview before release.
     const before = await S.getBooking(CLIENT, booking.id);
@@ -71,7 +71,7 @@ describe('happy path', () => {
     expect(h.db.creatorProfile.rows[0].completedCount).toBe(1);
 
     const after = await S.getBooking(CLIENT, booking.id);
-    expect(after.deliveries[0].fileUrl).toBe('https://cdn.test/a.jpg');
+    expect(after.deliveries[0].fileUrl).toBe(deliveryUrl());
   });
 });
 
@@ -290,7 +290,7 @@ describe('disputes and admin money exits', () => {
     const { booking } = await book();
     await S.accept(CREATOR, booking.id);
     await S.checkIn(CREATOR, booking.id, row(booking.id).sessionCode);
-    await S.deliver(CREATOR, booking.id, { files: [{ fileUrl: 'https://cdn.test/a.jpg' }] });
+    await S.deliver(CREATOR, booking.id, { files: [{ fileUrl: deliveryUrl() }] });
     return booking.id;
   }
 

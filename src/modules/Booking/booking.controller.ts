@@ -86,6 +86,10 @@ export const BookingController = {
     await BookingService.checkIn(await currentUserId(req), req.params.id, req.body.code);
     ok(res, 'Checked in, session started', null);
   }),
+  clientNoShow: catchAsync(async (req, res) => {
+    const data = await BookingService.markClientNoShow(await currentUserId(req), req.params.id, req.body);
+    ok(res, 'Client no-show recorded, your payout is scheduled', data);
+  }),
   deliver: catchAsync(async (req, res) => {
     await BookingService.deliver(await currentUserId(req), req.params.id, req.body);
     ok(res, 'Delivered', null);

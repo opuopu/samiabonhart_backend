@@ -42,6 +42,9 @@ export interface PaymentProvider {
 /** Bounds a capture to about 40 seconds, well under ACCEPT_CLAIM_STALE_MS, so a stale accept is never still capturing. */
 const CAPTURE_REQUEST = { timeout: 20_000, maxNetworkRetries: 1 } as const;
 
+/** A refund runs while the booking row is locked, so it must end well before REFUND_TX_TIMEOUT_MS. */
+const REFUND_REQUEST = { timeout: 12_000, maxNetworkRetries: 1 } as const;
+
 /** Status reads run between a capture and the claim deadline, so they are bounded too. */
 const READ_REQUEST = { timeout: 10_000, maxNetworkRetries: 1 } as const;
 
@@ -105,7 +108,7 @@ export class StripeProvider implements PaymentProvider {
   async refund(input: { paymentIntentId: string; amountCents: number; idempotencyKey: string }) {
     const r = await this.stripe.refunds.create(
       { payment_intent: input.paymentIntentId, amount: input.amountCents },
-      { idempotencyKey: input.idempotencyKey },
+      { idempotencyKey: input.idempotencyKey, ...REFUND_REQUEST },
     );
     return { id: r.id };
   }

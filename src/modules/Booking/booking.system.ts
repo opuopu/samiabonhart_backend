@@ -11,6 +11,7 @@ export const SYSTEM_TEXT = {
   delivered: 'Work delivered. Review it on the booking screen.',
   cancelledByClient: 'Booking cancelled by the client.',
   cancelledByCreator: 'Booking cancelled by the creator.',
+  clientNoShow: 'The creator marked the client as a no-show. If this is wrong, contact support from Help in the app.',
   chatLocked: 'This chat is now closed.',
   rescheduleProposed: (when: string) => `New time proposed: ${when}.`,
   rescheduleAccepted: (when: string) => `Booking moved to ${when}.`,

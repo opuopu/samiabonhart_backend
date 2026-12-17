@@ -35,6 +35,7 @@ router.post('/:id/decline', creator, idem, C.decline);
 router.post('/:id/creator-cancel', creator, idem, C.creatorCancel);
 router.post('/:id/on-the-way', creator, C.onTheWay);
 router.post('/:id/check-in', creator, validateRequest(V.checkIn), C.checkIn);
+router.post('/:id/client-no-show', creator, idem, validateRequest(V.clientNoShow), C.clientNoShow);
 router.post('/:id/deliver', creator, validateRequest(V.deliver), C.deliver);
 
 // Either side: reschedule (BOOK-10) and share link (BOOK-12)

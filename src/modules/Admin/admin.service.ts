@@ -9,6 +9,7 @@ import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
 import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
 import { tell } from '../../lib/tell';
+import { TRANSITIONS } from '../Booking/booking.constant';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
 import { assertCreatorReady, portfolioMin, readinessOf } from '../CreatorSetup/creatorSetup.readiness';
 
@@ -20,6 +21,7 @@ const range = (q: Q, field: string) => {
 };
 const who = { select: { id: true, displayName: true, handle: true } };
 const bookingWho = { client: who, creator: { select: { id: true, user: who } } };
+const checkInMaxAttempts = async () => Number(await getBusinessRule<number>('CHECKIN_MAX_ATTEMPTS').catch(() => 3));
 const paged = async <T>(p: Page, rows: Promise<T[]>, total: Promise<number>) => ({
   rows: await rows,
   total: await total,
@@ -108,7 +110,9 @@ export const AdminService = {
         orderBy: [{ user: { creatorAccessRedemption: { code: { kind: 'asc' } } } }, { updatedAt: 'asc' }],
         include: { user: { select: { id: true, email: true, handle: true, displayName: true, avatarUrl: true, idStatus: true, blueCheck: true,
           idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 },
-          creatorAccessRedemption: { select: { code: { select: { kind: true, agencyName: true } } } } } }, portfolio: true } }),
+          creatorAccessRedemption: { select: { code: { select: { kind: true, agencyName: true } } } } } }, portfolio: { orderBy: { sort: 'asc' } },
+          // Prices for the review panel.
+          offers: { where: { active: true }, orderBy: { priceCents: 'asc' }, select: { id: true, title: true, mode: true, durationMin: true, priceCents: true, currency: true } } } }),
       prisma.creatorProfile.count({ where }),
     ]);
     const min = await portfolioMin();
@@ -203,10 +207,26 @@ export const AdminService = {
       onTheWayAt: onTheWay?.at ?? null,
       startedAt: b.startedAt,
       codeAttempts: b.codeAttempts,
-      maxAttempts: Number(await getBusinessRule<number>('CHECKIN_MAX_ATTEMPTS').catch(() => 3)),
+      maxAttempts: await checkInMaxAttempts(),
       lockedAt: b.checkInLockedAt,
     };
     return { ...b, checkIn };
+  },
+
+  /** Clears a check-in lock so the creator can try the same code again. Only while the session can still start. */
+  async unlockCheckIn(adminId: string, id: string) {
+    const b = await prisma.booking.findUnique({ where: { id }, select: { status: true, codeAttempts: true, checkInLockedAt: true } });
+    if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
+    if (!TRANSITIONS[b.status].includes('STARTED')) throw new AppError(httpStatus.CONFLICT, 'This session can no longer be checked in');
+    if (!b.checkInLockedAt && b.codeAttempts < (await checkInMaxAttempts())) throw new AppError(httpStatus.CONFLICT, 'Check-in is not locked');
+    return withAudit(adminId, 'CHECKIN_UNLOCK', `booking:${id}`, { codeAttempts: b.codeAttempts, lockedAt: b.checkInLockedAt }, async (tx) => {
+      const done = await tx.booking.updateMany({
+        where: { id, status: b.status, codeAttempts: b.codeAttempts, checkInLockedAt: b.checkInLockedAt },
+        data: { codeAttempts: 0, checkInLockedAt: null },
+      });
+      if (done.count !== 1) throw new AppError(httpStatus.CONFLICT, 'Booking changed, try again');
+      return { id, codeAttempts: 0, lockedAt: null };
+    });
   },
 
   listDisputes(p: Page) {

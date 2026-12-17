@@ -8,9 +8,20 @@ export interface ConnectAccountState {
   detailsSubmitted: boolean;
 }
 
+/** A saved card, safe to show the owner. Never the full card number or fingerprint. */
+export interface SavedCard {
+  id: string;
+  brand: string;
+  last4: string;
+  expMonth: number;
+  expYear: number;
+}
+
 export interface PaymentProvider {
   createPaymentIntent(input: {
     bookingId: string;
+    /** Stripe customer, so the payment sheet can show saved cards and offer to save this one. */
+    customerId?: string;
     amountCents: number;
     currency: string;
     idempotencyKey: string;
@@ -20,7 +31,7 @@ export interface PaymentProvider {
     metadata?: Record<string, string>;
   }): Promise<{ id: string; clientSecret: string | null }>;
   /** Read an intent's client secret again (client retries the payment sheet). */
-  getClientSecret(paymentIntentId: string): Promise<{ clientSecret: string | null; status: string }>;
+  getClientSecret(paymentIntentId: string): Promise<{ clientSecret: string | null; status: string; customerId?: string | null }>;
   capture(paymentIntentId: string, idempotencyKey: string): Promise<void>;
   cancel(paymentIntentId: string, idempotencyKey: string): Promise<void>;
   refund(input: { paymentIntentId: string; amountCents: number; idempotencyKey: string }): Promise<{ id: string }>;
@@ -35,6 +46,14 @@ export interface PaymentProvider {
   onboardingLink(accountId: string): Promise<string>;
   /** Read a Connect account's capability flags (fallback when account.updated is missed). */
   retrieveAccount(accountId: string): Promise<ConnectAccountState>;
+  /** T-060 saved cards. Metadata holds only the user id (no email or name). */
+  createCustomer(input: { userId: string }): Promise<{ id: string }>;
+  /** Short-lived key the mobile payment sheet uses to read and save this customer's cards. */
+  createEphemeralKey(customerId: string): Promise<{ secret: string }>;
+  listCards(customerId: string): Promise<SavedCard[]>;
+  /** Detaches only when the card belongs to this customer. False when it does not or does not exist. */
+  detachCard(customerId: string, paymentMethodId: string): Promise<boolean>;
+  deleteCustomer(customerId: string): Promise<void>;
   /** Verify the Stripe-Signature header and parse the event. Throws on a bad signature. */
   constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event;
 }
@@ -72,6 +91,7 @@ export class StripeProvider implements PaymentProvider {
 
   async createPaymentIntent(input: {
     bookingId: string;
+    customerId?: string;
     amountCents: number;
     currency: string;
     idempotencyKey: string;
@@ -86,6 +106,8 @@ export class StripeProvider implements PaymentProvider {
         transfer_group: input.bookingId,
         metadata: { ...input.metadata, bookingId: input.bookingId },
         automatic_payment_methods: { enabled: true },
+        // No setup_future_usage: the payment sheet's "save card" box decides.
+        ...(input.customerId ? { customer: input.customerId } : {}),
       },
       { idempotencyKey: input.idempotencyKey },
     );
@@ -94,7 +116,8 @@ export class StripeProvider implements PaymentProvider {
 
   async getClientSecret(paymentIntentId: string) {
     const pi = await this.stripe.paymentIntents.retrieve(paymentIntentId, {}, READ_REQUEST);
-    return { clientSecret: pi.client_secret, status: pi.status };
+    const customerId = typeof pi.customer === 'string' ? pi.customer : (pi.customer?.id ?? null);
+    return { clientSecret: pi.client_secret, status: pi.status, customerId };
   }
 
   async capture(paymentIntentId: string, idempotencyKey: string) {
@@ -152,6 +175,52 @@ export class StripeProvider implements PaymentProvider {
       payoutsEnabled: !!a.payouts_enabled,
       detailsSubmitted: !!a.details_submitted,
     };
+  }
+
+  async createCustomer(input: { userId: string }) {
+    const c = await this.stripe.customers.create(
+      { metadata: { userId: input.userId } },
+      { idempotencyKey: `cus:${input.userId}`, ...READ_REQUEST },
+    );
+    return { id: c.id };
+  }
+
+  async createEphemeralKey(customerId: string) {
+    // The key must name an API version; the one this SDK is pinned to.
+    const k = await this.stripe.ephemeralKeys.create({ customer: customerId }, { apiVersion: Stripe.API_VERSION, ...READ_REQUEST });
+    if (!k.secret) throw new Error('Stripe returned an ephemeral key without a secret');
+    return { secret: k.secret };
+  }
+
+  async listCards(customerId: string): Promise<SavedCard[]> {
+    const list = await this.stripe.customers.listPaymentMethods(customerId, { type: 'card', limit: 100 }, READ_REQUEST);
+    return list.data
+      .filter((pm) => pm.card)
+      .map((pm) => ({
+        id: pm.id,
+        brand: pm.card!.brand,
+        last4: pm.card!.last4,
+        expMonth: pm.card!.exp_month,
+        expYear: pm.card!.exp_year,
+      }));
+  }
+
+  async detachCard(customerId: string, paymentMethodId: string) {
+    let pm: Stripe.PaymentMethod;
+    try {
+      pm = await this.stripe.paymentMethods.retrieve(paymentMethodId, {}, READ_REQUEST);
+    } catch (err) {
+      if ((err as { code?: unknown }).code === 'resource_missing') return false;
+      throw err;
+    }
+    const owner = typeof pm.customer === 'string' ? pm.customer : (pm.customer?.id ?? null);
+    if (owner !== customerId) return false;
+    await this.stripe.paymentMethods.detach(paymentMethodId, {}, READ_REQUEST);
+    return true;
+  }
+
+  async deleteCustomer(customerId: string) {
+    await this.stripe.customers.del(customerId, {}, READ_REQUEST);
   }
 
   constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event {

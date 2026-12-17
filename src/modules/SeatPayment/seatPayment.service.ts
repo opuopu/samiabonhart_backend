@@ -7,6 +7,7 @@ import { notify } from '../../lib/notify';
 import { prisma } from '../../lib/prisma';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { writeLedger } from '../Payment/payment.ledger';
+import { getOrCreateCustomer, NO_SHEET_CUSTOMER, sheetCustomer, sheetCustomerForIntent } from '../Payment/payment.customer';
 import { getPaymentProvider, isPaymentConfigured } from '../Payment/payment.provider';
 import { tellHostOfRsvp } from '../Meetup/meetup.notify';
 import { seatRule } from './seatPayment.rules';
@@ -68,8 +69,11 @@ export async function openSeatPayment(
 ) {
   assertCardPayments();
   const provider = getPaymentProvider();
+  // Customer and sheet key first, so a failure here leaves no intent behind (T-060).
+  const sheet = await sheetCustomer(provider, await getOrCreateCustomer(provider, userId));
   const pi = await provider.createPaymentIntent({
     bookingId: `${kind}:${eventId}`,
+    customerId: sheet.customerId ?? undefined,
     amountCents,
     currency: CURRENCY,
     idempotencyKey: `${kind}:${eventId}:${userId}:pi:${randomUUID()}`,
@@ -85,16 +89,18 @@ export async function openSeatPayment(
     await provider.cancel(pi.id, `${seatKey(kind, eventId, pi.id)}:void`).catch(() => undefined);
     throw err;
   }
-  return { clientSecret: pi.clientSecret, amountCents };
+  return { clientSecret: pi.clientSecret, ...sheet, amountCents };
 }
 
 /** Member reopens the payment sheet for a seat that is still unpaid. */
-export async function resumeSeatPayment(paymentIntentId: string) {
+export async function resumeSeatPayment(paymentIntentId: string, userId: string) {
   assertCardPayments();
-  const pi = await getPaymentProvider().getClientSecret(paymentIntentId);
+  const provider = getPaymentProvider();
+  const pi = await provider.getClientSecret(paymentIntentId);
   // Card already held (webhook on its way) or intent gone: nothing to pay into.
-  if (['requires_capture', 'succeeded', 'processing', 'canceled'].includes(pi.status)) return { clientSecret: null };
-  return { clientSecret: pi.clientSecret };
+  if (['requires_capture', 'succeeded', 'processing', 'canceled'].includes(pi.status)) return { clientSecret: null, ...NO_SHEET_CUSTOMER };
+  if (!pi.clientSecret) return { clientSecret: null, ...NO_SHEET_CUSTOMER };
+  return { clientSecret: pi.clientSecret, ...(await sheetCustomerForIntent(provider, userId, pi.customerId)) };
 }
 
 /**

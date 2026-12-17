@@ -171,7 +171,9 @@ describe('GET /bookings/:id/payment-secret', () => {
     const { booking } = await book();
     await expect(S.getPaymentSecret(CREATOR, booking.id)).rejects.toMatchObject({ statusCode: 403 });
     await expect(S.getPaymentSecret('someone-else', booking.id)).rejects.toMatchObject({ statusCode: 403 });
-    expect(await S.getPaymentSecret(CLIENT, booking.id)).toEqual({ clientSecret: `secret_pi_${booking.id}`, cardCents: 6000 });
+    const secret = await S.getPaymentSecret(CLIENT, booking.id);
+    expect(secret).toMatchObject({ clientSecret: `secret_pi_${booking.id}`, cardCents: 6000 });
+    expect(Object.keys(secret).sort()).toEqual(['cardCents', 'clientSecret', 'customerEphemeralKeySecret', 'customerId']);
   });
 
   it('only while the hold is pending', async () => {

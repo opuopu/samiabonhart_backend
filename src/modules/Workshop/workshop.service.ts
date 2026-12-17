@@ -167,8 +167,8 @@ export async function enrol(userId: string, workshopId: string, now = new Date()
   if (first.done && !first.already) return { enrolled: true, paymentPending: false, clientSecret: null, amountCents: 0 };
   if (first.done && first.already) {
     if (first.already.paymentStatus === 'PENDING' && first.already.paymentIntentId) {
-      const { clientSecret } = await resumeSeatPayment(first.already.paymentIntentId);
-      return { enrolled: false, paymentPending: true, clientSecret, amountCents: first.already.amountCents };
+      const sheet = await resumeSeatPayment(first.already.paymentIntentId, userId);
+      return { enrolled: false, paymentPending: true, ...sheet, amountCents: first.already.amountCents };
     }
     return { enrolled: true, paymentPending: false, clientSecret: null, amountCents: first.already.amountCents };
   }
@@ -184,7 +184,7 @@ export async function enrol(userId: string, workshopId: string, now = new Date()
     await tx.workshopEnrolment.deleteMany({ where: { workshopId, userId, paymentStatus: 'REFUNDED' } });
     await tx.workshopEnrolment.create({ data: { workshopId, userId, amountCents: first.price, paymentIntentId, paymentStatus: 'PENDING' } });
   });
-  return { enrolled: false, paymentPending: true, clientSecret: pay.clientSecret, amountCents: pay.amountCents };
+  return { enrolled: false, paymentPending: true, clientSecret: pay.clientSecret, customerId: pay.customerId, customerEphemeralKeySecret: pay.customerEphemeralKeySecret, amountCents: pay.amountCents };
 }
 
 /** Leave. Free: enrolment removed. Paid: refund by the member rules (full if early enough). */

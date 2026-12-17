@@ -176,6 +176,9 @@ export function makeProvider(): PaymentProvider & {
   piStatus: string;
   account: { chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean };
   failRetrieveAccount: boolean;
+  /** Saved cards per Stripe customer (T-060). */
+  cards: Record<string, { id: string; brand: string; last4: string; expMonth: number; expYear: number; fingerprint?: string }[]>;
+  piCustomer: string | null;
 } {
   const calls: { name: string; args: any }[] = [];
   const p = {
@@ -187,10 +190,35 @@ export function makeProvider(): PaymentProvider & {
     piStatus: 'requires_payment_method',
     account: { chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false },
     failRetrieveAccount: false,
+    cards: {} as Record<string, { id: string; brand: string; last4: string; expMonth: number; expYear: number; fingerprint?: string }[]>,
+    piCustomer: null as string | null,
     async getClientSecret(id: string) {
       calls.push({ name: 'getClientSecret', args: { id } });
       if (p.failStatus) throw new Error('stripe unavailable');
-      return { clientSecret: `secret_${id}`, status: p.piStatus };
+      return { clientSecret: `secret_${id}`, status: p.piStatus, customerId: p.piCustomer };
+    },
+    async createCustomer(args: { userId: string }) {
+      calls.push({ name: 'createCustomer', args });
+      return { id: `cus_${args.userId}` };
+    },
+    async createEphemeralKey(customerId: string) {
+      calls.push({ name: 'createEphemeralKey', args: { customerId } });
+      return { secret: `ek_${customerId}` };
+    },
+    async listCards(customerId: string) {
+      calls.push({ name: 'listCards', args: { customerId } });
+      return (p.cards[customerId] ?? []) as any;
+    },
+    async detachCard(customerId: string, paymentMethodId: string) {
+      calls.push({ name: 'detachCard', args: { customerId, paymentMethodId } });
+      const list = p.cards[customerId] ?? [];
+      const i = list.findIndex((c) => c.id === paymentMethodId);
+      if (i < 0) return false;
+      list.splice(i, 1);
+      return true;
+    },
+    async deleteCustomer(customerId: string) {
+      calls.push({ name: 'deleteCustomer', args: { customerId } });
     },
     async createPaymentIntent(args: any) {
       calls.push({ name: 'createPaymentIntent', args });

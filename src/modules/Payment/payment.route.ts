@@ -21,6 +21,9 @@ router.get('/earnings', creator, C.earnings);
 router.get('/payouts', creator, C.payouts);
 // PAY-07 pay the tip set on the client's review.
 router.post('/tips', anyUser, idempotency, validateRequest(tipSchema), C.tip);
+// T-060 saved cards (the payment sheet saves them; here the client lists and removes them).
+router.get('/methods', anyUser, C.methods);
+router.delete('/methods/:id', anyUser, C.removeMethod);
 // Stripe calls this. No auth: the Stripe-Signature header is checked against the raw body.
 router.post('/webhook', C.webhook);
 

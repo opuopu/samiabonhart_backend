@@ -11,6 +11,7 @@ import { prisma } from '../../lib/prisma';
 import { isAvailableNow, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
 import { checkPromo, claimPromo, creditBalance, grantCredit, spendCredit, TCheckedPromo } from '../Credit/credit.service';
 import { settlementEntries, TLedgerInput, writeLedger } from '../Payment/payment.ledger';
+import { getOrCreateCustomer, NO_SHEET_CUSTOMER, sheetCustomer, sheetCustomerForIntent } from '../Payment/payment.customer';
 import { getPaymentProvider, isDefiniteRejection, isPaymentConfigured } from '../Payment/payment.provider';
 import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
@@ -443,8 +444,16 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
 
   const id = randomUUID();
   const provider = cardCents > 0 ? getPaymentProvider() : null;
+  // Customer and sheet key come first, so a failure here leaves no intent behind (T-060).
+  const sheet = provider ? await sheetCustomer(provider, await getOrCreateCustomer(provider, clientId)) : NO_SHEET_CUSTOMER;
   const pi = provider
-    ? await provider.createPaymentIntent({ bookingId: id, amountCents: cardCents, currency: offer.currency, idempotencyKey: `${id}:pi` })
+    ? await provider.createPaymentIntent({
+        bookingId: id,
+        customerId: sheet.customerId ?? undefined,
+        amountCents: cardCents,
+        currency: offer.currency,
+        idempotencyKey: `${id}:pi`,
+      })
     : null;
   // No booking row exists yet and the client never got the secret, so there is no money on this intent.
   const dropIntent = async () => {
@@ -510,6 +519,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
     return {
       booking: { ...viewFor(booking, 'client'), paymentPending: cardCents > 0, cardCents },
       clientSecret: pi?.clientSecret ?? null,
+      ...(pi ? sheet : NO_SHEET_CUSTOMER),
       cardCents,
       creditCents,
     };
@@ -526,12 +536,14 @@ export async function getPaymentSecret(clientId: string, bookingId: string) {
   const noHold = () => new AppError(httpStatus.CONFLICT, 'No card payment is waiting for this booking');
   if (!l.b.paymentIntentId || (await pendingHoldIds([l.b])).size === 0) throw noHold();
   if (!isPaymentConfigured()) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
-  const pi = await getPaymentProvider().getClientSecret(l.b.paymentIntentId);
+  const provider = getPaymentProvider();
+  const pi = await provider.getClientSecret(l.b.paymentIntentId);
   // requires_capture: card already held, the webhook is on its way. canceled: nothing to pay into.
   if (pi.status === 'requires_capture' || pi.status === 'canceled' || pi.status === 'succeeded') throw noHold();
   if (!pi.clientSecret) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
   const paid = await paidOf(prisma, bookingId);
-  return { clientSecret: pi.clientSecret, cardCents: l.b.priceCents - paid.creditCents };
+  const sheet = await sheetCustomerForIntent(provider, clientId, pi.customerId);
+  return { clientSecret: pi.clientSecret, ...sheet, cardCents: l.b.priceCents - paid.creditCents };
 }
 
 export async function quoteClientCancel(clientId: string, bookingId: string, now = new Date()) {

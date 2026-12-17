@@ -7,6 +7,7 @@ import { notify } from '../../lib/notify';
 import { prisma } from '../../lib/prisma';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { rule } from '../Booking/booking.rules';
+import { getOrCreateCustomer, sheetCustomer } from './payment.customer';
 import { writeLedger } from './payment.ledger';
 import { getPaymentProvider, isPaymentConfigured } from './payment.provider';
 
@@ -50,8 +51,11 @@ export async function startTipPayment(clientId: string, bookingId: string) {
   if (paid) throw codedError(httpStatus.CONFLICT, 'This tip is already paid', 'TIP_ALREADY_PAID');
   if (!isPaymentConfigured()) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
 
-  const pi = await getPaymentProvider().createPaymentIntent({
+  const provider = getPaymentProvider();
+  const sheet = await sheetCustomer(provider, await getOrCreateCustomer(provider, clientId));
+  const pi = await provider.createPaymentIntent({
     bookingId,
+    customerId: sheet.customerId ?? undefined,
     amountCents: review.tipCents,
     currency: booking.currency,
     // The amount is part of the key, so a changed tip can never reuse an intent for another amount.
@@ -59,7 +63,7 @@ export async function startTipPayment(clientId: string, bookingId: string) {
     captureMethod: 'automatic',
     metadata: { kind: 'tip', clientId },
   });
-  return { clientSecret: pi.clientSecret, amountCents: review.tipCents, currency: booking.currency };
+  return { clientSecret: pi.clientSecret, ...sheet, amountCents: review.tipCents, currency: booking.currency };
 }
 
 /** Webhook: a tip intent succeeded. Writes the ledger once and tells the creator. */

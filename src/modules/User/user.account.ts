@@ -6,6 +6,7 @@ import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { assertCanLeave, leftColumns, removeCreatorPerks } from '../CreatorProfile/creatorProfile.leave';
+import { deleteStripeCustomer } from '../Payment/payment.customer';
 import { deleteUserObjects } from '../Upload/upload.service';
 import { DELETE_ACCOUNT_CODES as CODES, OPEN_BOOKING_STATUSES, RECENT_SIGNIN_MINUTES } from './user.constant';
 
@@ -87,6 +88,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
         notificationPrefs: {},
         privateBrowsing: false,
         publicProfile: false,
+        stripeCustomerId: null,
         deletedAt: now,
       },
     });
@@ -129,6 +131,8 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
   // Reason is kept in the log for product feedback only.
   logger.info({ reason: input.reason?.slice(0, 200) ?? null }, 'account deleted');
   await removeUserMedia(userId);
+  // Saved cards go with the account (T-060). Money records keep only the payment intent ids.
+  await deleteStripeCustomer(userId, user.stripeCustomerId);
   return { deleted: true, hasActiveSubscription };
 }
 

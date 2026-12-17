@@ -7,6 +7,7 @@ import { prisma } from '../../lib/prisma';
 import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
+import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
 import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
 import { tell } from '../../lib/tell';
 import { TRANSITIONS } from '../Booking/booking.constant';
@@ -326,6 +327,7 @@ export const AdminService = {
   // ----- business rules -----
   listRules: () => prisma.businessRule.findMany({ orderBy: { key: 'asc' } }),
   async setRule(adminId: string, key: string, value: unknown, note?: string) {
+    if (isEarningsGoalRule(key)) await assertEarningsGoalRule(key, value);
     const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note }, (tx) =>
       tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note }, update: { value: value as never, ...(note !== undefined ? { note } : {}) } }));
     clearBusinessRuleCache();

@@ -81,7 +81,7 @@ const flush = async () => {
 };
 
 const booking = {
-  id: 'b1', status: 'ACCEPTED', clientId: CLIENT, offer: { title: 'Reel' },
+  id: 'b1', status: 'ACCEPTED', clientId: CLIENT, offerTitle: 'Reel',
   client: { id: CLIENT, displayName: 'Cli', handle: 'cli', avatarUrl: null, creator: null },
   creator: { userId: CREATOR, user: { id: CREATOR, displayName: 'Cre', handle: 'cre', avatarUrl: null, creator: null } },
 };

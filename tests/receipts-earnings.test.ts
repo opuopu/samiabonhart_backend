@@ -80,7 +80,7 @@ describe('receipts from the ledger (PAY-08)', () => {
   });
 
   it('only the two parties can read a receipt', async () => {
-    db.booking.findUnique.mockResolvedValue({ ...booking, ledger: ledger(), offer: { title: 'Reels' }, client: { displayName: 'Sam', handle: 'sam' }, creator: { displayName: 'Maya', userId: 'creator' } });
+    db.booking.findUnique.mockResolvedValue({ ...booking, ledger: ledger(), offerTitle: 'Reels', client: { displayName: 'Sam', handle: 'sam' }, creator: { displayName: 'Maya', userId: 'creator' } });
     expect((await getReceipt('client', 'b1')).role).toBe('client');
     expect((await getReceipt('creator', 'b1')).role).toBe('creator');
     await expect(getReceipt('stranger', 'b1')).rejects.toMatchObject({ statusCode: 404 });
@@ -172,7 +172,7 @@ describe('earnings by week (CRTR-08)', () => {
   it('payout history lists transfers and bank payouts; 404 without a creator profile', async () => {
     db.creatorProfile.findUnique.mockResolvedValueOnce({ id: 'c1' });
     db.ledgerEntry.findMany
-      .mockResolvedValueOnce([{ ...line('TRANSFER', 1000, { idempotencyKey: 'b1:tip:transfer' }), bookingId: 'b1', booking: { id: 'b1', startsAt: booking.startsAt, offer: { title: 'Reels' } } }])
+      .mockResolvedValueOnce([{ ...line('TRANSFER', 1000, { idempotencyKey: 'b1:tip:transfer' }), bookingId: 'b1', booking: { id: 'b1', startsAt: booking.startsAt, offerTitle: 'Reels' } }])
       .mockResolvedValueOnce([line('PAYOUT', 5000)]);
     db.ledgerEntry.count.mockResolvedValue(1);
     const p = await getPayouts('creator', { page: 1, limit: 20, skip: 0 });

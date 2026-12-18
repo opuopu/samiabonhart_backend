@@ -103,6 +103,29 @@ enum WhereKind {
   VIDEO_CALL
 }
 
+/// STANDARD: the creator's normal sessions. CUSTOM: made by the creator. CHAT: private copy behind a
+/// chat offer, never in any list (ADR-0020).
+enum OfferKind {
+  STANDARD
+  CUSTOM
+  CHAT
+}
+
+/// VIDEO and AUDIO are remote and need Plus on both sides (ADR-0020).
+enum OfferFormat {
+  IN_PERSON
+  VIDEO
+  AUDIO
+}
+
+enum ChatOfferStatus {
+  OPEN
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  CANCELLED
+}
+
 enum BookingStatus {
   REQUESTED
   ACCEPTED
@@ -331,6 +354,7 @@ model User {
   reviewsWritten          Review[]                 @relation("ReviewAuthor")
   reviewsReceived         Review[]                 @relation("ReviewSubject")
   conversations           Conversation[]           @relation("ConversationClient")
+  chatOffers              ChatOffer[]
   inspiration             InspirationItem[]
   rescheduleRequests      RescheduleRequest[]
   violations              Violation[]
@@ -393,6 +417,7 @@ model CreatorProfile {
   bookings      Booking[]
   favorited     Favorite[]
   conversations Conversation[]
+  chatOffers    ChatOffer[]
 
   @@index([status, idStatus])
   @@map("creator_profiles")
@@ -476,19 +501,27 @@ model RefreshToken {
 // ==================== CREATOR ====================
 
 model Offer {
-  id          String         @id @default(uuid())
-  creatorId   String
-  creator     CreatorProfile @relation(fields: [creatorId], references: [id])
-  title       String
-  mode        Mode
-  goals       Goal[]
-  durationMin Int
-  priceCents  Int
-  currency    String         @default("usd")
-  active      Boolean        @default(true)
-  createdAt   DateTime       @default(now())
+  id           String         @id @default(uuid())
+  creatorId    String
+  creator      CreatorProfile @relation(fields: [creatorId], references: [id])
+  kind         OfferKind      @default(STANDARD)
+  title        String
+  description  String?
+  format       OfferFormat    @default(IN_PERSON)
+  /// Null for CUSTOM and CHAT offers.
+  mode         Mode?
+  goals        Goal[]
+  durationMin  Int
+  priceCents   Int
+  currency     String         @default("usd")
+  active       Boolean        @default(true)
+  /// Hidden by an admin: nobody else can see or book it until it is shown again.
+  hiddenAt     DateTime?
+  hiddenReason String?
+  createdAt    DateTime       @default(now())
 
-  bookings Booking[]
+  bookings   Booking[]
+  chatOffers ChatOffer[]
 
   @@index([creatorId])
   @@map("offers")
@@ -517,6 +550,13 @@ model Booking {
   creator          CreatorProfile @relation(fields: [creatorId], references: [id])
   offerId          String
   offer            Offer          @relation(fields: [offerId], references: [id])
+  /// Copy of the offer at booking time, so editing the offer never changes a booking (ADR-0020).
+  offerTitle       String
+  durationMin      Int
+  format           OfferFormat    @default(IN_PERSON)
+  /// Set when the booking pays for a chat offer. Until acceptedAt is set it is only a payment in progress (ADR-0020).
+  chatOfferId      String?
+  chatOffer        ChatOffer?     @relation("ChatOfferPayment", fields: [chatOfferId], references: [id])
   status           BookingStatus  @default(REQUESTED)
   kind             BookingKind    @default(SCHEDULED)
   groupId          String?
@@ -566,11 +606,14 @@ model Booking {
   reports       Report[]
   conversations Conversation[]
   reschedules   RescheduleRequest[]
+  chatOffers    ChatOffer[]         @relation("ChatOfferThread")
+  fromChatOffer ChatOffer?          @relation("ChatOfferAccepted")
 
   @@index([status])
   @@index([clientId])
   @@index([creatorId])
   @@index([groupId])
+  @@index([chatOfferId])
   @@index([voidPending])
   @@map("bookings")
 }
@@ -708,11 +751,51 @@ model Conversation {
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
 
-  messages Message[]
+  messages   Message[]
+  chatOffers ChatOffer[]
 
   @@unique([clientId, creatorId])
   @@index([creatorId])
   @@map("conversations")
+}
+
+/// An offer a creator sends inside a chat (ADR-0020). DB check: exactly one of conversationId and bookingId is set.
+/// Partial unique indexes (migration 0015): one OPEN offer per chat, one open payment per offer.
+/// Its private Offer row (kind CHAT) has the same id.
+model ChatOffer {
+  id                String          @id @default(uuid())
+  conversationId    String?
+  conversation      Conversation?   @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  /// The booking thread it was sent in, not the booking it creates.
+  bookingId         String?
+  booking           Booking?        @relation("ChatOfferThread", fields: [bookingId], references: [id], onDelete: Restrict)
+  creatorId         String
+  creator           CreatorProfile  @relation(fields: [creatorId], references: [id])
+  clientId          String
+  client            User            @relation(fields: [clientId], references: [id])
+  sourceOfferId     String?
+  sourceOffer       Offer?          @relation(fields: [sourceOfferId], references: [id])
+  title             String
+  details           String
+  durationMin       Int
+  format            OfferFormat
+  priceCents        Int
+  startsAt          DateTime
+  expiresAt         DateTime
+  status            ChatOfferStatus @default(OPEN)
+  acceptedBookingId String?         @unique
+  acceptedBooking   Booking?        @relation("ChatOfferAccepted", fields: [acceptedBookingId], references: [id])
+  /// Payments started for this offer. At most one is open at a time.
+  payments          Booking[]       @relation("ChatOfferPayment")
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([conversationId, status])
+  @@index([bookingId, status])
+  @@index([creatorId])
+  @@index([clientId])
+  @@index([status, expiresAt])
+  @@map("chat_offers")
 }
 
 /// A message belongs to a booking thread or a pre-booking conversation (DB check: at least one is set).
@@ -768,23 +851,27 @@ model Notification {
 
 /// One review per side per booking: client reviews creator, creator reviews client.
 model Review {
-  id        String   @id @default(uuid())
-  bookingId String
-  booking   Booking  @relation(fields: [bookingId], references: [id])
-  authorId  String
-  author    User     @relation("ReviewAuthor", fields: [authorId], references: [id])
-  subjectId String
-  subject   User     @relation("ReviewSubject", fields: [subjectId], references: [id])
-  rating    Int
-  chips     String[]
-  text      String?
-  tipCents  Int      @default(0)
-  reply     String?
-  createdAt DateTime @default(now())
+  id                 String    @id @default(uuid())
+  bookingId          String
+  booking            Booking   @relation(fields: [bookingId], references: [id])
+  authorId           String
+  author             User      @relation("ReviewAuthor", fields: [authorId], references: [id])
+  subjectId          String
+  subject            User      @relation("ReviewSubject", fields: [subjectId], references: [id])
+  rating             Int
+  chips              String[]
+  text               String?
+  tipCents           Int       @default(0)
+  /// Card payment started for the tip, so it can be checked with Stripe.
+  tipPaymentIntentId String?
+  tipStartedAt       DateTime?
+  reply              String?
+  createdAt          DateTime  @default(now())
 
   reports Report[]
 
   @@unique([bookingId, authorId])
+  @@index([tipStartedAt])
   @@index([subjectId])
   @@map("reviews")
 }

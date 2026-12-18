@@ -3,6 +3,7 @@ import auth from '../../middlewares/auth';
 import { idempotency as idem } from '../../middlewares/idempotency';
 import requireVerifiedCreator from '../../middlewares/requireVerifiedCreator';
 import validateRequest from '../../middlewares/validateRequest';
+import { ConfirmPayment } from '../Payment/payment.confirm.route';
 import { USER_ROLE } from '../User/user.utils';
 import { BookingController as C } from './booking.controller';
 import { RescheduleController as R, RescheduleValidation as RV } from './booking.reschedule';
@@ -23,6 +24,8 @@ router.get('/shared/:token', Sh.getPublic);
 router.get('/response-window', anyUser, C.responseWindow);
 router.get('/:id', anyUser, C.get);
 router.get('/:id/payment-secret', anyUser, C.paymentSecret);
+// After the payment sheet: the server checks the payment with Stripe, so a late webhook does not matter.
+router.post('/:id/confirm-payment', anyUser, ...ConfirmPayment.booking);
 router.get('/:id/cancel-quote', anyUser, C.cancelQuote);
 router.post('/:id/cancel', anyUser, idem, C.cancel);
 router.post('/:id/no-show', anyUser, idem, C.noShow);

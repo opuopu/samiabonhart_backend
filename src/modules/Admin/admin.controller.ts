@@ -3,6 +3,7 @@ import httpStatus from 'http-status';
 import { pageMeta, parsePage } from '../../lib/pagination';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
+import { AdminOffers } from './admin.offers';
 import { AdminService } from './admin.service';
 
 const adminId = (res: Response): string => res.locals.adminId;
@@ -40,6 +41,10 @@ export const AdminController = {
   listMeetups: list('Meetups', (p, q) => AdminService.listMeetups(p, q)),
   listWorkshops: list('Workshops', (p, q) => AdminService.listWorkshops(p, q)),
   setMeetupApproval: act('Meetup updated', (req, res) => AdminService.setMeetupApproval(adminId(res), req.params.id, req.body.approved)),
+  listOffers: list('Offers', (p, q) => AdminOffers.list(p, q)),
+  hideOffer: act('Offer hidden', (req, res) => AdminOffers.hide(adminId(res), req.params.id, req.body.reason)),
+  unhideOffer: act('Offer shown again', (req, res) => AdminOffers.unhide(adminId(res), req.params.id)),
+  removeOffer: act('Offer removed', (req, res) => AdminOffers.remove(adminId(res), req.params.id)),
   listPayouts: list('Payouts', (p, q) => AdminService.listPayouts(p, q)),
   listPromos: list('Promo codes', (p) => AdminService.listPromos(p)),
   createPromo: act('Promo created', (req, res) => AdminService.createPromo(adminId(res), req.body), httpStatus.CREATED),

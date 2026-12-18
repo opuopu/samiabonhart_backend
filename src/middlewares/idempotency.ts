@@ -16,8 +16,8 @@ const DEFAULT_TTL_HOURS = 24;
 const PENDING = 0;
 const METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
 const KEY_RE = /^[A-Za-z0-9_:.-]{8,128}$/;
-/** Not saved, so the same key may be retried: auth, conflicts, rate limits and server errors. */
-const RETRYABLE = new Set([401, 403, 409, 423, 429]);
+/** Not saved, so the same key may be retried: auth, Plus needed, conflicts, rate limits and server errors. */
+const RETRYABLE = new Set([401, 402, 403, 409, 423, 429]);
 
 export async function idempotencyTtlHours(): Promise<number> {
   try {

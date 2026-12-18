@@ -113,7 +113,7 @@ export const AdminService = {
           idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 },
           creatorAccessRedemption: { select: { code: { select: { kind: true, agencyName: true } } } } } }, portfolio: { orderBy: { sort: 'asc' } },
           // Prices for the review panel.
-          offers: { where: { active: true }, orderBy: { priceCents: 'asc' }, select: { id: true, title: true, mode: true, durationMin: true, priceCents: true, currency: true } } } }),
+          offers: { where: { active: true, kind: { not: 'CHAT' } }, orderBy: { priceCents: 'asc' }, select: { id: true, title: true, mode: true, durationMin: true, priceCents: true, currency: true } } } }),
       prisma.creatorProfile.count({ where }),
     ]);
     const min = await portfolioMin();
@@ -328,6 +328,7 @@ export const AdminService = {
   listRules: () => prisma.businessRule.findMany({ orderBy: { key: 'asc' } }),
   async setRule(adminId: string, key: string, value: unknown, note?: string) {
     if (isEarningsGoalRule(key)) await assertEarningsGoalRule(key, value);
+    if (key === 'REMOTE_SESSIONS_ENABLED' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Remote sessions must be true or false');
     const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note }, (tx) =>
       tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note }, update: { value: value as never, ...(note !== undefined ? { note } : {}) } }));
     clearBusinessRuleCache();

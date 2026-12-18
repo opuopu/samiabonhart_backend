@@ -16,7 +16,7 @@ beforeEach(async () => {
   await seed(h.db);
 });
 
-const request = () => S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true } as any);
+const request = () => S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'CREATOR_SPOT', agree: true } as any);
 const setVacation = (d: Date | null) => h.db.creatorProfile.update({ where: { id: 'creator-1' }, data: { vacationUntil: d } });
 
 describe('vacation mode (CRTR-09)', () => {

@@ -103,7 +103,7 @@ describe('reschedule (BOOK-10)', () => {
   it('a requested booking cannot be rescheduled', async () => {
     await seed(h.db);
     const res = await S.requestBooking(CLIENT, {
-      offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true,
+      offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'CREATOR_SPOT', agree: true,
     } as any);
     await expect(R.propose(CLIENT, res.booking.id, inHours(80))).rejects.toMatchObject({ statusCode: 409 });
   });

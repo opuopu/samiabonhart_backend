@@ -4,6 +4,7 @@ import { idempotency } from '../../middlewares/idempotency';
 import requireCreatorAccess from '../../middlewares/requireCreatorAccess';
 import validateRequest from '../../middlewares/validateRequest';
 import { USER_ROLE } from '../User/user.utils';
+import { ConfirmPayment } from './payment.confirm.route';
 import { PaymentController as C } from './payment.controller';
 import { tipSchema } from './payment.validation';
 
@@ -21,6 +22,7 @@ router.get('/earnings', creator, C.earnings);
 router.get('/payouts', creator, C.payouts);
 // PAY-07 pay the tip set on the client's review.
 router.post('/tips', anyUser, idempotency, validateRequest(tipSchema), C.tip);
+router.post('/tips/confirm', anyUser, validateRequest(tipSchema), ...ConfirmPayment.tip);
 // T-060 saved cards (the payment sheet saves them; here the client lists and removes them).
 router.get('/methods', anyUser, C.methods);
 router.delete('/methods/:id', anyUser, C.removeMethod);

@@ -68,6 +68,14 @@ export class FakeStripe implements PaymentProvider {
     return { clientSecret: `${id}_secret`, status: pi.status, customerId: null };
   }
 
+  async getPaymentIntent(id: string) {
+    const pi = this.intent(id);
+    return {
+      id, status: pi.status, amountCents: pi.amount, currency: 'usd', metadata: pi.metadata as Record<string, string>,
+      capturableCents: pi.status === 'requires_capture' ? pi.amount : 0, receivedCents: pi.capturedCents,
+    };
+  }
+
   async createCustomer(input: { userId: string }) {
     return this.once(`cus:${input.userId}`, () => ({ id: next('cus') }));
   }

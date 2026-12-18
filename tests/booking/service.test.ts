@@ -89,7 +89,7 @@ describe('request rules', () => {
     await seed(h.db);
     await expect(book(-1)).rejects.toMatchObject({ statusCode: 400 });
     await expect(
-      S.requestBooking(CREATOR, { offerId: 'offer-1', startsAt: inHours(5).toISOString(), whereKind: 'VIDEO_CALL', agree: true } as any),
+      S.requestBooking(CREATOR, { offerId: 'offer-1', startsAt: inHours(5).toISOString(), whereKind: 'CREATOR_SPOT', agree: true } as any),
     ).rejects.toMatchObject({ statusCode: 400 });
   });
   it('creator view hides the code and the exact place until accepted', async () => {

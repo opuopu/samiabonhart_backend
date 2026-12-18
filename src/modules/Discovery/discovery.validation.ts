@@ -25,9 +25,18 @@ export const creatorsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
   /** Plus only: search with no distance limit (ignored for free users). */
   anywhere: bool.optional(),
+  /** Only creators with an active offer in this format. VIDEO and AUDIO also need the creator to have Plus. */
+  format: z.enum(['IN_PERSON', 'VIDEO', 'AUDIO']).optional(),
 });
 
 export const featuredQuerySchema = creatorsQuerySchema.pick({ lat: true, lng: true, limit: true });
+
+/** GET /creators/remote. No format = video and audio. */
+export const remoteQuerySchema = z.object({
+  format: z.enum(['VIDEO', 'AUDIO']).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+});
+export type RemoteQuery = z.infer<typeof remoteQuerySchema>;
 
 export const searchQuerySchema = creatorsQuerySchema.extend({
   q: z.string().trim().min(1).max(80),

@@ -38,7 +38,7 @@ export async function getThread(bookingId: string, userId: string) {
     where: { id: bookingId },
     select: {
       id: true, status: true, clientId: true,
-      offer: { select: { title: true } },
+      offerTitle: true,
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
     },
@@ -53,7 +53,7 @@ export async function getThread(bookingId: string, userId: string) {
   return { booking, otherId, counterpart: toCounterpart(other) };
 }
 
-async function isBlockedEitherWay(a: string, b: string) {
+export async function isBlockedEitherWay(a: string, b: string) {
   const row = await prisma.block.findFirst({
     where: { OR: [{ blockerId: a, blockedId: b }, { blockerId: b, blockedId: a }] },
     select: { blockerId: true },
@@ -108,7 +108,7 @@ export async function listMessages(
 ) {
   const { booking, counterpart } = await getThread(bookingId, userId);
   const page = await pageMessages({ bookingId }, userId, opts);
-  return { ...page, counterpart, offerTitle: booking.offer.title, status: booking.status };
+  return { ...page, counterpart, offerTitle: booking.offerTitle, status: booking.status };
 }
 
 /** Shared by booking threads and conversations. */
@@ -158,7 +158,7 @@ export async function listInbox(userId: string) {
     },
     select: {
       id: true, status: true, clientId: true,
-      offer: { select: { title: true } },
+      offerTitle: true,
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
       messages: { orderBy: { createdAt: 'desc' }, take: 1 },
@@ -173,7 +173,7 @@ export async function listInbox(userId: string) {
       });
       const other = userId === b.clientId ? b.creator.user : b.client;
       return {
-        kind: 'booking' as const, bookingId: b.id, status: b.status, offerTitle: b.offer.title,
+        kind: 'booking' as const, bookingId: b.id, status: b.status, offerTitle: b.offerTitle,
         counterpart: toCounterpart(other), lastMessage: b.messages[0] ?? null, unread,
       };
     }),

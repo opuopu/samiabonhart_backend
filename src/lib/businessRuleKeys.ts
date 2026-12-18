@@ -2,7 +2,17 @@
 // Unconfirmed numbers are listed in docs/05-delivery/blockers.md.
 export const BUSINESS_RULE_DEFAULTS: Record<string, { value: unknown; note: string }> = {
   PLATFORM_FEE_RATE: { value: 0.1, note: 'Makora fee: 10% of price (creator gets 90%)' },
-  REQUEST_TTL_HOURS: { value: 24, note: 'Hours a creator has to answer a request before it expires' },
+  REQUEST_WINDOW_NOW_MIN: { value: 20, note: 'Minutes a creator has to answer a Now request' },
+  REQUEST_WINDOW_UNDER_6H_MIN: { value: 30, note: 'Minutes to answer when the session starts in under 6 hours' },
+  REQUEST_WINDOW_6_24H_MIN: { value: 120, note: 'Minutes to answer when the session starts in 6 to 24 hours' },
+  REQUEST_WINDOW_1_3D_MIN: { value: 360, note: 'Minutes to answer when the session starts in over 24 hours, up to 3 days' },
+  REQUEST_WINDOW_OVER_3D_MIN: { value: 720, note: 'Minutes to answer when the session starts in over 3 days' },
+  REQUEST_CLOSE_BEFORE_START_MIN: { value: 30, note: 'A scheduled request closes at least this many minutes before the start' },
+  REQUEST_MIN_LEAD_MIN: { value: 60, note: 'Earliest start for a scheduled request (minutes from now)' },
+  REQUEST_ASK_MAX: { value: 3, note: 'Creators a client can ask at once (Now requests only)' },
+  REQUEST_SUGGEST_AFTER_MIN: { value: 8, note: 'Minutes before the app suggests asking another creator' },
+  AVAILABLE_NOW_MAX_MIN: { value: 120, note: 'Minutes before "Available now" turns off by itself' },
+  NOW_IGNORED_LIMIT: { value: 3, note: 'Now requests ignored in a row before "Available now" turns off' },
   FREE_MAX_RADIUS_MI: { value: 30, note: 'Free search radius cap (miles)' },
   PLUS_MAX_RADIUS_MI: { value: 0, note: 'Plus search radius cap (miles); 0 = no limit' },
   RADIUS_CHIPS_FREE_MI: { value: [5, 10, 30], note: 'Free radius chips' },
@@ -41,6 +51,7 @@ BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_HOURS = { value: 48, note: 'Hours after deli
 BUSINESS_RULE_DEFAULTS.PAYOUT_DELAY_HOURS = { value: 24, note: 'Hours after release before the creator transfer is sent' };
 BUSINESS_RULE_DEFAULTS.CHECKIN_MAX_ATTEMPTS = { value: 3, note: 'Wrong check-in code tries before check-in locks' };
 BUSINESS_RULE_DEFAULTS.NO_SHOW_GRACE_MINUTES = { value: 30, note: 'Minutes after start before a client can report a creator no-show' };
+BUSINESS_RULE_DEFAULTS.CLIENT_NO_SHOW_MINUTES = { value: 15, note: 'Minutes after start before a creator can mark a client no-show (Refund Policy: no refund, creator paid in full less the fee)' };
 
 // Added with schema v1.2 (ADR-0010).
 BUSINESS_RULE_DEFAULTS.MIN_APP_VERSION_IOS = { value: '1.0.0', note: 'Oldest iOS app version allowed; older builds must update' };
@@ -95,3 +106,10 @@ BUSINESS_RULE_DEFAULTS.AI_SEARCH_DAILY = { value: 30, note: 'AI smart searches a
 BUSINESS_RULE_DEFAULTS.AI_TRANSLATE_DAILY = { value: 50, note: 'AI message translations a user can ask for per day (cached ones are free)' };
 BUSINESS_RULE_DEFAULTS.AI_SCREEN_PHOTOS = { value: true, note: 'AI checks new avatar and portfolio photos and flags them for admin review (never hides)' };
 BUSINESS_RULE_DEFAULTS.AI_SCREEN_MESSAGES = { value: true, note: 'AI checks new chat messages and flags them for admin review (never hides)' };
+
+// Added by the earnings goal calculator (T-059).
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_DEFAULT = { value: 5, note: 'Earnings goal calculator: bookings per week the slider starts on' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_DEFAULT_CENTS = { value: 7500, note: 'Earnings goal calculator: starting rate (cents) when the creator has no active offer' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_MAX_CENTS = { value: 50000, note: 'Earnings goal calculator: highest rate (cents) on the slider' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_MAX = { value: 30, note: 'Earnings goal calculator: most bookings per week on the slider' };
+BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_NOTE = { value: 'Illustrative only, not guaranteed. Based on keeping 90% of each booking, before taxes.', note: 'Earnings goal calculator: disclaimer shown under the result' };

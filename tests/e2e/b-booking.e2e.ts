@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { runPayouts } from '../../src/jobs/bookingJobs';
 import {
-  admin, api, bearer, client, expectLedgerBalanced, fakeStripe, HOUR, idem, prisma, readyCreator, stripeWebhook, sum, V1,
+  admin, api, bearer, client, expectLedgerBalanced, fakeStripe, HOUR, idem, mediaUrl, prisma, readyCreator, stripeWebhook, sum, V1,
 } from './helpers';
 
 describe('journey b: creator setup, discovery, card booking, delivery, release, tip, payout', () => {
@@ -76,8 +76,12 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
     r = await api().post(`${V1}/bookings/${bookingId}/check-in`).set(bearer(creator)).send({ code });
     expect(r.status).toBe(200);
 
+    // Only the creator's own delivery uploads are taken.
     r = await api().post(`${V1}/bookings/${bookingId}/deliver`).set(bearer(creator)).send({ files: [{ fileUrl: 'https://cdn.example.test/work/1.jpg' }] });
-    expect(r.status).toBe(200);
+    expect(r.status).toBe(400);
+    const fileUrl = mediaUrl(creator, 'delivery');
+    r = await api().post(`${V1}/bookings/${bookingId}/deliver`).set(bearer(creator)).send({ files: [{ fileUrl }] });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
     // Files stay locked for the client until release.
     r = await api().get(`${V1}/bookings/${bookingId}`).set(bearer(c));
     expect(r.body.data.status).toBe('DELIVERED');
@@ -87,7 +91,7 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     r = await api().get(`${V1}/bookings/${bookingId}`).set(bearer(c));
     expect(r.body.data.status).toBe('RELEASED');
-    expect(r.body.data.deliveries[0].fileUrl).toBe('https://cdn.example.test/work/1.jpg');
+    expect(r.body.data.deliveries[0].fileUrl).toBe(fileUrl);
 
     // Review with a tip, then pay the tip.
     r = await api().post(`${V1}/reviews`).set(bearer(c)).set('Idempotency-Key', idem()).send({ bookingId, rating: 5, tipCents: 500 });
@@ -159,7 +163,7 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
 
   it('a creator who verifies ID before making the profile is still discoverable', async () => {
     const a = await admin();
-    const { signUp, setRole, setLocation, personaWebhook, grantCreatorAccess } = await import('./helpers');
+    const { signUp, setRole, setLocation, personaWebhook, grantCreatorAccess, fillCreatorProfile, connectPayout } = await import('./helpers');
     const u = await signUp('idfirst');
     await grantCreatorAccess(u);
     await setRole(u, 'CREATOR');
@@ -170,9 +174,15 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
     expect(r.status).toBeLessThan(300);
     const profileId = r.body.data.id as string;
     await api().post(`${V1}/offers`).set(bearer(u)).send({ title: 'Photos', mode: 'FORME', goals: ['PHOTO'], durationMin: 60, priceCents: 5000 });
+    // Photo, bio, portfolio and payout are needed before review (ADR-0014).
+    await fillCreatorProfile(u);
+    await connectPayout(u, profileId);
+    r = await api().post(`${V1}/creator/me/submit`).set(bearer(u));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
     r = await api().get(`${V1}/admin/verifications`).set(bearer(a));
     expect(r.body.data.map((x: { id: string }) => x.id)).toContain(profileId);
-    await api().post(`${V1}/admin/verifications/${profileId}/decision`).set(bearer(a)).send({ decision: 'APPROVE' });
+    r = await api().post(`${V1}/admin/verifications/${profileId}/decision`).set(bearer(a)).send({ decision: 'APPROVE' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
     const c = await client('idfirst-client', 38.9, -77.03);
     r = await api().get(`${V1}/creators?lat=38.9&lng=-77.03&goal=PHOTO`).set(bearer(c));
     expect(r.body.data.creators.map((x: { id: string }) => x.id)).toEqual([u.id]);

@@ -1,5 +1,6 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
+import { TNotificationPrefs } from '../../lib/notificationPrefs';
 import { prisma } from '../../lib/prisma';
 
 const visible = (userId: string) => ({ userId });
@@ -40,7 +41,7 @@ export async function getPrefs(userId: string) {
   return u?.notificationPrefs ?? {};
 }
 
-export async function setPrefs(userId: string, prefs: { push?: boolean; email?: boolean; muted?: string[] }) {
+export async function setPrefs(userId: string, prefs: TNotificationPrefs) {
   const current = (await getPrefs(userId)) as Record<string, unknown>;
   const merged = { ...current, ...prefs };
   await prisma.user.update({ where: { id: userId }, data: { notificationPrefs: merged } });

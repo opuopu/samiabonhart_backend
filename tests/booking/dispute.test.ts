@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { inHours, makeDb, makeProvider, seed } from './fakes';
+import { deliveryUrl, inHours, makeDb, makeProvider, seed } from './fakes';
 
 const h = vi.hoisted(() => ({ db: null as any }));
 vi.mock('../../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
@@ -38,7 +38,7 @@ async function disputed() {
   await S.confirmCardHold(`pi_${booking.id}`, 6000); // Stripe webhook: card hold confirmed
   await S.accept(CREATOR, booking.id);
   await S.checkIn(CREATOR, booking.id, row(booking.id).sessionCode);
-  await S.deliver(CREATOR, booking.id, { files: [{ fileUrl: 'https://cdn.test/a.jpg' }] });
+  await S.deliver(CREATOR, booking.id, { files: [{ fileUrl: deliveryUrl() }] });
   await S.openDispute(CLIENT, booking.id, 'Not as agreed', { asClientId: CLIENT });
   return booking.id;
 }

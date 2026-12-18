@@ -2,6 +2,7 @@ import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
+import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 import { prisma } from '../../lib/prisma';
 import { notify } from '../../lib/notify';
 import { emitToRoom, threadRoom, userRoom } from '../../realtime/io';
@@ -152,7 +153,7 @@ export async function markThreadRead(bookingId: string, userId: string) {
 export async function listInbox(userId: string) {
   const bookings = await prisma.booking.findMany({
     where: {
-      OR: [{ clientId: userId }, { creator: { userId } }],
+      OR: [{ clientId: userId }, { creator: { userId }, ...SEEN_BY_CREATOR }],
       messages: { some: {} },
     },
     select: {

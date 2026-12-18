@@ -28,11 +28,8 @@ router.post(
 
 router.get('/', auth(USER_ROLE.admin), UserController.getAllUsers);
 
-router.get(
-  '/:id',
-  auth(USER_ROLE.admin, USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both),
-  UserController.findUserById,
-);
+// Admin only: the row holds email and location. Public profiles come from /profiles/:handle.
+router.get('/:id', auth(USER_ROLE.admin), UserController.findUserById);
 
 router.patch(
   '/:id',

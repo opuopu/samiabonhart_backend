@@ -88,7 +88,7 @@ describe('creator does not see an unconfirmed hold', () => {
     expect((await S.listBookings(CLIENT, 'client')).data[0].paymentPending).toBe(true);
 
     expect(await handleStripeEvent(piEvent('payment_intent.amount_capturable_updated', `pi_${booking.id}`, 6000))).toBe(true);
-    expect(notified()).toEqual([[CREATOR, 'booking.requested', { bookingId: booking.id }, expect.any(Object)]]);
+    expect(notified()).toEqual([[CREATOR, 'booking.requested', { bookingId: booking.id, kind: 'SCHEDULED', expiresAt: row(booking.id).expiresAt.toISOString() }, expect.any(Object)]]);
     expect((await S.listBookings(CREATOR, 'creator')).data).toHaveLength(1);
     expect((await S.listBookings(CLIENT, 'client')).data[0].paymentPending).toBe(false);
     await S.accept(CREATOR, booking.id);
@@ -171,7 +171,9 @@ describe('GET /bookings/:id/payment-secret', () => {
     const { booking } = await book();
     await expect(S.getPaymentSecret(CREATOR, booking.id)).rejects.toMatchObject({ statusCode: 403 });
     await expect(S.getPaymentSecret('someone-else', booking.id)).rejects.toMatchObject({ statusCode: 403 });
-    expect(await S.getPaymentSecret(CLIENT, booking.id)).toEqual({ clientSecret: `secret_pi_${booking.id}`, cardCents: 6000 });
+    const secret = await S.getPaymentSecret(CLIENT, booking.id);
+    expect(secret).toMatchObject({ clientSecret: `secret_pi_${booking.id}`, cardCents: 6000 });
+    expect(Object.keys(secret).sort()).toEqual(['cardCents', 'clientSecret', 'customerEphemeralKeySecret', 'customerId']);
   });
 
   it('only while the hold is pending', async () => {

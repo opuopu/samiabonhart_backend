@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { inHours, makeDb, makeProvider, seed } from './fakes';
+import { deliveryUrl, inHours, makeDb, makeProvider, seed } from './fakes';
 
 const h = vi.hoisted(() => ({ db: null as any }));
 vi.mock('../../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
@@ -40,7 +40,7 @@ describe('booking notifications (NOTIF-01)', () => {
     expect(sentTo('client-1', 'booking.on_the_way')).toBe(1);
     await S.checkIn('creator-user-1', id, row(id).sessionCode);
     expect(sentTo('client-1', 'booking.started')).toBe(1);
-    await S.deliver('creator-user-1', id, { files: [{ fileUrl: 'https://cdn.test/a.jpg' }] });
+    await S.deliver('creator-user-1', id, { files: [{ fileUrl: deliveryUrl() }] });
     expect(sentTo('client-1', 'booking.delivered')).toBe(1);
     await S.approve('client-1', id);
     expect(sentTo('client-1', 'payment.released')).toBe(1);
@@ -89,7 +89,7 @@ describe('booking notifications (NOTIF-01)', () => {
     const id = await book();
     await S.accept('creator-user-1', id);
     await S.checkIn('creator-user-1', id, row(id).sessionCode);
-    await S.deliver('creator-user-1', id, { files: [{ fileUrl: 'https://cdn.test/a.jpg' }] });
+    await S.deliver('creator-user-1', id, { files: [{ fileUrl: deliveryUrl() }] });
     await S.approve('client-1', id);
     expect(await runPayouts(inHours(30))).toBe(1);
     expect(await runPayouts(inHours(30))).toBe(0);
@@ -102,7 +102,7 @@ describe('auto-release reminder (SYS-05)', () => {
     const id = await book();
     await S.accept('creator-user-1', id);
     await S.checkIn('creator-user-1', id, row(id).sessionCode);
-    await S.deliver('creator-user-1', id, { files: [{ fileUrl: 'https://cdn.test/a.jpg' }] });
+    await S.deliver('creator-user-1', id, { files: [{ fileUrl: deliveryUrl() }] });
     return id;
   }
 

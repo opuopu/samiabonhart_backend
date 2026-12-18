@@ -73,11 +73,21 @@ export async function loadReadiness(userId: string): Promise<Readiness> {
   );
 }
 
-/** 422 CREATOR_NOT_READY with the missing keys, unless the creator is ready. */
-export async function assertCreatorReady(userId: string): Promise<Readiness> {
+/** Search works on the saved point: a creator without one never shows up. */
+export async function hasPosition(userId: string): Promise<boolean> {
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { lat: true, lng: true } });
+  return u?.lat != null && u?.lng != null;
+}
+
+/**
+ * 422 CREATOR_NOT_READY with the missing keys, unless the creator is ready.
+ * needPosition (submit only) also asks for a saved place: 'location'.
+ */
+export async function assertCreatorReady(userId: string, opts: { needPosition?: boolean } = {}): Promise<Readiness> {
   const r = await loadReadiness(userId);
-  if (!r.ready) {
-    const missing = missingKeys(r);
+  const missing = missingKeys(r);
+  if (opts.needPosition && !(await hasPosition(userId))) missing.push('location');
+  if (missing.length > 0) {
     throw codedError(
       httpStatus.UNPROCESSABLE_ENTITY,
       `Finish your creator profile first. Missing: ${missing.join(', ')}.`,

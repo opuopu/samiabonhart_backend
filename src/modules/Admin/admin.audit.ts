@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
+import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import auth from '../../middlewares/auth';
 import catchAsync from '../../utils/catchAsync';
@@ -32,6 +33,27 @@ export async function withAudit<T>(
     await tx.auditLog.create({ data: { adminId, action, target, meta: meta as object | undefined } });
     return result;
   });
+}
+
+/**
+ * Admin cancel with refunds. Stripe runs outside a transaction, so the audit row follows the result.
+ * A refund that fails part way is logged too: by then the event is cancelled and some people may have their money back.
+ */
+export async function auditCancel<T extends Record<string, unknown>>(adminId: string, action: string, target: string, run: () => Promise<T>): Promise<T> {
+  let out: T;
+  try {
+    out = await run();
+  } catch (err) {
+    const status = err instanceof AppError ? err.statusCode : httpStatus.INTERNAL_SERVER_ERROR;
+    // 400 and 404 are refused before anything changes.
+    if (status !== httpStatus.BAD_REQUEST && status !== httpStatus.NOT_FOUND) {
+      const error = err instanceof AppError ? err.message : 'Unexpected error';
+      await withAudit(adminId, action, target, { failed: true, status, error }, async () => undefined)
+        .catch((auditErr) => logger.error({ err: auditErr, action, target }, 'audit entry for failed cancel not written'));
+    }
+    throw err;
+  }
+  return withAudit(adminId, action, target, out, async () => out);
 }
 
 /** Money actions, strikes, removals, rules, promos, cities, CMS and admin users: ADMIN only. SUPPORT gets 403. */

@@ -7,7 +7,10 @@ import { prisma } from '../../lib/prisma';
 import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
+import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
+import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
 import { tell } from '../../lib/tell';
+import { TRANSITIONS } from '../Booking/booking.constant';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
 import { assertCreatorReady, portfolioMin, readinessOf } from '../CreatorSetup/creatorSetup.readiness';
 
@@ -19,6 +22,7 @@ const range = (q: Q, field: string) => {
 };
 const who = { select: { id: true, displayName: true, handle: true } };
 const bookingWho = { client: who, creator: { select: { id: true, user: who } } };
+const checkInMaxAttempts = async () => Number(await getBusinessRule<number>('CHECKIN_MAX_ATTEMPTS').catch(() => 3));
 const paged = async <T>(p: Page, rows: Promise<T[]>, total: Promise<number>) => ({
   rows: await rows,
   total: await total,
@@ -107,7 +111,9 @@ export const AdminService = {
         orderBy: [{ user: { creatorAccessRedemption: { code: { kind: 'asc' } } } }, { updatedAt: 'asc' }],
         include: { user: { select: { id: true, email: true, handle: true, displayName: true, avatarUrl: true, idStatus: true, blueCheck: true,
           idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 },
-          creatorAccessRedemption: { select: { code: { select: { kind: true, agencyName: true } } } } } }, portfolio: true } }),
+          creatorAccessRedemption: { select: { code: { select: { kind: true, agencyName: true } } } } } }, portfolio: { orderBy: { sort: 'asc' } },
+          // Prices for the review panel.
+          offers: { where: { active: true }, orderBy: { priceCents: 'asc' }, select: { id: true, title: true, mode: true, durationMin: true, priceCents: true, currency: true } } } }),
       prisma.creatorProfile.count({ where }),
     ]);
     const min = await portfolioMin();
@@ -202,10 +208,26 @@ export const AdminService = {
       onTheWayAt: onTheWay?.at ?? null,
       startedAt: b.startedAt,
       codeAttempts: b.codeAttempts,
-      maxAttempts: Number(await getBusinessRule<number>('CHECKIN_MAX_ATTEMPTS').catch(() => 3)),
+      maxAttempts: await checkInMaxAttempts(),
       lockedAt: b.checkInLockedAt,
     };
     return { ...b, checkIn };
+  },
+
+  /** Clears a check-in lock so the creator can try the same code again. Only while the session can still start. */
+  async unlockCheckIn(adminId: string, id: string) {
+    const b = await prisma.booking.findUnique({ where: { id }, select: { status: true, codeAttempts: true, checkInLockedAt: true } });
+    if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
+    if (!TRANSITIONS[b.status].includes('STARTED')) throw new AppError(httpStatus.CONFLICT, 'This session can no longer be checked in');
+    if (!b.checkInLockedAt && b.codeAttempts < (await checkInMaxAttempts())) throw new AppError(httpStatus.CONFLICT, 'Check-in is not locked');
+    return withAudit(adminId, 'CHECKIN_UNLOCK', `booking:${id}`, { codeAttempts: b.codeAttempts, lockedAt: b.checkInLockedAt }, async (tx) => {
+      const done = await tx.booking.updateMany({
+        where: { id, status: b.status, codeAttempts: b.codeAttempts, checkInLockedAt: b.checkInLockedAt },
+        data: { codeAttempts: 0, checkInLockedAt: null },
+      });
+      if (done.count !== 1) throw new AppError(httpStatus.CONFLICT, 'Booking changed, try again');
+      return { id, codeAttempts: 0, lockedAt: null };
+    });
   },
 
   listDisputes(p: Page) {
@@ -255,9 +277,31 @@ export const AdminService = {
   },
 
   // ----- meetups -----
-  listMeetups(p: Page, q: Q) {
+  async listMeetups(p: Page, q: Q) {
     const where = q.approved === undefined ? {} : { approved: q.approved === 'true' };
-    return paged(p, prisma.meetup.findMany({ where, skip: p.skip, take: p.limit, orderBy: { startsAt: 'asc' } }), prisma.meetup.count({ where }));
+    const { rows, total } = await paged(p, prisma.meetup.findMany({ where, skip: p.skip, take: p.limit, orderBy: { startsAt: 'asc' } }), prisma.meetup.count({ where }));
+    const counts = await seatCounts('meetup', rows.map((m) => m.id));
+    return { rows: rows.map((m) => ({ ...m, status: eventStatus(m), ...counts(m.id) })), total };
+  },
+
+  // ----- workshops -----
+  async listWorkshops(p: Page, q: Q) {
+    const s = str(q.q);
+    const status = str(q.status);
+    const where = {
+      ...(s ? { title: { contains: s, mode: 'insensitive' as const } } : {}),
+      ...workshopStatusWhere(status),
+    };
+    const { rows, total } = await paged(p,
+      prisma.workshop.findMany({
+        where, skip: p.skip, take: p.limit,
+        // Upcoming: next one first. Otherwise newest first.
+        orderBy: [{ startsAt: status === 'upcoming' ? ('asc' as const) : ('desc' as const) }, { id: 'asc' as const }],
+        select: { id: true, title: true, placeText: true, startsAt: true, durationMin: true, priceCents: true, seats: true, cancelledAt: true, createdAt: true, host: who },
+      }),
+      prisma.workshop.count({ where }));
+    const counts = await seatCounts('workshop', rows.map((w) => w.id));
+    return { rows: rows.map((w) => ({ ...w, status: eventStatus(w), ...counts(w.id) })), total };
   },
 
   async setMeetupApproval(adminId: string, id: string, approved: boolean) {
@@ -283,6 +327,7 @@ export const AdminService = {
   // ----- business rules -----
   listRules: () => prisma.businessRule.findMany({ orderBy: { key: 'asc' } }),
   async setRule(adminId: string, key: string, value: unknown, note?: string) {
+    if (isEarningsGoalRule(key)) await assertEarningsGoalRule(key, value);
     const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note }, (tx) =>
       tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note }, update: { value: value as never, ...(note !== undefined ? { note } : {}) } }));
     clearBusinessRuleCache();

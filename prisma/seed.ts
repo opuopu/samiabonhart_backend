@@ -33,14 +33,22 @@ async function seedAdmin() {
   const passwordHash = existing?.passwordHash ?? (await bcrypt.hash(admin.password, 12));
   // Admin API access needs an AdminUser row with the same email.
   await prisma.adminUser.upsert({ where: { email }, update: {}, create: { email, role: 'ADMIN', passwordHash } });
-  if (existing) return;
+  if (existing) {
+    // The seeded admin signs in with the env password; there is no email code to verify it.
+    if (!existing.emailVerifiedAt) await prisma.user.update({ where: { id: existing.id }, data: { emailVerifiedAt: new Date() } });
+    return;
+  }
+  // Another account may already use @admin (e.g. after SEED_ADMIN_EMAIL changed): pick a free handle.
+  let handle = 'admin';
+  for (let n = 2; await prisma.user.findUnique({ where: { handle } }); n++) handle = `admin${n}`;
   await prisma.user.create({
     data: {
       email,
-      handle: 'admin',
+      handle,
       displayName: 'Super Admin',
       passwordHash,
       role: 'ADMIN',
+      emailVerifiedAt: new Date(),
       avatarUrl: 'https://i.ibb.co/4pDNDk1/avatar.png',
     },
   });

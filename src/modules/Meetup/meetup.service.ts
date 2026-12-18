@@ -191,8 +191,8 @@ export async function rsvp(userId: string, meetupId: string, now = new Date()) {
   }
   if (first.done && first.already) {
     if (first.already.paymentStatus === 'PENDING' && first.already.paymentIntentId) {
-      const { clientSecret } = await resumeSeatPayment(first.already.paymentIntentId);
-      return { going: false, alreadyJoined: true, paymentPending: true, clientSecret, amountCents: first.already.amountCents };
+      const sheet = await resumeSeatPayment(first.already.paymentIntentId, userId);
+      return { going: false, alreadyJoined: true, paymentPending: true, ...sheet, amountCents: first.already.amountCents };
     }
     return { going: true, alreadyJoined: true, paymentPending: false, clientSecret: null };
   }
@@ -209,7 +209,7 @@ export async function rsvp(userId: string, meetupId: string, now = new Date()) {
     await tx.meetupRsvp.deleteMany({ where: { meetupId, userId, paymentStatus: 'REFUNDED' } });
     await tx.meetupRsvp.create({ data: { meetupId, userId, amountCents: first.price, paymentIntentId, paymentStatus: 'PENDING' } });
   });
-  return { going: false, alreadyJoined: false, paymentPending: true, clientSecret: pay.clientSecret, amountCents: pay.amountCents };
+  return { going: false, alreadyJoined: false, paymentPending: true, clientSecret: pay.clientSecret, customerId: pay.customerId, customerEphemeralKeySecret: pay.customerEphemeralKeySecret, amountCents: pay.amountCents };
 }
 
 /** Leave. Free: the RSVP is removed. Paid: refund by the member rules (full if early enough). */

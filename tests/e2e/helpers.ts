@@ -3,6 +3,7 @@ import request from 'supertest';
 import { expect } from 'vitest';
 import app from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
+import { publicUrlFor, userKeyPrefix } from '../../src/modules/Upload/upload.service';
 import { fakeStripe, outbox, STRIPE_SIG } from './fakes';
 
 export { app, prisma, fakeStripe, outbox };
@@ -93,9 +94,42 @@ export async function admin(): Promise<TUser> {
 
 export type TCreator = TUser & { profileId: string; offerId: string };
 
+/** A URL in the user's own upload folder, as the presigned upload would give. */
+export const mediaUrl = (u: TUser, purpose: 'avatar' | 'portfolio' | 'delivery') =>
+  publicUrlFor(`${userKeyPrefix(u.id)}${purpose}/${crypto.randomUUID()}.jpg`);
+
+/** ADR-0014: photo, bio and the minimum portfolio. Needs the creator profile to exist. */
+export async function fillCreatorProfile(u: TUser) {
+  let r = await api().patch(`${V1}/me`).set(bearer(u)).send({ avatarUrl: mediaUrl(u, 'avatar') });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  r = await api().patch(`${V1}/creator/me`).set(bearer(u)).send({ bio: 'I shoot reels and photos around the city.' });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  for (let i = 0; i < 3; i++) {
+    r = await api().post(`${V1}/portfolio`).set(bearer(u)).send({ mediaUrl: mediaUrl(u, 'portfolio'), kind: 'IMAGE' });
+    expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+  }
+}
+
+/** Stripe Connect onboarding, then Stripe tells us the account can take payouts. */
+export async function connectPayout(u: TUser, profileId: string) {
+  let r = await api().post(`${V1}/payments/connect/onboarding`).set(bearer(u)).set('Idempotency-Key', idem()).send({});
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  const acct = (await prisma.creatorProfile.findUniqueOrThrow({ where: { id: profileId } })).payoutAccountRef as string;
+  r = await stripeWebhook('account.updated', { id: acct, object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true }, { account: acct });
+  expect(r.body.applied).toBe(true);
+}
+
+/** The creator sends the profile for review; an admin approves it. */
+export async function submitAndApprove(u: TUser, profileId: string, a: TUser) {
+  let r = await api().post(`${V1}/creator/me/submit`).set(bearer(u));
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  r = await api().post(`${V1}/admin/verifications/${profileId}/decision`).set(bearer(a)).send({ decision: 'APPROVE' });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+}
+
 /**
- * Full creator setup through the API: role, place, profile, service, payout account (Stripe webhook),
- * ID check (Persona webhook), admin approval, online.
+ * Full creator setup through the API: role, place, profile, photo, bio, portfolio, service,
+ * payout account (Stripe webhook), ID check (Persona webhook), submit, admin approval, online.
  */
 export async function readyCreator(
   tag: string,
@@ -121,20 +155,15 @@ export async function readyCreator(
   expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
   const offerId = r.body.data.id as string;
 
-  r = await api().post(`${V1}/payments/connect/onboarding`).set(bearer(u)).set('Idempotency-Key', idem()).send({});
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
-  const acct = (await prisma.creatorProfile.findUniqueOrThrow({ where: { id: profileId } })).payoutAccountRef as string;
-  r = await stripeWebhook('account.updated', { id: acct, object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true }, { account: acct });
-  expect(r.body.applied).toBe(true);
+  await fillCreatorProfile(u);
+  await connectPayout(u, profileId);
 
   r = await api().post(`${V1}/verification/session`).set(bearer(u)).send({});
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   r = await personaWebhook(r.body.data.inquiryId, 'approved');
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 
-  const a = opts.adminUser ?? (await admin());
-  r = await api().post(`${V1}/admin/verifications/${profileId}/decision`).set(bearer(a)).send({ decision: 'APPROVE' });
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  await submitAndApprove(u, profileId, opts.adminUser ?? (await admin()));
 
   r = await api().patch(`${V1}/creator/me/online`).set(bearer(u)).send({ online: true });
   expect(r.status, JSON.stringify(r.body)).toBe(200);

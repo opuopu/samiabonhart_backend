@@ -95,7 +95,7 @@ export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRo
     const refundedCents = of('REFUND');
     const creditBackCents = of('CREDIT_ISSUE');
     // A card hold is shown until the card is captured (accept) or the hold is voided.
-    const heldCents = cardCents > 0 || ['DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR'].includes(b.status) ? 0 : of('HOLD');
+    const heldCents = cardCents > 0 || ['DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'TAKEN'].includes(b.status) ? 0 : of('HOLD');
     totals = { cardCents, creditCents, heldCents, tipCents, refundedCents, creditBackCents, totalCents: cardCents + creditCents + tipCents - refundedCents - creditBackCents };
   } else {
     const transfers = mine.filter((r) => r.kind === 'TRANSFER');
@@ -222,9 +222,10 @@ async function emailOne(userId: string, bookingId: string, subject: string) {
 
 /**
  * Email receipts after a booking is closed. Released: client and creator. Any other close with
- * money back to the client: client only. Never throws; email is best effort.
+ * money back to the client: client only. A request that was never accepted has no refund, only
+ * Makora credit coming back (`captured` false). Never throws; email is best effort.
  */
-export async function emailBookingReceipts(bookingId: string, to: string, refundedCents: number): Promise<void> {
+export async function emailBookingReceipts(bookingId: string, to: string, refundedCents: number, captured = true): Promise<void> {
   try {
     const b = await prisma.booking.findUnique({ where: { id: bookingId }, select: { clientId: true, creatorId: true } });
     if (!b) return;
@@ -233,7 +234,7 @@ export async function emailBookingReceipts(bookingId: string, to: string, refund
       await emailOne(b.clientId, bookingId, 'Your Makora receipt');
       if (creator) await emailOne(creator.userId, bookingId, 'You got paid on Makora');
     } else if (refundedCents > 0) {
-      await emailOne(b.clientId, bookingId, 'Your Makora refund receipt');
+      await emailOne(b.clientId, bookingId, captured ? 'Your Makora refund receipt' : 'Your Makora credit is back');
     }
   } catch (err) {
     logger.warn({ err, bookingId }, 'receipt email failed');

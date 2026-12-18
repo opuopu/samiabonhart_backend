@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma';
+import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 import { loadTrustedRules } from '../Trusted/trusted.service';
 import { getOwnCreator } from './creatorProfile.service';
 
@@ -17,9 +18,9 @@ export async function getCreatorStats(userId: string, now = new Date()) {
   const [views7, views30, requests7, requests30, decided30, accepted30, earn7, earn30, rules] = await Promise.all([
     prisma.profileView.count({ where: { viewedId: userId, at: { gte: since7 } } }),
     prisma.profileView.count({ where: { viewedId: userId, at: { gte: since30 } } }),
-    prisma.booking.count({ where: { creatorId: c.id, createdAt: { gte: since7 } } }),
-    prisma.booking.count({ where: { creatorId: c.id, createdAt: { gte: since30 } } }),
-    prisma.booking.count({ where: { creatorId: c.id, createdAt: { gte: since30 }, status: { not: 'REQUESTED' } } }),
+    prisma.booking.count({ where: { creatorId: c.id, createdAt: { gte: since7 }, ...SEEN_BY_CREATOR } }),
+    prisma.booking.count({ where: { creatorId: c.id, createdAt: { gte: since30 }, ...SEEN_BY_CREATOR } }),
+    prisma.booking.count({ where: { creatorId: c.id, createdAt: { gte: since30 }, status: { notIn: ['REQUESTED', 'EXPIRED', 'TAKEN'] }, ...SEEN_BY_CREATOR } }), // expired and taken never count (ADR-0019)
     prisma.booking.count({ where: { creatorId: c.id, createdAt: { gte: since30 }, acceptedAt: { not: null } } }),
     released(since7),
     released(since30),

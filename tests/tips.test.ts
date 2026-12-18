@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ ledger: [] as any[] }));
 const db = vi.hoisted(() => ({
+  user: { findUnique: vi.fn(), updateMany: vi.fn() },
   booking: { findUnique: vi.fn() },
   review: { findUnique: vi.fn() },
   creatorProfile: { findUnique: vi.fn() },
@@ -25,7 +26,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.ledger = [];
   clearBusinessRuleCache();
-  setPaymentProvider({ createPaymentIntent } as any);
+  setPaymentProvider({
+    createPaymentIntent,
+    createCustomer: async () => ({ id: 'cus_client' }),
+    createEphemeralKey: async (c: string) => ({ secret: `ek_${c}` }),
+  } as any);
+  db.user.findUnique.mockResolvedValue({ stripeCustomerId: 'cus_client', deletedAt: null });
   db.booking.findUnique.mockResolvedValue(BOOKING);
   db.review.findUnique.mockResolvedValue({ tipCents: 1000 });
   db.creatorProfile.findUnique.mockResolvedValue({ id: 'c1', userId: 'creator' });
@@ -56,9 +62,15 @@ describe('tips (PAY-07)', () => {
 
   it('starts a captured-at-once intent for the review tip', async () => {
     const out = await startTipPayment('client', 'b1');
-    expect(out).toEqual({ clientSecret: 'secret_1000', amountCents: 1000, currency: 'usd' });
+    expect(out).toEqual({
+      clientSecret: 'secret_1000',
+      customerId: 'cus_client',
+      customerEphemeralKeySecret: 'ek_cus_client',
+      amountCents: 1000,
+      currency: 'usd',
+    });
     expect(createPaymentIntent).toHaveBeenCalledWith(
-      expect.objectContaining({ amountCents: 1000, captureMethod: 'automatic', metadata: expect.objectContaining({ kind: 'tip' }), idempotencyKey: 'b1:tip:1000' }),
+      expect.objectContaining({ amountCents: 1000, customerId: 'cus_client', captureMethod: 'automatic', metadata: expect.objectContaining({ kind: 'tip' }), idempotencyKey: 'b1:tip:1000' }),
     );
   });
 

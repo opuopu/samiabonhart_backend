@@ -19,6 +19,8 @@ router.post('/', anyUser, idem, validateRequest(V.request), C.request);
 router.get('/', anyUser, C.list);
 // BOOK-12: public, no login. Must sit above '/:id'.
 router.get('/shared/:token', Sh.getPublic);
+// ADR-0019: how long a creator will have to answer. Must sit above '/:id'.
+router.get('/response-window', anyUser, C.responseWindow);
 router.get('/:id', anyUser, C.get);
 router.get('/:id/payment-secret', anyUser, C.paymentSecret);
 router.get('/:id/cancel-quote', anyUser, C.cancelQuote);
@@ -33,6 +35,7 @@ router.post('/:id/decline', creator, idem, C.decline);
 router.post('/:id/creator-cancel', creator, idem, C.creatorCancel);
 router.post('/:id/on-the-way', creator, C.onTheWay);
 router.post('/:id/check-in', creator, validateRequest(V.checkIn), C.checkIn);
+router.post('/:id/client-no-show', creator, idem, validateRequest(V.clientNoShow), C.clientNoShow);
 router.post('/:id/deliver', creator, validateRequest(V.deliver), C.deliver);
 
 // Either side: reschedule (BOOK-10) and share link (BOOK-12)

@@ -6,13 +6,18 @@ import { runCreditExpiry, runCreditExpiryReminders } from './creditJobs';
 import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
-import { runAutoRelease, runAutoReleaseReminders, runExpiry, runPayouts } from './bookingJobs';
+import { runAvailableNowOff } from '../modules/CreatorProfile/availableNow';
+import { runAcceptRecovery, runAutoRelease, runAutoReleaseReminders, runExpiry, runPayouts, runTakenCleanup, runVoidRetries } from './bookingJobs';
 
 type TJob = { name: string; run: () => Promise<number>; everyMs?: number };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const JOBS: TJob[] = [
+  { name: 'available-now-off', run: () => runAvailableNowOff() },
+  { name: 'booking-accept-recovery', run: () => runAcceptRecovery() },
+  { name: 'booking-taken-cleanup', run: () => runTakenCleanup() },
+  { name: 'booking-void-retry', run: () => runVoidRetries() },
   { name: 'booking-expiry', run: () => runExpiry() },
   { name: 'booking-auto-release-reminder', run: () => runAutoReleaseReminders() },
   { name: 'booking-auto-release', run: () => runAutoRelease() },

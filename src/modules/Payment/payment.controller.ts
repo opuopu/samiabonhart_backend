@@ -5,6 +5,7 @@ import sendResponse from '../../utils/sendResponse';
 import { pageMeta, parsePage } from '../../lib/pagination';
 import { currentUserId } from '../Booking/booking.controller';
 import { getEarnings, getPayouts } from './payment.earnings';
+import { listSavedCards, removeSavedCard } from './payment.customer';
 import { getReceipt, listReceipts } from './payment.receipts';
 import * as PaymentService from './payment.service';
 import { startTipPayment } from './payment.tips';
@@ -39,6 +40,14 @@ export const PaymentController = {
   tip: catchAsync(async (req, res) => {
     const data = await startTipPayment(await currentUserId(req), req.body.bookingId);
     sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Tip payment', data });
+  }),
+  methods: catchAsync(async (req, res) => {
+    const data = await listSavedCards(await currentUserId(req));
+    sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Saved cards', data });
+  }),
+  removeMethod: catchAsync(async (req, res) => {
+    const data = await removeSavedCard(await currentUserId(req), req.params.id);
+    sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Card removed', data });
   }),
   webhook: catchAsync(async (req, res) => {
     const raw = (req as Request & { rawBody?: Buffer }).rawBody;

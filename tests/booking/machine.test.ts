@@ -8,6 +8,7 @@ const ALLOWED = new Set([
   'REQUESTED>DECLINED',
   'REQUESTED>EXPIRED',
   'REQUESTED>CANCELLED_BY_CLIENT',
+  'REQUESTED>TAKEN',
   'ACCEPTED>ON_THE_WAY',
   'ACCEPTED>STARTED',
   'ACCEPTED>CANCELLED_BY_CLIENT',
@@ -26,8 +27,8 @@ const ALLOWED = new Set([
 const STATUSES = Object.keys(TRANSITIONS) as (keyof typeof TRANSITIONS)[];
 
 describe('booking status machine', () => {
-  it('covers all 12 statuses', () => {
-    expect(STATUSES).toHaveLength(12);
+  it('covers all 13 statuses', () => {
+    expect(STATUSES).toHaveLength(13);
   });
 
   for (const from of STATUSES) {
@@ -42,7 +43,7 @@ describe('booking status machine', () => {
   }
 
   it('terminal statuses have no exits', () => {
-    for (const s of ['RELEASED', 'DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'REFUNDED'] as const) {
+    for (const s of ['RELEASED', 'DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'REFUNDED', 'TAKEN'] as const) {
       expect(TRANSITIONS[s]).toEqual([]);
     }
   });

@@ -35,6 +35,7 @@ router.get('/verifications', A, C.listVerifications);
 router.post('/verifications/:creatorId/decision', A, validateRequest(V.verificationSchema), C.decideVerification);
 router.get('/bookings', C.listBookings);
 router.get('/bookings/:id', C.bookingDetail);
+router.post('/bookings/:id/unlock-checkin', A, C.unlockCheckIn);
 router.get('/disputes', C.listDisputes);
 router.post('/disputes/:id/resolve', A, validateRequest(V.disputeSchema), C.resolveDispute);
 router.get('/reports', C.listReports);
@@ -42,6 +43,7 @@ router.patch('/reports/:id', requireAdminForReportAction, validateRequest(V.repo
 router.get('/strikes', A, C.listStrikes);
 router.get('/meetups', A, C.listMeetups);
 router.patch('/meetups/:id/approval', A, validateRequest(V.meetupApprovalSchema), C.setMeetupApproval);
+router.get('/workshops', A, C.listWorkshops);
 // Cancel and refund everyone (COMM-07, COMM-02).
 router.post('/meetups/:id/cancel', A, MeetupController.adminCancel);
 router.post('/workshops/:id/cancel', A, WorkshopController.adminCancel);

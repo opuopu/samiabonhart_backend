@@ -2,9 +2,15 @@
 import { randomUUID } from 'crypto';
 import type { PaymentProvider } from '../../src/modules/Payment/payment.provider';
 
+// Delivery URLs must sit in the creator's own delivery folder.
+process.env.S3_PUBLIC_BASE_URL = 'https://cdn.test';
+export const deliveryUrl = (n = 1, userId = 'creator-user-1') =>
+  `https://cdn.test/users/${userId}/delivery/00000000-0000-4000-8000-${String(n).padStart(12, '0')}.jpg`;
+
 type Row = Record<string, any>;
 
 function matchValue(actual: any, cond: any): boolean {
+  if (cond === null) return actual == null;
   if (cond !== null && typeof cond === 'object' && !(cond instanceof Date) && !Array.isArray(cond)) {
     for (const [op, v] of Object.entries(cond)) {
       const a = actual instanceof Date ? actual.getTime() : actual;
@@ -15,7 +21,7 @@ function matchValue(actual: any, cond: any): boolean {
       if (op === 'lt' && !(a != null && a < (b as any))) return false;
       if (op === 'gte' && !(a != null && a >= (b as any))) return false;
       if (op === 'gt' && !(a != null && a > (b as any))) return false;
-      if (op === 'not' && a === b) return false;
+      if (op === 'not' && (b === null ? a == null : a === b)) return false;
     }
     return true;
   }
@@ -23,7 +29,14 @@ function matchValue(actual: any, cond: any): boolean {
   return actual === cond;
 }
 
-const matches = (row: Row, where: Row = {}) => Object.entries(where).every(([k, v]) => matchValue(row[k], v));
+type TRelations = Record<string, (row: Row) => Row[]>;
+
+const matchRow = (row: Row, where: Row, rel: TRelations): boolean =>
+  Object.entries(where).every(([k, v]) => {
+    if (k === 'OR') return (v as Row[]).some((w) => matchRow(row, w, rel));
+    if (rel[k] && v?.some) return rel[k](row).some((r) => matchRow(r, v.some, {}));
+    return matchValue(row[k], v);
+  });
 
 function applyData(row: Row, data: Row) {
   for (const [k, v] of Object.entries(data)) {
@@ -44,7 +57,8 @@ const UNIQUE: Record<string, (string | string[])[]> = {
 // Prisma returns fresh objects, never live rows.
 const copy = (r: Row | undefined) => (r ? { ...r } : null);
 
-export function table(name: string, defaults: () => Row = () => ({})) {
+export function table(name: string, defaults: () => Row = () => ({}), relations: TRelations = {}) {
+  const matches = (row: Row, where: Row = {}) => matchRow(row, where, relations);
   const rows: Row[] = [];
   const uniqueClash = (r: Row) =>
     (UNIQUE[name] ?? ['id']).some((key) => {
@@ -108,9 +122,12 @@ export function table(name: string, defaults: () => Row = () => ({})) {
 export function makeDb() {
   const db: Row = {
     user: table('user'),
-    creatorProfile: table('creatorProfile', () => ({ cancelCount: 0, completedCount: 0, payoutReady: false })),
+    creatorProfile: table('creatorProfile', () => ({ cancelCount: 0, completedCount: 0, payoutReady: false, online: false, availableUntil: null, onlineOffReason: null, nowIgnoredCount: 0 })),
     offer: table('offer'),
-    booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, shareToken: null, updatedAt: new Date() })),
+    booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, shareToken: null, kind: 'SCHEDULED', groupId: null, acceptClaimedAt: null, acceptedAt: null, paymentIntentId: null, voidPending: false, updatedAt: new Date() }), {
+      ledger: (b) => db.ledgerEntry.rows.filter((e: Row) => e.bookingId === b.id),
+    }),
+    bookingGroup: table('bookingGroup', () => ({ claimedBookingId: null, claimedAt: null, wonBookingId: null, closedAt: null })),
     bookingEvent: table('bookingEvent'),
     delivery: table('delivery'),
     ledgerEntry: table('ledgerEntry'),
@@ -127,7 +144,23 @@ export function makeDb() {
     workshop: table('workshop', () => ({ cancelledAt: null })),
     workshopEnrolment: table('workshopEnrolment'),
   };
-  db.$transaction = async (fn: (tx: Row) => Promise<unknown>) => fn(db);
+  // One transaction at a time, and a throw puts every table back (like a real rollback).
+  let queue: Promise<unknown> = Promise.resolve();
+  db.$transaction = (fn: (tx: Row) => Promise<unknown>) => {
+    const run = async () => {
+      const tables = Object.values(db).filter((t) => Array.isArray(t?.rows));
+      const before = tables.map((t) => t.rows.map((r: Row) => ({ ...r })));
+      try {
+        return await fn(db);
+      } catch (err) {
+        tables.forEach((t, i) => t.rows.splice(0, t.rows.length, ...before[i]));
+        throw err;
+      }
+    };
+    const out = queue.then(run);
+    queue = out.catch(() => undefined);
+    return out;
+  };
   return db;
 }
 
@@ -136,20 +169,56 @@ export type FakeDb = ReturnType<typeof makeDb>;
 export function makeProvider(): PaymentProvider & {
   calls: { name: string; args: any }[];
   failCapture: boolean;
+  /** Stripe error class of a failed capture. */
+  captureError: string;
+  failCancel: boolean;
+  failStatus: boolean;
   piStatus: string;
   account: { chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean };
   failRetrieveAccount: boolean;
+  /** Saved cards per Stripe customer (T-060). */
+  cards: Record<string, { id: string; brand: string; last4: string; expMonth: number; expYear: number; fingerprint?: string }[]>;
+  piCustomer: string | null;
 } {
   const calls: { name: string; args: any }[] = [];
   const p = {
     calls,
     failCapture: false,
+    captureError: 'StripeInvalidRequestError',
+    failCancel: false,
+    failStatus: false,
     piStatus: 'requires_payment_method',
     account: { chargesEnabled: false, payoutsEnabled: false, detailsSubmitted: false },
     failRetrieveAccount: false,
+    cards: {} as Record<string, { id: string; brand: string; last4: string; expMonth: number; expYear: number; fingerprint?: string }[]>,
+    piCustomer: null as string | null,
     async getClientSecret(id: string) {
       calls.push({ name: 'getClientSecret', args: { id } });
-      return { clientSecret: `secret_${id}`, status: p.piStatus };
+      if (p.failStatus) throw new Error('stripe unavailable');
+      return { clientSecret: `secret_${id}`, status: p.piStatus, customerId: p.piCustomer };
+    },
+    async createCustomer(args: { userId: string }) {
+      calls.push({ name: 'createCustomer', args });
+      return { id: `cus_${args.userId}` };
+    },
+    async createEphemeralKey(customerId: string) {
+      calls.push({ name: 'createEphemeralKey', args: { customerId } });
+      return { secret: `ek_${customerId}` };
+    },
+    async listCards(customerId: string) {
+      calls.push({ name: 'listCards', args: { customerId } });
+      return (p.cards[customerId] ?? []) as any;
+    },
+    async detachCard(customerId: string, paymentMethodId: string) {
+      calls.push({ name: 'detachCard', args: { customerId, paymentMethodId } });
+      const list = p.cards[customerId] ?? [];
+      const i = list.findIndex((c) => c.id === paymentMethodId);
+      if (i < 0) return false;
+      list.splice(i, 1);
+      return true;
+    },
+    async deleteCustomer(customerId: string) {
+      calls.push({ name: 'deleteCustomer', args: { customerId } });
     },
     async createPaymentIntent(args: any) {
       calls.push({ name: 'createPaymentIntent', args });
@@ -157,10 +226,11 @@ export function makeProvider(): PaymentProvider & {
     },
     async capture(id: string, key: string) {
       calls.push({ name: 'capture', args: { id, key } });
-      if (p.failCapture) throw new Error('requires_payment_method');
+      if (p.failCapture) throw Object.assign(new Error('capture failed'), { type: p.captureError });
     },
     async cancel(id: string, key: string) {
       calls.push({ name: 'cancel', args: { id, key } });
+      if (p.failCancel) throw new Error('stripe unavailable');
     },
     async refund(args: any) {
       calls.push({ name: 'refund', args });

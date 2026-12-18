@@ -3,25 +3,35 @@ import httpStatus from 'http-status';
 import type { Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { fmtTimeLeft } from '../../lib/duration';
 import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
 import { tell } from '../../lib/tell';
 import { prisma } from '../../lib/prisma';
+import { isAvailableNow, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
 import { checkPromo, claimPromo, creditBalance, grantCredit, spendCredit, TCheckedPromo } from '../Credit/credit.service';
 import { settlementEntries, TLedgerInput, writeLedger } from '../Payment/payment.ledger';
-import { getPaymentProvider, isPaymentConfigured } from '../Payment/payment.provider';
+import { getOrCreateCustomer, NO_SHEET_CUSTOMER, sheetCustomer, sheetCustomerForIntent } from '../Payment/payment.customer';
+import { getPaymentProvider, isDefiniteRejection, isPaymentConfigured } from '../Payment/payment.provider';
 import { emailBookingReceipts } from '../Payment/payment.receipts';
-import { ACTIVE_STATUSES, TBookingStatus } from './booking.constant';
+import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
 import { assertTransition } from './booking.machine';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
 import { SYSTEM_TEXT, systemNote } from './booking.system';
+import { arrivalMinutes as arrivalSchema } from './booking.validation';
 import type { TDeliverInput, TRequestInput } from './booking.validation';
+import { deadlineFor } from './booking.window';
 import { recordViolation } from '../Strike/violation.service';
 import { moderateUploads } from '../Moderation/moderation.service';
+import { DELIVERY_MAX_FILES } from '../Upload/upload.constant';
+import { isOwnMediaUrl } from '../Upload/upload.service';
 
 type Tx = Prisma.TransactionClient;
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
+/** Longest time a booking may stay locked while its refund runs at Stripe (see REFUND_REQUEST). */
+const REFUND_TX_TIMEOUT_MS = 40_000;
 
 type TBookingRow = NonNullable<Awaited<ReturnType<typeof prisma.booking.findUnique>>>;
 type TCreatorRow = NonNullable<Awaited<ReturnType<typeof prisma.creatorProfile.findUnique>>>;
@@ -48,11 +58,11 @@ function asCreator(l: TLoaded, userId: string) {
 /** Ledger key of the HOLD line written when Stripe confirms the card authorisation. */
 const cardHoldKey = (bookingId: string) => `${bookingId}:card_hold`;
 
-type THoldRow = { id: string; status: TBookingStatus; paymentIntentId: string | null };
+type THoldRow = { id: string; status: TBookingStatus; paymentIntentId: string | null; acceptedAt: Date | null };
 
-/** Bookings still waiting for the client's card hold: REQUESTED, card part, no confirmed HOLD line. */
-async function pendingHoldIds(rows: THoldRow[]): Promise<Set<string>> {
-  const open = rows.filter((r) => r.status === 'REQUESTED' && r.paymentIntentId);
+/** Never accepted, with a card part whose hold Stripe never confirmed. Any status: closing does not make it visible. */
+async function unconfirmedHoldIds(rows: THoldRow[]): Promise<Set<string>> {
+  const open = rows.filter((r) => !r.acceptedAt && r.paymentIntentId);
   if (open.length === 0) return new Set();
   const held = await prisma.ledgerEntry.findMany({
     where: { kind: 'HOLD', idempotencyKey: { in: open.map((r) => cardHoldKey(r.id)) } },
@@ -62,32 +72,51 @@ async function pendingHoldIds(rows: THoldRow[]): Promise<Set<string>> {
   return new Set(open.filter((r) => !done.has(r.id)).map((r) => r.id));
 }
 
-/** The creator never sees a request whose card hold is not confirmed yet. */
+/** Bookings still waiting for the client's card hold. */
+const pendingHoldIds = (rows: THoldRow[]) => unconfirmedHoldIds(rows.filter((r) => r.status === 'REQUESTED'));
+
+/** The creator never sees a request whose card hold was not confirmed, not even after it closed. */
 async function assertCreatorCanSee(l: TLoaded) {
-  if ((await pendingHoldIds([l.b])).size > 0) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
+  if ((await unconfirmedHoldIds([l.b])).size > 0) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
 }
 
-function tellCreatorOfRequest(creatorUserId: string, bookingId: string) {
-  void notify(creatorUserId, 'booking.requested', { bookingId }, {
-    title: 'New booking request',
-    body: 'You have a new booking request. Reply before it expires.',
-  }).catch((err) => logger.warn({ err, bookingId }, 'request notification failed'));
+/** The message names the time left, and a Now push is loud and dropped by the push service at the deadline. */
+function tellCreatorOfRequest(creatorUserId: string, b: Pick<TBookingRow, 'id' | 'kind' | 'expiresAt'>, now = new Date()) {
+  const left = fmtTimeLeft(b.expiresAt.getTime() - now.getTime());
+  const isNow = b.kind === 'NOW';
+  void notify(creatorUserId, 'booking.requested', { bookingId: b.id, kind: b.kind, expiresAt: b.expiresAt.toISOString() }, {
+    title: isNow ? 'A client wants you now' : 'New booking request',
+    body: isNow ? `New request for right now. You have ${left} to answer.` : `You have a new booking request. You have ${left} to answer before it closes.`,
+    urgent: isNow,
+    expiresAt: b.expiresAt,
+  }).catch((err) => logger.warn({ err, bookingId: b.id }, 'request notification failed'));
 }
 
-/** NOTIF-01: tell the people involved after a booking status change. Never throws. */
-function announce(l: TLoaded, to: TBookingStatus, actorId: string | null) {
+/**
+ * NOTIF-01: tell the people involved after a booking status change. Never throws.
+ * `seen` is false when the card hold was never confirmed, so the creator never knew about the request.
+ * `creditOnly`: no card part, so the text speaks of credit and not of a card hold.
+ */
+function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen = true, creditOnly = false) {
+  const moneyBack = creditOnly ? 'Your credit is back.' : 'The hold was released. You were not charged.';
   const { b, creator } = l;
   const p = { bookingId: b.id };
   const client = b.clientId;
   const maker = creator.userId;
   switch (to) {
     case 'ACCEPTED':
-      return tell(client, 'booking.accepted', p, 'Booking accepted', 'Your creator accepted. Your session code is in the booking.');
+      return tell(client, 'booking.accepted', p, 'Booking accepted', b.kind === 'NOW' && b.arrivalMinutes
+        ? `Your creator accepted and arrives in about ${b.arrivalMinutes} minutes. Your session code is in the booking.`
+        : 'Your creator accepted. Your session code is in the booking.');
     case 'DECLINED':
-      return tell(client, 'booking.declined', p, 'Booking declined', 'The creator could not take this booking. You were not charged.');
+      return tell(client, 'booking.declined', p, 'Booking declined', `The creator could not take this booking. ${moneyBack}`);
     case 'EXPIRED':
-      tell(client, 'booking.expired', p, 'Request expired', 'No answer in time. You were not charged.');
-      return tell(maker, 'booking.expired', p, 'Request expired', 'A booking request expired before you answered.');
+      tell(client, 'booking.expired', p, 'Request expired', `No answer in time. ${moneyBack}`);
+      if (seen) tell(maker, 'booking.expired', p, 'Request expired', 'A booking request expired before you answered.');
+      return;
+    case 'TAKEN':
+      if (seen) tell(maker, 'booking.taken', p, 'Request taken', 'Another creator accepted this request first. This does not count against you.');
+      return;
     case 'ON_THE_WAY':
       return tell(client, 'booking.on_the_way', p, 'Your creator is on the way', 'Have your session code ready.');
     case 'STARTED':
@@ -128,9 +157,10 @@ async function transition(
   actorId: string | null,
   data: Prisma.BookingUncheckedUpdateManyInput = {},
   meta?: Record<string, unknown>,
+  guard: Prisma.BookingWhereInput = {},
 ) {
   assertTransition(b.status, to);
-  const res = await tx.booking.updateMany({ where: { id: b.id, status: b.status }, data: { ...data, status: to } });
+  const res = await tx.booking.updateMany({ where: { ...guard, id: b.id, status: b.status }, data: { ...data, status: to } });
   if (res.count !== 1) throw new AppError(httpStatus.CONFLICT, 'Booking changed, reload and try again');
   await tx.bookingEvent.create({
     data: { bookingId: b.id, from: b.status, to, actorId, meta: (meta ?? undefined) as Prisma.InputJsonValue | undefined },
@@ -163,9 +193,86 @@ function sameCode(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
+// ---------- card hold release ----------
+
+/** Card part of the price: everything not paid with credit. */
+async function cardPartOf(b: TBookingRow): Promise<number> {
+  return b.priceCents - (await paidOf(prisma, b.id)).creditCents;
+}
+
+/** Card part of each booking, by id. 0 when credit paid it all. */
+async function cardPartsOf(rows: { id: string; priceCents: number }[]): Promise<Map<string, number>> {
+  const parts = new Map(rows.map((r) => [r.id, r.priceCents]));
+  if (rows.length === 0) return parts;
+  const spent = await prisma.ledgerEntry.findMany({
+    where: { bookingId: { in: rows.map((r) => r.id) }, kind: 'CREDIT_SPEND' },
+    select: { bookingId: true, amountCents: true },
+  });
+  for (const e of spent) if (e.bookingId) parts.set(e.bookingId, (parts.get(e.bookingId) ?? 0) - e.amountCents);
+  return parts;
+}
+
+const holdReleased = (bookingId: string) => prisma.booking.updateMany({ where: { id: bookingId, voidPending: true }, data: { voidPending: false } });
+
+/** Last resort: the card was captured although the request closed. Gives everything back, once per booking. */
+async function refundLateCapture(b: TBookingRow) {
+  if (!b.paymentIntentId) return;
+  const amountCents = await cardPartOf(b);
+  logger.error({ bookingId: b.id, status: b.status, amountCents }, 'card was captured on a closed request, refunding');
+  const key = `${b.id}:settle:refund`;
+  const r = await getPaymentProvider().refund({ paymentIntentId: b.paymentIntentId, amountCents, idempotencyKey: key });
+  await writeLedger(prisma, [
+    { bookingId: b.id, userId: b.clientId, kind: 'CHARGE', amountCents, currency: b.currency, providerRef: b.paymentIntentId, idempotencyKey: `${b.id}:charge` },
+    { bookingId: b.id, userId: b.clientId, kind: 'REFUND', amountCents, currency: b.currency, providerRef: r.id, idempotencyKey: key },
+  ]);
+  await holdReleased(b.id);
+}
+
 /**
- * Close a booking and move the money per `s`. Provider calls run first with one idempotency
- * key per booking ("settle"), so a booking can only ever be refunded once at Stripe.
+ * Release the card hold of a closed request. On failure the booking keeps `voidPending`, and the
+ * minute job tries again. Returns true once the hold is gone. Never throws.
+ */
+async function releaseHold(b: TBookingRow, idempotencyKey = `${b.id}:void`): Promise<boolean> {
+  if (!b.paymentIntentId) return true;
+  try {
+    const provider = getPaymentProvider();
+    try {
+      await provider.cancel(b.paymentIntentId, idempotencyKey);
+    } catch (err) {
+      const { status } = await provider.getClientSecret(b.paymentIntentId);
+      if (status === 'succeeded') {
+        await refundLateCapture(b);
+        return true;
+      }
+      // Already cancelled is what we want; anything else is a real failure.
+      if (status !== 'canceled') throw err;
+    }
+    await holdReleased(b.id);
+    return true;
+  } catch (err) {
+    logger.error({ err, bookingId: b.id }, 'card hold release failed, will retry');
+    return false;
+  }
+}
+
+/** Minute job: try again for one closed request. A fresh key, because Stripe replays the old failure for a used one. */
+export async function retryVoid(bookingId: string, now = new Date()): Promise<boolean> {
+  const b = await prisma.booking.findUnique({ where: { id: bookingId } });
+  if (!b || !b.voidPending || b.status === 'REQUESTED' || b.acceptedAt) return false;
+  return releaseHold(b, `${b.id}:void:${Math.floor(now.getTime() / MINUTE)}`);
+}
+
+/** The hold went through after the request closed (expired, cancelled, taken): release it. */
+async function releaseLateHold(bookingId: string, now: Date) {
+  await prisma.booking.updateMany({ where: { id: bookingId, acceptedAt: null }, data: { voidPending: true } });
+  await retryVoid(bookingId, now);
+}
+
+/**
+ * Close a booking and move the money per `s`. A request that was never accepted is closed first
+ * (only while no accept is running) and its card hold is released after. For captured bookings the status
+ * change comes first and locks the row, then the refund runs with one idempotency key per booking ("settle").
+ * So of two exits at the same moment only the winner moves money, and a failed refund undoes the status change.
  */
 async function finish(
   l: TLoaded,
@@ -178,31 +285,44 @@ async function finish(
     countCancel?: boolean;
     countComplete?: boolean;
     ledger?: TLedgerInput[];
+    /** Extra condition on the status change. */
+    guard?: Prisma.BookingWhereInput;
+    /** More writes in the same transaction. */
+    inTx?: (tx: Tx) => Promise<void>;
+    /** False when the creator never saw the request. */
+    seen?: boolean;
+    now?: Date;
+    /** Replaces the usual notifications and chat row of this status. */
+    tellAs?: { announce: () => void; note: string };
+    /** Both sides get a receipt, as after a release. */
+    paidInFull?: boolean;
   } = {},
 ) {
   const { b, creator } = l;
   assertTransition(b.status, to);
-  const provider = getPaymentProvider();
   const captured = b.status !== 'REQUESTED';
-
-  let refundRef: string | null = null;
-  if (b.paymentIntentId && !captured) {
-    try {
-      await provider.cancel(b.paymentIntentId, `${b.id}:void`);
-    } catch (err) {
-      // Nothing was captured; an already-cancelled or never-confirmed intent is fine.
-      logger.warn({ err, bookingId: b.id }, 'payment intent cancel failed');
+  const holdToRelease = !captured && !!b.paymentIntentId;
+  if (!captured && b.acceptClaimedAt) {
+    const claim = await recoverClaim(b.id, extra.now);
+    if (claim !== 'FREE') {
+      throw new AppError(httpStatus.CONFLICT, claim === 'BUSY' ? ACCEPT_RUNNING : 'Booking changed, reload and try again');
     }
-  }
-  if (s.toCardCents > 0) {
-    if (!b.paymentIntentId) throw new Error(`Booking ${b.id} has card refund but no payment intent`);
-    const r = await provider.refund({ paymentIntentId: b.paymentIntentId, amountCents: s.toCardCents, idempotencyKey: `${b.id}:settle:refund` });
-    refundRef = r.id;
   }
 
   const payoutAt = new Date(Date.now() + (await rule('PAYOUT_DELAY_HOURS')) * HOUR);
   await prisma.$transaction(async (tx) => {
-    await transition(tx, b, to, actorId, extra.data, { ...extra.meta, settlement: s });
+    await transition(
+      tx, b, to, actorId,
+      { ...extra.data, ...(holdToRelease ? { voidPending: true } : {}) },
+      { ...extra.meta, settlement: s },
+      captured ? (extra.guard ?? {}) : { ...extra.guard, acceptClaimedAt: null },
+    );
+    let refundRef: string | null = null;
+    if (s.toCardCents > 0) {
+      if (!b.paymentIntentId) throw new Error(`Booking ${b.id} has card refund but no payment intent`);
+      const r = await getPaymentProvider().refund({ paymentIntentId: b.paymentIntentId, amountCents: s.toCardCents, idempotencyKey: `${b.id}:settle:refund` });
+      refundRef = r.id;
+    }
     if (s.toCreditCents > 0) {
       await grantCredit(tx, { userId: b.clientId, amountCents: s.toCreditCents, reason: `booking:${to.toLowerCase()}`, bookingId: b.id });
     }
@@ -215,38 +335,62 @@ async function finish(
     );
     if (extra.countCancel) await tx.creatorProfile.update({ where: { id: creator.id }, data: { cancelCount: { increment: 1 } } });
     if (extra.countComplete) await tx.creatorProfile.update({ where: { id: creator.id }, data: { completedCount: { increment: 1 } } });
-  });
-  announce(l, to, actorId);
+    await extra.inTx?.(tx);
+  }, { timeout: REFUND_TX_TIMEOUT_MS });
+  if (holdToRelease) await releaseHold(b);
+  if (extra.tellAs) extra.tellAs.announce();
+  else announce(l, to, actorId, extra.seen, !captured && !holdToRelease);
   // PAY-08: email receipts (best effort, never throws).
-  void emailBookingReceipts(b.id, to, s.toCardCents + s.toCreditCents);
+  void emailBookingReceipts(b.id, extra.paidInFull ? 'RELEASED' : to, s.toCardCents + s.toCreditCents, captured);
   // CHAT-03: cancellation row, then the chat locks (CHAT_OPEN_STATUSES excludes cancelled).
   if (to === 'CANCELLED_BY_CLIENT' || to === 'CANCELLED_BY_CREATOR') {
     const who = to === 'CANCELLED_BY_CLIENT' ? SYSTEM_TEXT.cancelledByClient : SYSTEM_TEXT.cancelledByCreator;
-    await systemNote(b.id, who, SYSTEM_TEXT.chatLocked);
+    await systemNote(b.id, extra.tellAs?.note ?? who, SYSTEM_TEXT.chatLocked);
   }
 }
 
-async function fullRefund(l: TLoaded, to: TBookingStatus, tier: TCancelTier, actorId: string | null, countCancel = false) {
+type TCloseExtra = Pick<NonNullable<Parameters<typeof finish>[4]>, 'countCancel' | 'guard' | 'inTx' | 'seen' | 'now'>;
+
+/** Everything goes back to the client: hold released if never accepted, full refund if already charged. */
+async function fullRefund(l: TLoaded, to: TBookingStatus, tier: TCancelTier, actorId: string | null, extra: TCloseExtra = {}) {
   const paid = await paidOf(prisma, l.b.id);
   const rates = { feeRate: await feeRate(), lateRefundRate: 0, creditServiceRate: 0 };
   const s = quoteCancellation(tier, paid, rates);
   await finish(l, to, actorId, s, {
-    // Declined and expired are not cancellations; only creator cancel / no-show record a tier.
+    // Declined, expired and taken are not cancellations; only creator cancel / no-show record a tier.
     data: to === 'CANCELLED_BY_CREATOR' ? { cancelledAt: new Date(), cancelledBy: actorId, cancelTier: tier } : {},
     meta: { tier },
-    countCancel,
+    ...extra,
   });
 }
 
 /** Booking as one party sees it: the creator never sees the check-in code, nor the exact place before accept. */
 export function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
-  const { sessionCode, paymentIntentId, ...rest } = b;
-  void paymentIntentId;
-  if (viewer === 'client') return { ...rest, sessionCode };
+  const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, ...rest } = b;
+  void paymentIntentId; void acceptClaimedAt; void voidPending;
+  if (viewer === 'client') return { ...rest, groupId, sessionCode };
+  // The creator is not told that other creators were asked too.
   return { ...rest, placeText: b.acceptedAt ? b.placeText : null };
 }
 
 // ---------- client actions ----------
+
+/**
+ * R3: one active booking per client. Open Now requests of one group count as one, up to
+ * REQUEST_ASK_MAX creators at once and each creator once (ADR-0019).
+ */
+async function assertCanAsk(db: Tx, clientId: string, creatorId: string, groupId: string | null, askMax: number) {
+  const active = await db.booking.findMany({
+    where: { clientId, status: { in: ACTIVE_STATUSES } },
+    select: { id: true, status: true, groupId: true, creatorId: true },
+  });
+  const open = groupId ? active.filter((b) => b.groupId === groupId && b.status === 'REQUESTED') : [];
+  if (active.length > open.length) throw new AppError(httpStatus.CONFLICT, 'You already have an active booking');
+  if (open.some((b) => b.creatorId === creatorId)) throw new AppError(httpStatus.CONFLICT, 'You already asked this creator');
+  if (open.length > 0 && open.length >= askMax) throw new AppError(httpStatus.CONFLICT, `You can ask up to ${askMax} creators at once`);
+}
+
+const GROUP_CLOSED = 'This request was already answered. Start a new one';
 
 export async function requestBooking(clientId: string, input: TRequestInput) {
   const now = new Date();
@@ -260,20 +404,31 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
     throw new AppError(httpStatus.BAD_REQUEST, 'This creator is on vacation');
   }
 
-  const startsAt = new Date(input.startsAt);
-  if (startsAt.getTime() <= now.getTime()) throw new AppError(httpStatus.BAD_REQUEST, 'Start time must be in the future');
+  const kind = input.kind ?? 'SCHEDULED';
+  const isNow = kind === 'NOW';
+  const expiresAt = await deadlineFor(kind, input.startsAt ? new Date(input.startsAt) : null, now);
+  // A Now request has no start until accept; the request time is kept as a stand-in.
+  const startsAt = isNow || !input.startsAt ? now : new Date(input.startsAt);
+  if (isNow && !isAvailableNow(creator, now)) {
+    throw new AppError(httpStatus.CONFLICT, 'This creator is offline. Choose someone available now, or schedule a time');
+  }
   if (checkContact(input.brief).blocked || checkContact(input.placeText).blocked) {
     await recordViolation(clientId, 'NOTE', [...checkContact(input.brief).reasons, ...checkContact(input.placeText).reasons]);
     throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   }
 
-  const active = await prisma.booking.count({ where: { clientId, status: { in: ACTIVE_STATUSES } } });
-  if (active > 0) throw new AppError(httpStatus.CONFLICT, 'You already have an active booking');
+  const joinGroupId = isNow ? (input.groupId ?? null) : null;
+  if (joinGroupId) {
+    const group = await prisma.bookingGroup.findUnique({ where: { id: joinGroupId } });
+    if (!group || group.clientId !== clientId) throw new AppError(httpStatus.NOT_FOUND, 'Request not found');
+    if (group.wonBookingId) throw new AppError(httpStatus.CONFLICT, GROUP_CLOSED);
+  }
+  const askMax = await rule('REQUEST_ASK_MAX');
+  // Early answer before anything is created at Stripe; checked again under a lock below.
+  await assertCanAsk(prisma, clientId, creator.id, joinGroupId, askMax);
 
   const priceCents = offer.priceCents;
   const { platformFeeCents, creatorCents } = splitPrice(priceCents, await feeRate());
-  const ttlHours = await rule('REQUEST_TTL_HOURS');
-  const expiresAt = new Date(Math.min(now.getTime() + ttlHours * HOUR, startsAt.getTime()));
 
   // Work out credit before charging, so the payment intent has the right amount.
   let promo: TCheckedPromo | null = null;
@@ -289,16 +444,39 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
 
   const id = randomUUID();
   const provider = cardCents > 0 ? getPaymentProvider() : null;
+  // Customer and sheet key come first, so a failure here leaves no intent behind (T-060).
+  const sheet = provider ? await sheetCustomer(provider, await getOrCreateCustomer(provider, clientId)) : NO_SHEET_CUSTOMER;
   const pi = provider
-    ? await provider.createPaymentIntent({ bookingId: id, amountCents: cardCents, currency: offer.currency, idempotencyKey: `${id}:pi` })
+    ? await provider.createPaymentIntent({
+        bookingId: id,
+        customerId: sheet.customerId ?? undefined,
+        amountCents: cardCents,
+        currency: offer.currency,
+        idempotencyKey: `${id}:pi`,
+      })
     : null;
-  if (provider && pi && !pi.clientSecret) {
-    await provider.cancel(pi.id, `${id}:void`).catch(() => undefined);
+  // No booking row exists yet and the client never got the secret, so there is no money on this intent.
+  const dropIntent = async () => {
+    if (provider && pi) await provider.cancel(pi.id, `${id}:void`).catch((err) => logger.error({ err, paymentIntentId: pi.id }, 'unused payment intent cancel failed'));
+  };
+  if (pi && !pi.clientSecret) {
+    await dropIntent();
     throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now. Please try again later.');
   }
 
   try {
     const booking = await prisma.$transaction(async (tx) => {
+      // Locks the client's row: two requests at the same moment queue here, so the checks below hold.
+      await tx.user.updateMany({ where: { id: clientId }, data: { updatedAt: new Date() } });
+      await assertCanAsk(tx, clientId, creator.id, joinGroupId, askMax);
+      let groupId = joinGroupId;
+      if (joinGroupId) {
+        // Locks the group against an accept finishing right now.
+        const open = await tx.bookingGroup.updateMany({ where: { id: joinGroupId, clientId, wonBookingId: null }, data: { updatedAt: new Date() } });
+        if (open.count !== 1) throw new AppError(httpStatus.CONFLICT, GROUP_CLOSED);
+      } else if (isNow) {
+        groupId = (await tx.bookingGroup.create({ data: { clientId } })).id;
+      }
       if (promo) await claimPromo(tx, clientId, promo);
       const created = await tx.booking.create({
         data: {
@@ -306,6 +484,9 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
           clientId,
           creatorId: creator.id,
           offerId: offer.id,
+          kind,
+          groupId,
+          requestedAt: now,
           startsAt,
           whereKind: input.whereKind,
           placeText: input.placeText ?? null,
@@ -334,15 +515,16 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
       return created;
     });
     // Paid fully with credit: nothing to wait for. Otherwise the creator hears once the hold is confirmed.
-    if (cardCents === 0) tellCreatorOfRequest(creator.userId, id);
+    if (cardCents === 0) tellCreatorOfRequest(creator.userId, booking);
     return {
-      booking: { ...viewFor(booking, 'client'), paymentPending: cardCents > 0 },
+      booking: { ...viewFor(booking, 'client'), paymentPending: cardCents > 0, cardCents },
       clientSecret: pi?.clientSecret ?? null,
+      ...(pi ? sheet : NO_SHEET_CUSTOMER),
       cardCents,
       creditCents,
     };
   } catch (err) {
-    if (provider && pi) await provider.cancel(pi.id, `${id}:void`).catch(() => undefined);
+    await dropIntent();
     throw err;
   }
 }
@@ -354,12 +536,14 @@ export async function getPaymentSecret(clientId: string, bookingId: string) {
   const noHold = () => new AppError(httpStatus.CONFLICT, 'No card payment is waiting for this booking');
   if (!l.b.paymentIntentId || (await pendingHoldIds([l.b])).size === 0) throw noHold();
   if (!isPaymentConfigured()) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
-  const pi = await getPaymentProvider().getClientSecret(l.b.paymentIntentId);
+  const provider = getPaymentProvider();
+  const pi = await provider.getClientSecret(l.b.paymentIntentId);
   // requires_capture: card already held, the webhook is on its way. canceled: nothing to pay into.
   if (pi.status === 'requires_capture' || pi.status === 'canceled' || pi.status === 'succeeded') throw noHold();
   if (!pi.clientSecret) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
   const paid = await paidOf(prisma, bookingId);
-  return { clientSecret: pi.clientSecret, cardCents: l.b.priceCents - paid.creditCents };
+  const sheet = await sheetCustomerForIntent(provider, clientId, pi.customerId);
+  return { clientSecret: pi.clientSecret, ...sheet, cardCents: l.b.priceCents - paid.creditCents };
 }
 
 export async function quoteClientCancel(clientId: string, bookingId: string, now = new Date()) {
@@ -392,6 +576,7 @@ export async function cancelByClient(clientId: string, bookingId: string, now = 
   await finish(l, 'CANCELLED_BY_CLIENT', clientId, s, {
     data: { cancelledAt: now, cancelledBy: clientId, cancelTier: tier },
     meta: { tier },
+    now,
   });
   return { tier, ...s };
 }
@@ -405,7 +590,7 @@ export async function reportNoShow(clientId: string, bookingId: string, now = ne
   if (now.getTime() < l.b.startsAt.getTime() + grace * 60_000) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Too early to report a no-show');
   }
-  await fullRefund(l, 'CANCELLED_BY_CREATOR', 'NO_SHOW', clientId, true);
+  await fullRefund(l, 'CANCELLED_BY_CREATOR', 'NO_SHOW', clientId, { countCancel: true });
 }
 
 export async function approve(clientId: string, bookingId: string) {
@@ -438,43 +623,237 @@ async function assertCreatorCanWork(userId: string, creator: TCreatorRow) {
   }
 }
 
-export async function accept(creatorUserId: string, bookingId: string, now = new Date()) {
+const ACCEPT_RUNNING = 'This request is being accepted right now. Please try again in a moment';
+const TAKEN_MESSAGE = 'Another creator accepted this request first';
+
+/** Undo a claim so the request (and its group) can be accepted, declined or expire again. */
+async function releaseClaim(b: TBookingRow, claimedAt: Date) {
+  await prisma.$transaction(async (tx) => {
+    const mine = await tx.booking.updateMany({
+      where: { id: b.id, status: 'REQUESTED', acceptClaimedAt: claimedAt },
+      data: { acceptClaimedAt: null, arrivalMinutes: null },
+    });
+    if (mine.count === 1 && b.groupId) {
+      await tx.bookingGroup.updateMany({
+        where: { id: b.groupId, claimedBookingId: b.id, wonBookingId: null },
+        data: { claimedBookingId: null, claimedAt: null },
+      });
+    }
+  });
+}
+
+/**
+ * Capture the hold of a claimed request. The key belongs to the claim, so trying again is safe: Stripe
+ * answers with the first result, or with a conflict while the first call is still running.
+ * REJECTED means it is certain that this capture can never land. UNKNOWN means it still might.
+ */
+async function tryCapture(b: TBookingRow, paymentIntentId: string, claimedAt: Date): Promise<'CAPTURED' | 'REJECTED' | 'UNKNOWN'> {
+  const provider = getPaymentProvider();
+  try {
+    await provider.capture(paymentIntentId, `${b.id}:capture:${claimedAt.getTime()}`);
+    return 'CAPTURED';
+  } catch (err) {
+    logger.warn({ err, bookingId: b.id }, 'capture failed');
+    try {
+      const { status } = await provider.getClientSecret(paymentIntentId);
+      if (status === 'succeeded') return 'CAPTURED'; // only the answer was lost
+      if (status === 'canceled') return 'REJECTED';
+      // A hold that still looks open after a timeout proves nothing: the first call may be on its way.
+      return isDefiniteRejection(err) && status !== 'processing' ? 'REJECTED' : 'UNKNOWN';
+    } catch (readErr) {
+      logger.error({ err: readErr, bookingId: b.id }, 'capture result unknown, left for recovery');
+      return 'UNKNOWN';
+    }
+  }
+}
+
+/** Cancel the intent of an accept nobody finished. Once cancelled, no late capture can land. */
+async function cancelAbandoned(b: TBookingRow, paymentIntentId: string, now: Date): Promise<'CAPTURED' | 'CANCELED' | 'UNKNOWN'> {
+  const provider = getPaymentProvider();
+  try {
+    await provider.cancel(paymentIntentId, `${b.id}:abandon:${Math.floor(now.getTime() / MINUTE)}`);
+    return 'CANCELED';
+  } catch (err) {
+    const { status } = await provider.getClientSecret(paymentIntentId);
+    if (status === 'succeeded') return 'CAPTURED';
+    if (status === 'canceled') return 'CANCELED';
+    logger.error({ err, bookingId: b.id }, 'abandoned accept not cancelled, will retry');
+    return 'UNKNOWN';
+  }
+}
+
+/**
+ * Deal with a claim left on a request. BUSY: an accept is running, or Stripe cannot tell yet (the minute
+ * job asks again). ACCEPTED: an interrupted accept was finished here. FREE: the claim is gone and its
+ * capture can never land. A very old claim is not charged any more: its intent is cancelled and the request closed.
+ */
+export async function recoverClaim(bookingId: string, now = new Date()): Promise<'FREE' | 'BUSY' | 'ACCEPTED'> {
+  const l = await load(bookingId);
+  const claimedAt = l.b.acceptClaimedAt;
+  if (l.b.status !== 'REQUESTED' || !claimedAt) return l.b.acceptedAt ? 'ACCEPTED' : 'FREE';
+  if (now.getTime() - claimedAt.getTime() < ACCEPT_CLAIM_STALE_MS) return 'BUSY';
+  const cardCents = await cardPartOf(l.b);
+  if (cardCents > 0 && l.b.paymentIntentId) {
+    const giveUp = now.getTime() - claimedAt.getTime() >= ACCEPT_CLAIM_GIVE_UP_MS;
+    let result: 'CAPTURED' | 'REJECTED' | 'CANCELED' | 'UNKNOWN';
+    try {
+      result = giveUp ? await cancelAbandoned(l.b, l.b.paymentIntentId, now) : await tryCapture(l.b, l.b.paymentIntentId, claimedAt);
+    } catch (err) {
+      logger.error({ err, bookingId }, 'stale accept not settled, will retry');
+      result = 'UNKNOWN';
+    }
+    if (result === 'UNKNOWN') return 'BUSY';
+    if (result === 'CAPTURED') {
+      await finalizeAccept(l, claimedAt, cardCents);
+      return 'ACCEPTED';
+    }
+    if (result === 'CANCELED') {
+      await releaseClaim(l.b, claimedAt);
+      // The hold is gone, so this request cannot be accepted any more. The creator did answer: not counted as ignored.
+      const closed = await load(bookingId);
+      if (closed.b.status === 'REQUESTED' && !closed.b.acceptClaimedAt) await fullRefund(closed, 'EXPIRED', 'BEFORE_ACCEPT', null, { seen: false, now });
+      return 'FREE';
+    }
+  }
+  await releaseClaim(l.b, claimedAt);
+  return 'FREE';
+}
+
+/**
+ * Take the request, and its group, before any card is touched. Only one accept can hold a group, so a
+ * creator who loses is stopped here and that hold is never captured.
+ * Returns the claim time, or null when an earlier, interrupted accept of this same booking was just finished instead.
+ * `clock` is read right before the claim is written, so slow steps before it never shorten the claim.
+ */
+async function claimAccept(b: TBookingRow, arrivalMinutes: number | null, clock: () => Date): Promise<Date | null> {
+  const group = b.groupId ? await prisma.bookingGroup.findUnique({ where: { id: b.groupId } }) : null;
+  if (group?.wonBookingId) throw new AppError(httpStatus.CONFLICT, TAKEN_MESSAGE);
+  const holder = group?.claimedBookingId ?? (b.acceptClaimedAt ? b.id : null);
+  if (holder) {
+    const state = await recoverClaim(holder, clock());
+    if (state === 'BUSY') throw new AppError(httpStatus.CONFLICT, ACCEPT_RUNNING);
+    if (state === 'ACCEPTED') {
+      if (holder === b.id) return null;
+      throw new AppError(httpStatus.CONFLICT, TAKEN_MESSAGE);
+    }
+  }
+  const claimedAt = clock();
+  await prisma.$transaction(async (tx) => {
+    const mine = await tx.booking.updateMany({
+      where: { id: b.id, status: 'REQUESTED', acceptClaimedAt: null, expiresAt: { gt: claimedAt } },
+      data: { acceptClaimedAt: claimedAt, arrivalMinutes },
+    });
+    if (mine.count !== 1) throw new AppError(httpStatus.CONFLICT, 'Booking changed, reload and try again');
+    if (!b.groupId) return;
+    const won = await tx.bookingGroup.updateMany({
+      where: { id: b.groupId, wonBookingId: null, claimedBookingId: null },
+      data: { claimedBookingId: b.id, claimedAt },
+    });
+    if (won.count !== 1) throw new AppError(httpStatus.CONFLICT, ACCEPT_RUNNING);
+  });
+  return claimedAt;
+}
+
+/** Capture for a running accept. Frees the claim only on a definite refusal; otherwise recovery decides later. */
+async function captureClaimed(b: TBookingRow, paymentIntentId: string, claimedAt: Date) {
+  const result = await tryCapture(b, paymentIntentId, claimedAt);
+  if (result === 'CAPTURED') return;
+  if (result === 'UNKNOWN') {
+    throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'We could not confirm the payment yet. Please check the booking in a few minutes');
+  }
+  await releaseClaim(b, claimedAt);
+  throw new AppError(httpStatus.PAYMENT_REQUIRED, 'Client payment is not confirmed yet');
+}
+
+/** Card captured (or paid with credit): the claimed request becomes the booking and wins its group. */
+async function finalizeAccept(l: TLoaded, claimedAt: Date, cardCents: number) {
+  const { b, creator } = l;
+  const startsAt = b.kind === 'NOW' ? new Date(claimedAt.getTime() + (b.arrivalMinutes ?? ARRIVAL_MINUTES.min) * MINUTE) : b.startsAt;
+  const wasOnline = await prisma.$transaction(async (tx) => {
+    await transition(
+      tx, b, 'ACCEPTED', creator.userId,
+      { acceptedAt: claimedAt, acceptClaimedAt: null, startsAt },
+      b.kind === 'NOW' ? { arrivalMinutes: b.arrivalMinutes } : undefined,
+      { acceptClaimedAt: claimedAt },
+    );
+    if (b.groupId) {
+      const won = await tx.bookingGroup.updateMany({ where: { id: b.groupId, claimedBookingId: b.id, wonBookingId: null }, data: { wonBookingId: b.id } });
+      if (won.count !== 1) throw new AppError(httpStatus.CONFLICT, TAKEN_MESSAGE);
+    }
+    await writeLedger(tx, [
+      { bookingId: b.id, userId: b.clientId, kind: 'CHARGE', amountCents: cardCents, currency: b.currency, providerRef: b.paymentIntentId, idempotencyKey: `${b.id}:charge` },
+      { bookingId: b.id, kind: 'HOLD', amountCents: b.priceCents, currency: b.currency, idempotencyKey: `${b.id}:hold` },
+    ]);
+    const off = await tx.creatorProfile.updateMany({ where: { id: creator.id, online: true }, data: switchOff('BOOKED') });
+    if (off.count === 0) await tx.creatorProfile.updateMany({ where: { id: creator.id }, data: { nowIgnoredCount: 0 } });
+    return off.count > 0;
+  });
+  announce(l, 'ACCEPTED', creator.userId);
+  if (wasOnline) tellSwitchedOff(creator.userId, 'BOOKED');
+  if (b.groupId) {
+    // The win is saved; a failure here is picked up by the minute job.
+    await closeSiblings(b.groupId).catch((err) => logger.error({ err, groupId: b.groupId }, 'closing other requests failed, will retry'));
+  }
+}
+
+/** A group was won: every other open request moves to TAKEN, its hold is released and its credit returned. */
+export async function closeSiblings(groupId: string, now = new Date()): Promise<number> {
+  const group = await prisma.bookingGroup.findUnique({ where: { id: groupId } });
+  if (!group?.wonBookingId) return 0;
+  const open = await prisma.booking.findMany({ where: { groupId, status: 'REQUESTED' }, select: { id: true } });
+  let closed = 0;
+  for (const { id } of open) {
+    try {
+      const l = await load(id);
+      const seen = (await pendingHoldIds([l.b])).size === 0;
+      await fullRefund(l, 'TAKEN', 'BEFORE_ACCEPT', null, { seen, now });
+      closed++;
+    } catch (err) {
+      logger.warn({ err, bookingId: id }, 'taken request not closed yet');
+    }
+  }
+  const left = await prisma.booking.count({ where: { groupId, status: 'REQUESTED' } });
+  if (left === 0) await prisma.bookingGroup.updateMany({ where: { id: groupId, closedAt: null }, data: { closedAt: now } });
+  return closed;
+}
+
+export async function accept(creatorUserId: string, bookingId: string, now = new Date(), input: { arrivalMinutes?: unknown } = {}) {
+  const startedAt = Date.now();
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
   await assertCreatorCanSee(l);
+  if (l.b.status === 'TAKEN') throw new AppError(httpStatus.CONFLICT, TAKEN_MESSAGE);
   assertTransition(l.b.status, 'ACCEPTED');
   if (l.b.expiresAt.getTime() <= now.getTime()) throw new AppError(httpStatus.CONFLICT, 'This request has expired');
   await assertCreatorCanWork(creatorUserId, l.creator);
-
-  const paid = await paidOf(prisma, bookingId);
-  const cardCents = l.b.priceCents - paid.creditCents;
-  const provider = getPaymentProvider();
-  if (cardCents > 0) {
-    if (!l.b.paymentIntentId) throw new AppError(httpStatus.PAYMENT_REQUIRED, 'Client payment missing');
-    try {
-      await provider.capture(l.b.paymentIntentId, `${bookingId}:capture`);
-    } catch (err) {
-      logger.warn({ err, bookingId }, 'capture failed');
-      throw new AppError(httpStatus.PAYMENT_REQUIRED, 'Client payment is not confirmed yet');
+  let arrivalMinutes: number | null = null;
+  if (l.b.kind === 'NOW') {
+    const parsed = arrivalSchema.safeParse(input.arrivalMinutes);
+    if (!parsed.success) {
+      throw new AppError(httpStatus.BAD_REQUEST, `Choose when you will arrive, from ${ARRIVAL_MINUTES.min} to ${ARRIVAL_MINUTES.max} minutes`);
     }
+    arrivalMinutes = parsed.data;
   }
 
+  const cardCents = await cardPartOf(l.b);
+  if (cardCents > 0 && !l.b.paymentIntentId) throw new AppError(httpStatus.PAYMENT_REQUIRED, 'Client payment missing');
+
+  const claimedAt = await claimAccept(l.b, arrivalMinutes, () => new Date(now.getTime() + Date.now() - startedAt));
+  if (!claimedAt) return;
+  const claimed: TLoaded = { ...l, b: { ...l.b, acceptClaimedAt: claimedAt, arrivalMinutes } };
+  if (cardCents > 0 && l.b.paymentIntentId) await captureClaimed(claimed.b, l.b.paymentIntentId, claimedAt);
+
   try {
-    await prisma.$transaction(async (tx) => {
-      await transition(tx, l.b, 'ACCEPTED', creatorUserId, { acceptedAt: now });
-      await writeLedger(tx, [
-        { bookingId, userId: l.b.clientId, kind: 'CHARGE', amountCents: cardCents, currency: l.b.currency, providerRef: l.b.paymentIntentId, idempotencyKey: `${bookingId}:charge` },
-        { bookingId, kind: 'HOLD', amountCents: l.b.priceCents, currency: l.b.currency, idempotencyKey: `${bookingId}:hold` },
-      ]);
-    });
-    announce(l, 'ACCEPTED', creatorUserId);
+    await finalizeAccept(claimed, claimedAt, cardCents);
   } catch (err) {
-    // Lost a race (e.g. expired meanwhile): give the captured money back.
-    if (cardCents > 0 && l.b.paymentIntentId) {
-      await provider
-        .refund({ paymentIntentId: l.b.paymentIntentId, amountCents: cardCents, idempotencyKey: `${bookingId}:settle:refund` })
-        .catch((e) => logger.error({ err: e, bookingId }, 'compensating refund failed'));
+    const current = await prisma.booking.findUnique({ where: { id: bookingId } }).catch(() => null);
+    if (current?.acceptedAt) return; // saved after all (recovery finished it, or only the answer was lost)
+    if (current && current.status !== 'REQUESTED' && cardCents > 0) {
+      // Last resort: the request closed although it was claimed. Give the captured money back.
+      await prisma.booking.updateMany({ where: { id: bookingId }, data: { voidPending: true } });
+      await refundLateCapture(current).catch((e) => logger.error({ err: e, bookingId }, 'compensating refund failed, will retry'));
     }
+    // Still REQUESTED: the claim stays, so nobody else can take the group, and the minute job finishes it.
     throw err;
   }
 }
@@ -483,13 +862,18 @@ export async function decline(creatorUserId: string, bookingId: string) {
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
   await assertCreatorCanSee(l);
-  await fullRefund(l, 'DECLINED', 'BEFORE_ACCEPT', creatorUserId);
+  await fullRefund(l, 'DECLINED', 'BEFORE_ACCEPT', creatorUserId, {
+    // Any answer ends a run of ignored Now requests.
+    inTx: async (tx) => {
+      await tx.creatorProfile.updateMany({ where: { id: l.creator.id }, data: { nowIgnoredCount: 0 } });
+    },
+  });
 }
 
 export async function cancelByCreator(creatorUserId: string, bookingId: string) {
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
-  await fullRefund(l, 'CANCELLED_BY_CREATOR', 'CREATOR_CANCEL', creatorUserId, true);
+  await fullRefund(l, 'CANCELLED_BY_CREATOR', 'CREATOR_CANCEL', creatorUserId, { countCancel: true });
 }
 
 export async function onTheWay(creatorUserId: string, bookingId: string) {
@@ -530,6 +914,63 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   await systemNote(bookingId, SYSTEM_TEXT.checkedIn, SYSTEM_TEXT.started);
 }
 
+/** When the creator may mark a client no-show. `startsAt` of an accepted Now booking is accept time + arrival. */
+const clientNoShowAt = async (b: TBookingRow) => new Date(b.startsAt.getTime() + (await rule('CLIENT_NO_SHOW_MINUTES')) * MINUTE);
+
+/** What the creator's app shows before marking: the time it opens and the exact amounts. Null when it cannot happen. */
+async function clientNoShowInfo(b: TBookingRow) {
+  if (b.status !== 'ACCEPTED' && b.status !== 'ON_THE_WAY') return null;
+  return { availableAt: await clientNoShowAt(b), priceCents: b.priceCents, feeCents: b.platformFeeCents, payoutCents: b.creatorCents };
+}
+
+/**
+ * Refund Policy "You do not show up": the creator is at the agreed place and has no code after
+ * CLIENT_NO_SHOW_MINUTES. No refund; the creator is paid like on a normal release. Stored as
+ * CANCELLED_BY_CLIENT + tier NO_SHOW (a creator no-show is CANCELLED_BY_CREATOR + NO_SHOW), because
+ * the session never took place: no review, no tip, no completed booking.
+ */
+export async function markClientNoShow(creatorUserId: string, bookingId: string, input: { atPlace?: unknown }, now = new Date()) {
+  const l = await load(bookingId);
+  asCreator(l, creatorUserId);
+  assertTransition(l.b.status, 'CANCELLED_BY_CLIENT');
+  const info = await clientNoShowInfo(l.b);
+  if (!info) throw new AppError(httpStatus.CONFLICT, 'Only an accepted booking can be marked as a client no-show');
+  if (input.atPlace !== true) throw new AppError(httpStatus.BAD_REQUEST, 'Confirm that you are at the agreed place');
+  if (now.getTime() < info.availableAt.getTime()) throw new AppError(httpStatus.BAD_REQUEST, 'Too early to mark a client no-show');
+
+  await finish(l, 'CANCELLED_BY_CLIENT', creatorUserId, await releaseSettlement(l.b), {
+    data: { cancelledAt: now, cancelledBy: creatorUserId, cancelTier: 'NO_SHOW' },
+    meta: { tier: 'NO_SHOW', clientNoShow: true, atPlace: true, startsAt: l.b.startsAt.toISOString(), markedAt: now.toISOString() },
+    // A new start time accepted meanwhile means it is too early again.
+    guard: { startsAt: l.b.startsAt, startedAt: null },
+    ledger: [releaseLine(l.b)],
+    paidInFull: true,
+    tellAs: {
+      note: SYSTEM_TEXT.clientNoShow,
+      announce: () => {
+        const p = { bookingId };
+        tell(l.b.clientId, 'payment.client_no_show', p, 'You were marked as a no-show',
+          'Your creator waited at the agreed place and did not get your code. This booking is not refunded. If this is wrong, contact support from Help in the app.');
+        tell(creatorUserId, 'payment.client_no_show', p, 'Client no-show recorded',
+          'You are paid in full for this booking, less the Makora fee. Your payout is scheduled.');
+      },
+    },
+  });
+  return { priceCents: info.priceCents, feeCents: info.feeCents, payoutCents: info.payoutCents };
+}
+
+/** Only the creator's own delivery uploads, and no preview that gives away a full file. */
+function assertDeliveryFiles(creatorUserId: string, files: NonNullable<TDeliverInput['files']>) {
+  const bad = (message: string) => new AppError(httpStatus.BAD_REQUEST, message);
+  if (files.length > DELIVERY_MAX_FILES) throw bad(`You can deliver up to ${DELIVERY_MAX_FILES} files`);
+  const full = new Set(files.map((f) => f.fileUrl));
+  for (const { fileUrl, previewUrl } of files) {
+    const urls = previewUrl ? [fileUrl, previewUrl] : [fileUrl];
+    if (!urls.every((u) => isOwnMediaUrl(creatorUserId, u, 'delivery'))) throw bad('Upload the files in the app first');
+    if (previewUrl && full.has(previewUrl)) throw bad('A preview cannot be the full file');
+  }
+}
+
 export async function deliver(creatorUserId: string, bookingId: string, input: TDeliverInput, now = new Date()) {
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
@@ -537,32 +978,41 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   const offer = await prisma.offer.findUnique({ where: { id: l.b.offerId } });
   const files = input.files ?? [];
   if (offer?.mode !== 'TEACH' && files.length === 0) throw new AppError(httpStatus.BAD_REQUEST, 'Upload at least one file');
+  assertDeliveryFiles(creatorUserId, files);
   await prisma.$transaction(async (tx) => {
     await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now }, { files: files.length });
     for (const f of files) {
       await tx.delivery.create({ data: { bookingId, fileUrl: f.fileUrl, previewUrl: f.previewUrl ?? null } });
     }
   });
-  moderateUploads(creatorUserId, files.map((f) => f.fileUrl), 'delivery');
+  moderateUploads(creatorUserId, files.flatMap((f) => [f.fileUrl, f.previewUrl]), 'delivery');
   announce(l, 'DELIVERED', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.delivered);
 }
 
 // ---------- money exits (also used by admin and jobs) ----------
 
+/** The creator is paid in full less the fee fixed at booking time. Fails when the booking was not fully paid. */
+async function releaseSettlement(b: TBookingRow): Promise<TSettlement> {
+  const paid = await paidOf(prisma, b.id);
+  if (paid.cardCents + paid.creditCents !== b.priceCents) {
+    throw new Error(`Booking ${b.id} paid ${paid.cardCents + paid.creditCents} but price is ${b.priceCents}`);
+  }
+  return { toCardCents: 0, toCreditCents: 0, platformFeeCents: b.platformFeeCents, toCreatorCents: b.creatorCents };
+}
+
+const releaseLine = (b: TBookingRow): TLedgerInput => ({
+  bookingId: b.id, kind: 'RELEASE', amountCents: b.priceCents, currency: b.currency, idempotencyKey: `${b.id}:release`,
+});
+
 /** Release to the creator: client approved, auto-release, or admin closes a dispute for the creator. */
 export async function releaseBooking(bookingId: string, actorId: string | null) {
   const l = await load(bookingId);
   assertTransition(l.b.status, 'RELEASED');
-  const paid = await paidOf(prisma, bookingId);
-  if (paid.cardCents + paid.creditCents !== l.b.priceCents) {
-    throw new Error(`Booking ${bookingId} paid ${paid.cardCents + paid.creditCents} but price is ${l.b.priceCents}`);
-  }
-  const s: TSettlement = { toCardCents: 0, toCreditCents: 0, platformFeeCents: l.b.platformFeeCents, toCreatorCents: l.b.creatorCents };
-  await finish(l, 'RELEASED', actorId, s, {
+  await finish(l, 'RELEASED', actorId, await releaseSettlement(l.b), {
     data: { releasedAt: new Date() },
     countComplete: true,
-    ledger: [{ bookingId, kind: 'RELEASE', amountCents: l.b.priceCents, currency: l.b.currency, idempotencyKey: `${bookingId}:release` }],
+    ledger: [releaseLine(l.b)],
   });
 }
 
@@ -584,21 +1034,40 @@ export async function refundBooking(bookingId: string, opts: { actorId: string |
  * Webhook: Stripe confirmed the card authorisation. Records a HOLD memo line (once per booking)
  * and only then tells the creator. Returns false if nothing changed.
  */
-export async function confirmCardHold(paymentIntentId: string, amountCapturableCents: number) {
+export async function confirmCardHold(paymentIntentId: string, amountCapturableCents: number, now = new Date()) {
   const b = await prisma.booking.findUnique({ where: { paymentIntentId } });
-  if (!b || b.status !== 'REQUESTED') return false;
-  const paid = await paidOf(prisma, b.id);
-  const cardCents = b.priceCents - paid.creditCents;
+  if (!b) return false;
+  if (b.status !== 'REQUESTED') {
+    if (!b.acceptedAt) await releaseLateHold(b.id, now);
+    return false;
+  }
+  const cardCents = await cardPartOf(b);
   if (amountCapturableCents !== cardCents) {
     logger.error({ bookingId: b.id, amountCapturableCents, cardCents }, 'card hold amount does not match booking');
     return false;
   }
-  const n = await writeLedger(prisma, [
-    { bookingId: b.id, userId: b.clientId, kind: 'HOLD', amountCents: cardCents, currency: b.currency, providerRef: paymentIntentId, idempotencyKey: cardHoldKey(b.id) },
-  ]);
-  if (n === 0) return false;
+  // The creator hears about it only now, so the clock of a Now request starts now.
+  const clock = b.kind === 'NOW' ? { requestedAt: now, expiresAt: await deadlineFor('NOW', null, now) } : {};
+  const result = await prisma.$transaction(async (tx) => {
+    const n = await writeLedger(tx, [
+      { bookingId: b.id, userId: b.clientId, kind: 'HOLD', amountCents: cardCents, currency: b.currency, providerRef: paymentIntentId, idempotencyKey: cardHoldKey(b.id) },
+    ]);
+    if (n === 0) return 'REPLAY' as const;
+    const open = await tx.booking.updateMany({ where: { id: b.id, status: 'REQUESTED' }, data: { ...clock, updatedAt: now } });
+    return open.count === 1 ? ('OPEN' as const) : ('CLOSED' as const);
+  });
+  if (result === 'REPLAY') return false;
+  if (result === 'CLOSED') {
+    await releaseLateHold(b.id, now);
+    return true;
+  }
+  const group = b.groupId ? await prisma.bookingGroup.findUnique({ where: { id: b.groupId } }) : null;
+  if (group?.wonBookingId) {
+    await closeSiblings(group.id, now); // another creator already won
+    return true;
+  }
   const creator = await prisma.creatorProfile.findUnique({ where: { id: b.creatorId } });
-  if (creator) tellCreatorOfRequest(creator.userId, b.id);
+  if (creator) tellCreatorOfRequest(creator.userId, { ...b, ...clock }, now);
   return true;
 }
 
@@ -615,11 +1084,38 @@ export async function cancelUnpaidBooking(paymentIntentId: string, reason: strin
   return true;
 }
 
-/** Expiry job: no reply in time = full refund. */
+/** A Now request the creator saw and did not answer. NOW_IGNORED_LIMIT in a row turns "Available now" off. */
+async function countIgnored(tx: Tx, creatorId: string, limit: number): Promise<boolean> {
+  await tx.creatorProfile.updateMany({ where: { id: creatorId }, data: { nowIgnoredCount: { increment: 1 } } });
+  const off = await tx.creatorProfile.updateMany({
+    where: { id: creatorId, online: true, nowIgnoredCount: { gte: Math.max(1, limit) } },
+    data: switchOff('IGNORED'),
+  });
+  return off.count > 0;
+}
+
+/** Expiry job: no reply in time. The card hold is released; nothing was charged, so nothing is refunded. */
 export async function expireBooking(bookingId: string, now = new Date()) {
   const l = await load(bookingId);
   if (l.b.status !== 'REQUESTED' || l.b.expiresAt.getTime() > now.getTime()) return false;
-  await fullRefund(l, 'EXPIRED', 'BEFORE_ACCEPT', null);
+  const group = l.b.groupId ? await prisma.bookingGroup.findUnique({ where: { id: l.b.groupId } }) : null;
+  if (group?.wonBookingId) {
+    await closeSiblings(group.id, now); // taken, not ignored
+    return false;
+  }
+  const seen = (await pendingHoldIds([l.b])).size === 0;
+  const limit = await rule('NOW_IGNORED_LIMIT');
+  let switchedOff = false;
+  await fullRefund(l, 'EXPIRED', 'BEFORE_ACCEPT', null, {
+    now,
+    seen,
+    // A hold confirmed meanwhile restarts the clock: then this is not due any more.
+    guard: { expiresAt: { lte: now } },
+    inTx: async (tx) => {
+      if (seen && l.b.kind === 'NOW') switchedOff = await countIgnored(tx, l.creator.id, limit);
+    },
+  });
+  if (switchedOff) tellSwitchedOff(l.creator.userId, 'IGNORED');
   return true;
 }
 
@@ -654,20 +1150,47 @@ async function withCounterparts(rows: TBookingRow[], viewer: 'client' | 'creator
   });
 }
 
+/** ADR-0019: what the client's waiting screen needs. Empty group for SCHEDULED. */
+async function groupInfo(b: TBookingRow) {
+  const requestedAt = b.requestedAt ?? b.createdAt;
+  if (b.kind !== 'NOW' || !b.groupId) return { requestedAt, canAskAnother: false, suggestAnotherAt: null, group: [] };
+  const [group, rows, askMax, suggestAfter] = await Promise.all([
+    prisma.bookingGroup.findUnique({ where: { id: b.groupId } }),
+    prisma.booking.findMany({ where: { groupId: b.groupId }, orderBy: { createdAt: 'asc' } }),
+    rule('REQUEST_ASK_MAX'),
+    rule('REQUEST_SUGGEST_AFTER_MIN'),
+  ]);
+  const open = rows.filter((r) => r.status === 'REQUESTED');
+  const canAskAnother = !group?.wonBookingId && open.length > 0 && open.length < askMax;
+  // Counted from the newest open request, so asking someone else restarts the wait.
+  const newest = Math.max(...open.map((r) => (r.requestedAt ?? r.createdAt).getTime()));
+  const [extras, cards] = await Promise.all([withCounterparts(rows, 'client'), cardPartsOf(rows)]);
+  return {
+    requestedAt,
+    canAskAnother,
+    suggestAnotherAt: canAskAnother ? new Date(newest + suggestAfter * MINUTE) : null,
+    group: rows.map((r, i) => ({ id: r.id, status: r.status, expiresAt: r.expiresAt, priceCents: r.priceCents, cardCents: cards.get(r.id) ?? r.priceCents, ...extras[i] })),
+  };
+}
+
 export async function getBooking(userId: string, bookingId: string) {
   const l = await load(bookingId);
   const viewer = l.b.clientId === userId ? 'client' : l.creator.userId === userId ? 'creator' : null;
   if (!viewer) throw new AppError(httpStatus.FORBIDDEN, 'Not your booking');
   const pending = (await pendingHoldIds([l.b])).size > 0;
-  if (viewer === 'creator' && pending) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
-  const deliveries = await prisma.delivery.findMany({ where: { bookingId } });
+  if (viewer === 'creator') await assertCreatorCanSee(l);
+  const deliveries = await prisma.delivery.findMany({ where: { bookingId }, orderBy: { createdAt: 'asc' } });
   const unlocked = viewer === 'creator' || l.b.status === 'RELEASED';
+  // Older rows may hold a preview that is the full file: that must stay locked too.
+  const bare = (url: string) => url.split(/[?#]/)[0];
+  const full = new Set(deliveries.map((d) => bare(d.fileUrl)));
+  const safePreview = (url: string | null) => (url && !full.has(bare(url)) ? url : null);
   const [extra] = await withCounterparts([l.b], viewer);
   return {
     ...viewFor(l.b, viewer),
-    ...(viewer === 'client' ? { paymentPending: pending } : {}),
+    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
     ...extra,
-    deliveries: deliveries.map((d) => ({ ...d, fileUrl: unlocked ? d.fileUrl : null })),
+    deliveries: deliveries.map((d) => (unlocked ? d : { ...d, fileUrl: null, previewUrl: safePreview(d.previewUrl) })),
   };
 }
 
@@ -677,12 +1200,7 @@ export async function listBookings(userId: string, as: 'client' | 'creator', pag
   else {
     const creator = await prisma.creatorProfile.findUnique({ where: { userId } });
     if (!creator) return { data: [], total: 0 };
-    const open = await prisma.booking.findMany({
-      where: { creatorId: creator.id, status: 'REQUESTED', paymentIntentId: { not: null } },
-      select: { id: true, status: true, paymentIntentId: true },
-    });
-    const hidden = [...(await pendingHoldIds(open))];
-    where = hidden.length ? { creatorId: creator.id, id: { notIn: hidden } } : { creatorId: creator.id };
+    where = { creatorId: creator.id, ...SEEN_BY_CREATOR };
   }
   const [rows, total] = await Promise.all([
     prisma.booking.findMany({ where, orderBy: { startsAt: 'desc' }, skip: (page - 1) * limit, take: limit }),
@@ -690,8 +1208,9 @@ export async function listBookings(userId: string, as: 'client' | 'creator', pag
   ]);
   const extras = await withCounterparts(rows, as);
   const pending = as === 'client' ? await pendingHoldIds(rows) : new Set<string>();
+  const cards = as === 'client' ? await cardPartsOf(rows) : new Map<string, number>();
   return {
-    data: rows.map((b, i) => ({ ...viewFor(b, as), ...(as === 'client' ? { paymentPending: pending.has(b.id) } : {}), ...extras[i] })),
+    data: rows.map((b, i) => ({ ...viewFor(b, as), ...(as === 'client' ? { paymentPending: pending.has(b.id), cardCents: cards.get(b.id) ?? b.priceCents } : {}), ...extras[i] })),
     total,
   };
 }

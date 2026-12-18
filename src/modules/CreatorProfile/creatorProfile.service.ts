@@ -4,6 +4,7 @@ import { canReapplyAt } from '../CreatorAccess/creatorAccess.service';
 import { REAPPLY_TOO_SOON } from '../CreatorAccess/creatorAccess.constant';
 import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
+import { ruleNumber } from '../../lib/ruleNumber';
 import { prisma } from '../../lib/prisma';
 import { FREE_PROFILE_STYLES } from './creatorProfile.constant';
 import { recordViolation } from '../Strike/violation.service';
@@ -94,9 +95,14 @@ const update = async (userId: string, input: TUpdate) => {
   });
 };
 
-const setOnline = async (userId: string, online: boolean) => {
+/** "Available now" switch. On: ends by itself after AVAILABLE_NOW_MAX_MIN, and the old off reason is cleared (ADR-0019). */
+const setOnline = async (userId: string, online: boolean, now = new Date()) => {
   const creator = await getOwnCreator(userId);
-  return prisma.creatorProfile.update({ where: { id: creator.id }, data: { online } });
+  const availableUntil = online ? new Date(now.getTime() + Math.max(1, await ruleNumber('AVAILABLE_NOW_MAX_MIN')) * 60_000) : null;
+  return prisma.creatorProfile.update({
+    where: { id: creator.id },
+    data: { online, availableUntil, onlineOffReason: null, ...(online ? { nowIgnoredCount: 0 } : {}) },
+  });
 };
 
 /**
@@ -113,8 +119,8 @@ const submit = async (userId: string) => {
   if (reapplyAt && reapplyAt > new Date()) {
     throw codedError(httpStatus.CONFLICT, `You can submit again after ${reapplyAt.toISOString().slice(0, 10)}.`, REAPPLY_TOO_SOON);
   }
-  // Photo, bio, portfolio, ID and payout must be done first (ADR-0014): 422 CREATOR_NOT_READY.
-  await assertCreatorReady(userId);
+  // Photo, bio, portfolio, ID, payout and a saved place must be done first (ADR-0014): 422 CREATOR_NOT_READY.
+  await assertCreatorReady(userId, { needPosition: true });
   // Only moves on from the status we read, so two taps cannot double-submit.
   const moved = await prisma.creatorProfile.updateMany({ where: { id: creator.id, status: creator.status }, data: { status: 'PENDING' } });
   if (moved.count === 0) throw new AppError(httpStatus.CONFLICT, 'Your profile changed. Please try again.');

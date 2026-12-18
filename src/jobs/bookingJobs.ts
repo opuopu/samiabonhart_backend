@@ -5,7 +5,8 @@ import { onceForEvent } from '../lib/webhookEvent';
 import { prisma } from '../lib/prisma';
 import { LEDGER_STATUS } from '../modules/Booking/booking.constant';
 import { rule } from '../modules/Booking/booking.rules';
-import { expireBooking, releaseBooking } from '../modules/Booking/booking.service';
+import { ACCEPT_CLAIM_STALE_MS } from '../modules/Booking/booking.constant';
+import { closeSiblings, expireBooking, recoverClaim, releaseBooking, retryVoid } from '../modules/Booking/booking.service';
 import { getPaymentProvider } from '../modules/Payment/payment.provider';
 import { seatTransferInfo } from '../modules/SeatPayment/seatPayment.service';
 
@@ -14,7 +15,7 @@ import { seatTransferInfo } from '../modules/SeatPayment/seatPayment.service';
 
 const BATCH = 100;
 
-/** Requests with no answer in time → EXPIRED, full refund (BOOK-04). */
+/** Requests with no answer in time → EXPIRED, card hold released (BOOK-04). */
 export async function runExpiry(now = new Date()): Promise<number> {
   const due = await prisma.booking.findMany({
     where: { status: 'REQUESTED', expiresAt: { lte: now } },
@@ -27,6 +28,56 @@ export async function runExpiry(now = new Date()): Promise<number> {
       if (await expireBooking(id, now)) done++;
     } catch (err) {
       logger.warn({ err, bookingId: id }, 'expiry skipped');
+    }
+  }
+  return done;
+}
+
+/** Accepts that stopped half way (crash, lost connection): finish them if the card was captured, free them if not. */
+export async function runAcceptRecovery(now = new Date()): Promise<number> {
+  const stale = await prisma.booking.findMany({
+    where: { status: 'REQUESTED', acceptClaimedAt: { lte: new Date(now.getTime() - ACCEPT_CLAIM_STALE_MS) } },
+    select: { id: true },
+    take: BATCH,
+  });
+  let done = 0;
+  for (const { id } of stale) {
+    try {
+      if ((await recoverClaim(id, now)) !== 'BUSY') done++;
+    } catch (err) {
+      logger.error({ err, bookingId: id }, 'accept recovery failed, will retry');
+    }
+  }
+  return done;
+}
+
+/** Groups already won with requests still open (the close step failed): move them to TAKEN. */
+export async function runTakenCleanup(now = new Date()): Promise<number> {
+  const won = await prisma.bookingGroup.findMany({
+    where: { wonBookingId: { not: null }, closedAt: null },
+    select: { id: true },
+    take: BATCH,
+  });
+  let done = 0;
+  for (const { id } of won) {
+    try {
+      done += await closeSiblings(id, now);
+    } catch (err) {
+      logger.error({ err, groupId: id }, 'taken cleanup failed, will retry');
+    }
+  }
+  return done;
+}
+
+/** Closed requests whose card hold is still there because the release call failed. */
+export async function runVoidRetries(now = new Date()): Promise<number> {
+  const due = await prisma.booking.findMany({ where: { voidPending: true }, select: { id: true }, take: BATCH });
+  let done = 0;
+  for (const { id } of due) {
+    try {
+      if (await retryVoid(id, now)) done++;
+    } catch (err) {
+      logger.error({ err, bookingId: id }, 'hold release retry failed');
     }
   }
   return done;

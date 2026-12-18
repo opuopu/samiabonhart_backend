@@ -2,7 +2,9 @@ import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
+import { TNotificationPrefs } from '../../lib/notificationPrefs';
 import { prisma } from '../../lib/prisma';
+import { publicOnline } from '../CreatorProfile/availableNow';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
@@ -29,6 +31,29 @@ const getMe = async (userId: string) => {
   if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
   const [plus, creatorAccess] = await Promise.all([isPlus(userId), accessFor(userId)]);
   return { ...user, isPlus: plus, creatorAccess };
+};
+
+/** The signed-in user's own stats as a client, and what creators wrote about them. Nothing about anyone else except a reviewer's display name and avatar. */
+const getMyStats = async (userId: string) => {
+  const [released, reviews] = await Promise.all([
+    prisma.booking.findMany({ where: { clientId: userId, status: 'RELEASED' }, select: { creatorId: true } }),
+    prisma.review.findMany({
+      where: { subjectId: userId, booking: { clientId: userId } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, rating: true, text: true, createdAt: true, author: { select: { displayName: true, handle: true, avatarUrl: true } } },
+    }),
+  ]);
+  const sum = reviews.reduce((n, r) => n + r.rating, 0);
+  return {
+    sessions: released.length,
+    creatorsMet: new Set(released.map((b) => b.creatorId)).size,
+    rating: reviews.length ? Math.round((sum / reviews.length) * 10) / 10 : null,
+    ratingCount: reviews.length,
+    reviews: reviews.slice(0, 10).map((r) => ({
+      id: r.id, rating: r.rating, text: r.text, createdAt: r.createdAt,
+      by: r.author.displayName || r.author.handle || null, avatarUrl: r.author.avatarUrl,
+    })),
+  };
 };
 
 const updateMe = async (userId: string, input: TUpdateMe) => {
@@ -64,7 +89,7 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
 
 const updateSettings = async (
   userId: string,
-  input: { privateBrowsing?: boolean; publicProfile?: boolean; notificationPrefs?: Record<string, boolean> },
+  input: { privateBrowsing?: boolean; publicProfile?: boolean; notificationPrefs?: TNotificationPrefs },
 ) => {
   const data: Record<string, unknown> = {};
   if (input.privateBrowsing !== undefined) {
@@ -93,7 +118,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
       id: true, handle: true, displayName: true, avatarUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true,
       creator: {
         select: {
-          id: true, displayName: true, bio: true, city: true, skills: true, online: true, travelRadiusMi: true,
+          id: true, displayName: true, bio: true, city: true, skills: true, online: true, availableUntil: true, travelRadiusMi: true,
           availability: true, profileStyle: true, trusted: true, ratingSum: true, ratingCount: true,
           completedCount: true, status: true,
           offers: { where: { active: true }, orderBy: { priceCents: 'asc' as const } },
@@ -108,7 +133,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
 
   const { deletedAt: _deleted, ...pub } = user;
   void _deleted;
-  return pub;
+  return { ...pub, creator: pub.creator ? publicOnline(pub.creator) : null };
 };
 
 /** Client inspiration board: saved creators with a few portfolio pictures each. */
@@ -161,6 +186,6 @@ const removeInspiration = async (userId: string, id: string) => {
 };
 
 export const ProfileService = {
-  getMe, updateMe, updateSettings, getPublicByHandle, getInspiration, listInspirationItems, addInspiration,
+  getMe, getMyStats, updateMe, updateSettings, getPublicByHandle, getInspiration, listInspirationItems, addInspiration,
   removeInspiration,
 };

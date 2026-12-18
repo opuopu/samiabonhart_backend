@@ -17,4 +17,13 @@ router.get(
   }),
 );
 
+router.get(
+  '/earnings-goal',
+  auth(USER_ROLE.creator, USER_ROLE.both),
+  catchAsync(async (req: Request, res: Response) => {
+    const data = await CreatorSetupService.getEarningsGoal(req.user.id);
+    sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Earnings goal defaults', data });
+  }),
+);
+
 export const CreatorSetupRoutes = router;

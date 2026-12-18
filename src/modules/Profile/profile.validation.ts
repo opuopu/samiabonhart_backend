@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NOTIFICATION_KEYS } from './profile.constant';
+import { notificationPrefsSchema } from '../../lib/notificationPrefs';
 
 const updateMe = z.object({
   body: z
@@ -24,11 +24,9 @@ const addInspiration = z.object({
     .strict(),
 });
 
-const prefs = Object.fromEntries(NOTIFICATION_KEYS.map((k) => [k, z.boolean().optional()]));
-
 const settings = z.object({
   body: z
-    .object({ privateBrowsing: z.boolean().optional(), publicProfile: z.boolean().optional(), notificationPrefs: z.object(prefs).strict().optional() })
+    .object({ privateBrowsing: z.boolean().optional(), publicProfile: z.boolean().optional(), notificationPrefs: notificationPrefsSchema.optional() })
     .strict(),
 });
 

@@ -25,7 +25,7 @@ beforeEach(async () => {
 });
 
 const book = async (extra: Record<string, unknown> = {}) => {
-  const res = await S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true, ...extra } as any);
+  const res = await S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'CREATOR_SPOT', agree: true, ...extra } as any);
   // Stripe webhook: card hold confirmed.
   if (res.cardCents > 0) await S.confirmCardHold(`pi_${res.booking.id}`, res.cardCents);
   return res;

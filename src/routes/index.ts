@@ -15,6 +15,7 @@ import { SafetyRoutes } from '../modules/Safety/safety.route';
 import { AdminRoutes } from '../modules/Admin/admin.route';
 import { ProfileRoutes } from '../modules/Profile/profile.route';
 import { CreatorProfileRoutes } from '../modules/CreatorProfile/creatorProfile.route';
+import { ChatOfferRoutes } from '../modules/ChatOffer/chatOffer.route';
 import { OfferRoutes } from '../modules/Offer/offer.route';
 import { PortfolioRoutes } from '../modules/Portfolio/portfolio.route';
 import { UploadRoutes } from '../modules/Upload/upload.route';
@@ -68,6 +69,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/', route: ProfileRoutes },
   { path: '/creator', route: CreatorProfileRoutes },
   { path: '/offers', route: OfferRoutes },
+  { path: '/chat-offers', route: ChatOfferRoutes },
   { path: '/portfolio', route: PortfolioRoutes },
   { path: '/uploads', route: UploadRoutes },
   { path: '/favorites', route: FavoriteRoutes },

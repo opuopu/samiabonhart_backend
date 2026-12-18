@@ -92,6 +92,27 @@ ALTER TABLE "chat_offers" ADD CONSTRAINT "chat_offers_sourceOfferId_fkey" FOREIG
 -- AddForeignKey
 ALTER TABLE "chat_offers" ADD CONSTRAINT "chat_offers_acceptedBookingId_fkey" FOREIGN KEY ("acceptedBookingId") REFERENCES "bookings"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
+-- AlterTable: the chat offer a booking pays for.
+ALTER TABLE "bookings" ADD COLUMN     "chatOfferId" TEXT;
+
+-- CreateIndex
+CREATE INDEX "bookings_chatOfferId_idx" ON "bookings"("chatOfferId");
+
+-- AddForeignKey
+ALTER TABLE "bookings" ADD CONSTRAINT "bookings_chatOfferId_fkey" FOREIGN KEY ("chatOfferId") REFERENCES "chat_offers"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- Partial unique indexes (not expressible in the Prisma schema): one open offer per chat, one open payment per offer.
+CREATE UNIQUE INDEX "chat_offers_one_open_per_conversation" ON "chat_offers"("conversationId") WHERE "status" = 'OPEN';
+CREATE UNIQUE INDEX "chat_offers_one_open_per_booking" ON "chat_offers"("bookingId") WHERE "status" = 'OPEN';
+CREATE UNIQUE INDEX "bookings_one_open_payment_per_chat_offer" ON "bookings"("chatOfferId") WHERE "status" = 'REQUESTED';
+
+-- AlterTable: the card payment of a tip, so it can be checked with Stripe when a webhook is missed.
+ALTER TABLE "reviews" ADD COLUMN     "tipPaymentIntentId" TEXT,
+ADD COLUMN     "tipStartedAt" TIMESTAMP(3);
+
+-- CreateIndex
+CREATE INDEX "reviews_tipStartedAt_idx" ON "reviews"("tipStartedAt");
+
 -- Rules, so an admin can edit them right after deploy.
 INSERT INTO "business_rules" ("key", "value", "note", "updatedAt")
 VALUES

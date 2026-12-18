@@ -390,6 +390,8 @@ async function getAvailability(creatorUserId: string, date: string, now = new Da
       creatorId: creator.id,
       status: { in: ACTIVE_STATUSES },
       startsAt: { gte: new Date(dayStart.getTime() - 12 * 3600_000), lt: dayEnd },
+      // An unfinished chat offer payment takes no slot.
+      OR: [{ chatOfferId: null }, { acceptedAt: { not: null } }],
     },
     select: { startsAt: true, durationMin: true },
   });

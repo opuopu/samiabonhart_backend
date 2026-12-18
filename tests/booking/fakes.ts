@@ -35,6 +35,8 @@ const matchRow = (row: Row, where: Row, rel: TRelations): boolean =>
   Object.entries(where).every(([k, v]) => {
     if (k === 'OR') return (v as Row[]).some((w) => matchRow(row, w, rel));
     if (rel[k] && v?.some) return rel[k](row).some((r) => matchRow(r, v.some, {}));
+    if (rel[k] && v?.none) return !rel[k](row).some((r) => matchRow(r, v.none, {}));
+    if (rel[k]) return rel[k](row).some((r) => matchRow(r, v, rel));
     return matchValue(row[k], v);
   });
 
@@ -127,6 +129,7 @@ export function makeDb() {
     booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, shareToken: null, kind: 'SCHEDULED', groupId: null, acceptClaimedAt: null, acceptedAt: null, paymentIntentId: null, voidPending: false, updatedAt: new Date() }), {
       ledger: (b) => db.ledgerEntry.rows.filter((e: Row) => e.bookingId === b.id),
     }),
+    chatOffer: table('chatOffer', () => ({ status: 'OPEN', conversationId: null, bookingId: null, sourceOfferId: null, acceptedBookingId: null })),
     bookingGroup: table('bookingGroup', () => ({ claimedBookingId: null, claimedAt: null, wonBookingId: null, closedAt: null })),
     bookingEvent: table('bookingEvent'),
     delivery: table('delivery'),
@@ -136,6 +139,10 @@ export function makeDb() {
     businessRule: table('businessRule'),
     webhookEvent: table('webhookEvent', () => ({ receivedAt: new Date() })),
     auditLog: table('auditLog', () => ({ at: new Date() })),
+    review: table('review', () => ({ tipCents: 0, tipPaymentIntentId: null, tipStartedAt: null }), {
+      booking: (r) => db.booking.rows.filter((b: Row) => b.id === r.bookingId),
+      ledger: (b) => db.ledgerEntry.rows.filter((e: Row) => e.bookingId === b.id),
+    }),
     message: table('message', () => ({ system: false, blocked: false, readAt: null })),
     rescheduleRequest: table('rescheduleRequest', () => ({ status: 'PENDING', respondedAt: null })),
     // Webhooks fall through to paid seats when no booking matches, so these tables must exist.
@@ -176,6 +183,7 @@ export function makeProvider(): PaymentProvider & {
   piStatus: string;
   account: { chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean };
   failRetrieveAccount: boolean;
+  piOver: Record<string, unknown>;
   /** Saved cards per Stripe customer (T-060). */
   cards: Record<string, { id: string; brand: string; last4: string; expMonth: number; expYear: number; fingerprint?: string }[]>;
   piCustomer: string | null;
@@ -196,6 +204,21 @@ export function makeProvider(): PaymentProvider & {
       calls.push({ name: 'getClientSecret', args: { id } });
       if (p.failStatus) throw new Error('stripe unavailable');
       return { clientSecret: `secret_${id}`, status: p.piStatus, customerId: p.piCustomer };
+    },
+    /** What Stripe knows: the intent as it was created, in `piStatus`. `piOver` fakes a payment that differs. */
+    piOver: {} as Record<string, unknown>,
+    async getPaymentIntent(id: string) {
+      calls.push({ name: 'getPaymentIntent', args: { id } });
+      if (p.failStatus) throw new Error('stripe unavailable');
+      const made = calls.find((c) => c.name === 'createPaymentIntent' && (c.args.piId ?? `pi_${c.args.bookingId}`) === id)?.args;
+      const amountCents = made?.amountCents ?? 0;
+      return {
+        id, status: p.piStatus, amountCents, currency: made?.currency ?? 'usd',
+        capturableCents: p.piStatus === 'requires_capture' ? amountCents : 0,
+        receivedCents: p.piStatus === 'succeeded' ? amountCents : 0,
+        metadata: { ...made?.metadata, bookingId: made?.bookingId },
+        ...p.piOver,
+      } as any;
     },
     async createCustomer(args: { userId: string }) {
       calls.push({ name: 'createCustomer', args });

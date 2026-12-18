@@ -53,7 +53,7 @@ export async function getThread(bookingId: string, userId: string) {
   return { booking, otherId, counterpart: toCounterpart(other) };
 }
 
-async function isBlockedEitherWay(a: string, b: string) {
+export async function isBlockedEitherWay(a: string, b: string) {
   const row = await prisma.block.findFirst({
     where: { OR: [{ blockerId: a, blockedId: b }, { blockerId: b, blockedId: a }] },
     select: { blockerId: true },

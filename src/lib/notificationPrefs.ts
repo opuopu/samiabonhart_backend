@@ -26,7 +26,7 @@ export const MANDATORY_PREFIXES = [
 ];
 
 const TOPIC_OF_PREFIX: Record<string, TNotificationTopic> = {
-  booking: 'bookings', chat: 'messages', review: 'reviews', meetup: 'meetups', workshop: 'meetups', discovery: 'promotions',
+  booking: 'bookings', chat: 'messages', chat_offer: 'messages', review: 'reviews', meetup: 'meetups', workshop: 'meetups', discovery: 'promotions',
 };
 
 export const isMandatory = (type: string) => MANDATORY_PREFIXES.some((p) => type.startsWith(p));

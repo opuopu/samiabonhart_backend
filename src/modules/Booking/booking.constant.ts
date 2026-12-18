@@ -65,9 +65,10 @@ export const ACCEPT_CLAIM_GIVE_UP_MS = 15 * 60_000;
 /**
  * Bookings a creator may see or have counted: accepted once, paid with credit only, or with a confirmed
  * card hold. (Before accept the only HOLD line is the one written when Stripe confirms the hold.)
+ * An unfinished payment for a chat offer is never one of them (ADR-0020).
  */
 export const SEEN_BY_CREATOR = {
-  OR: [{ acceptedAt: { not: null } }, { paymentIntentId: null }, { ledger: { some: { kind: 'HOLD' } } }],
+  OR: [{ acceptedAt: { not: null } }, { chatOfferId: null, paymentIntentId: null }, { chatOfferId: null, ledger: { some: { kind: 'HOLD' } } }],
 } satisfies Prisma.BookingWhereInput;
 
 /** Ledger entry status values. */

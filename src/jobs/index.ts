@@ -6,7 +6,9 @@ import { runCreditExpiry, runCreditExpiryReminders } from './creditJobs';
 import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
+import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff } from '../modules/CreatorProfile/availableNow';
+import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
 import { runAcceptRecovery, runAutoRelease, runAutoReleaseReminders, runExpiry, runPayouts, runTakenCleanup, runVoidRetries } from './bookingJobs';
 
 type TJob = { name: string; run: () => Promise<number>; everyMs?: number };
@@ -18,6 +20,9 @@ const JOBS: TJob[] = [
   { name: 'booking-accept-recovery', run: () => runAcceptRecovery() },
   { name: 'booking-taken-cleanup', run: () => runTakenCleanup() },
   { name: 'booking-void-retry', run: () => runVoidRetries() },
+  { name: 'payment-check', run: () => confirmMissedPayments() },
+  { name: 'chat-offer-completion', run: () => runChatOfferCompletion() },
+  { name: 'chat-offer-expiry', run: () => runChatOfferExpiry() },
   { name: 'booking-expiry', run: () => runExpiry() },
   { name: 'booking-auto-release-reminder', run: () => runAutoReleaseReminders() },
   { name: 'booking-auto-release', run: () => runAutoRelease() },

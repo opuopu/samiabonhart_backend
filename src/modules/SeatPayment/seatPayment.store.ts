@@ -65,6 +65,16 @@ export async function findSeatByIntent(paymentIntentId: string): Promise<TSeat |
   return null;
 }
 
+/** One person's seat. */
+export async function findSeat(kind: TSeatKind, eventId: string, userId: string): Promise<TSeat | null> {
+  const r: TSeatRow | null =
+    kind === 'meetup'
+      ? await prisma.meetupRsvp.findFirst({ where: { meetupId: eventId, userId } })
+      : await prisma.workshopEnrolment.findFirst({ where: { workshopId: eventId, userId } });
+  const ev = r && (await eventInfo(kind, eventId));
+  return r && ev ? toSeat(kind, eventId, ev, r) : null;
+}
+
 export async function eventSeats(kind: TSeatKind, eventId: string): Promise<TSeat[]> {
   const ev = await eventInfo(kind, eventId);
   if (!ev) return [];
@@ -92,12 +102,13 @@ export async function removePendingSeat(tx: Tx, kind: TSeatKind, paymentIntentId
   return res.count;
 }
 
-/** Unpaid seats created before `cutoff`, both kinds. */
-export async function pendingSeatsBefore(cutoff: Date, take = 100): Promise<TSeat[]> {
-  const where = { paymentStatus: 'PENDING' as const, createdAt: { lte: cutoff } };
+/** Unpaid seats created before `cutoff` (and not before `from`), both kinds, oldest first. */
+export async function pendingSeatsBefore(cutoff: Date, take = 100, from?: Date): Promise<TSeat[]> {
+  const where = { paymentStatus: 'PENDING' as const, createdAt: { lte: cutoff, ...(from ? { gte: from } : {}) } };
+  const orderBy = { createdAt: 'asc' as const };
   const [rsvps, enrolments] = await Promise.all([
-    prisma.meetupRsvp.findMany({ where, take }),
-    prisma.workshopEnrolment.findMany({ where, take }),
+    prisma.meetupRsvp.findMany({ where, orderBy, take }),
+    prisma.workshopEnrolment.findMany({ where, orderBy, take }),
   ]);
   const out: TSeat[] = [];
   for (const r of rsvps) {

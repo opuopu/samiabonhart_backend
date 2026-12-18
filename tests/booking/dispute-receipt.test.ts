@@ -26,7 +26,7 @@ beforeEach(async () => {
 describe('dispute receipt to the reporter', () => {
   it('client report: "We got it" to the client, creator told, payment stays frozen', async () => {
     const { booking } = await S.requestBooking('client-1', {
-      offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true,
+      offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'CREATOR_SPOT', agree: true,
     } as any);
     await S.confirmCardHold(`pi_${booking.id}`, 6000);
     await S.accept('creator-user-1', booking.id);
@@ -49,7 +49,7 @@ describe('dispute receipt to the reporter', () => {
 
   it('a report with no reporter (system) sends no receipt', async () => {
     const { booking } = await S.requestBooking('client-1', {
-      offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true,
+      offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'CREATOR_SPOT', agree: true,
     } as any);
     await S.confirmCardHold(`pi_${booking.id}`, 6000);
     await S.accept('creator-user-1', booking.id);

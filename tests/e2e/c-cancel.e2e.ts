@@ -47,7 +47,7 @@ describe('journey c: cancel and refund tiers, expiry', () => {
 
     // The credit pays most of the next booking; the expiry job gives it back and voids the card part.
     const b2 = await api().post(`${V1}/bookings`).set(bearer(c)).set('Idempotency-Key', idem()).send({
-      offerId: creator.offerId, startsAt: new Date(Date.now() + 72 * HOUR).toISOString(), whereKind: 'VIDEO_CALL', agree: true, useCredit: true,
+      offerId: creator.offerId, startsAt: new Date(Date.now() + 72 * HOUR).toISOString(), whereKind: 'CREATOR_SPOT', agree: true, useCredit: true,
     });
     expect(b2.status, JSON.stringify(b2.body)).toBe(201);
     expect(b2.body.data).toMatchObject({ cardCents: 600, creditCents: 5400 });

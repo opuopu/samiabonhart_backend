@@ -7,6 +7,7 @@ import { startJobs } from './jobs';
 import { initRealtime } from './realtime';
 import { logger } from './lib/logger';
 import { ensureReferenceData } from './lib/referenceData';
+import { seedAdminOnStart } from './lib/seedAdmin';
 import { installAiProvider } from './lib/ai/anthropicProvider';
 
 let server: Server;
@@ -17,6 +18,7 @@ async function main() {
     await prisma.$connect();
     logger.info('database connected');
     logger.info(await ensureReferenceData(), 'reference data ready');
+    await seedAdminOnStart();
     installAiProvider();
 
     server = app.listen(config.port, () => {

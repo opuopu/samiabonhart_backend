@@ -115,7 +115,7 @@ export async function connectPayout(u: TUser, profileId: string) {
   let r = await api().post(`${V1}/payments/connect/onboarding`).set(bearer(u)).set('Idempotency-Key', idem()).send({});
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   const acct = (await prisma.creatorProfile.findUniqueOrThrow({ where: { id: profileId } })).payoutAccountRef as string;
-  r = await stripeWebhook('account.updated', { id: acct, object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true }, { account: acct });
+  r = await stripeWebhook('account.updated', { id: acct, object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true, capabilities: { transfers: 'active' } }, { account: acct });
   expect(r.body.applied).toBe(true);
 }
 

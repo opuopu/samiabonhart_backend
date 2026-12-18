@@ -8,7 +8,7 @@ import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { canTransition } from '../Booking/booking.machine';
 import { cancelUnpaidBooking, confirmCardHold } from '../Booking/booking.service';
 import { writeLedger } from './payment.ledger';
-import { getPaymentProvider } from './payment.provider';
+import { canReceiveTransfers, getPaymentProvider } from './payment.provider';
 import { recordTipPaid } from './payment.tips';
 import { confirmSeatPayment, dropPendingSeat, recordSeatChargeback } from '../SeatPayment/seatPayment.service';
 
@@ -114,7 +114,7 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
     case 'account.updated': {
       const acct = event.data.object as Stripe.Account;
       const ready = isPayoutReady({
-        chargesEnabled: acct.charges_enabled,
+        chargesEnabled: acct.charges_enabled && canReceiveTransfers(acct),
         payoutsEnabled: acct.payouts_enabled,
         detailsSubmitted: acct.details_submitted,
       });

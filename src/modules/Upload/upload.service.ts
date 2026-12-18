@@ -3,12 +3,15 @@ import { DeleteObjectsCommand, GetObjectCommand, ListObjectsV2Command, PutObject
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
+import { apiPublicUrl } from '../../lib/apiPublicUrl';
 import {
   ALLOWED_TYPES,
   AVATAR_MAX_BYTES,
   MAX_SIZE_BYTES,
+  MEDIA_READ_SECONDS,
   PRESIGN_EXPIRES_SECONDS,
   TUploadPurpose,
+  UPLOAD_PURPOSE,
 } from './upload.constant';
 
 let client: S3Client | null = null;
@@ -16,6 +19,8 @@ const s3 = () =>
   (client ??= new S3Client({
     region: process.env.S3_REGION || 'auto',
     endpoint: process.env.S3_ENDPOINT || undefined,
+    // Our storage hosts (MinIO, R2) take the bucket in the path; a bucket subdomain does not resolve.
+    forcePathStyle: Boolean(process.env.S3_ENDPOINT),
     credentials: {
       accessKeyId: process.env.S3_ACCESS_KEY_ID || '',
       secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || '',
@@ -25,10 +30,27 @@ const s3 = () =>
 /** Every key lives under the owner's folder: users/<userId>/<purpose>/<uuid>.<ext> */
 export const userKeyPrefix = (userId: string) => `users/${userId}/`;
 
-export const publicUrlFor = (key: string) =>
-  `${(process.env.S3_PUBLIC_BASE_URL || '').replace(/\/$/, '')}/${key}`;
+/**
+ * Where files are read from. The bucket is private, so without S3_PUBLIC_BASE_URL (a CDN) links go
+ * through our own /media route, which redirects to a short-lived signed address.
+ */
+const publicBase = () => {
+  const { S3_PUBLIC_BASE_URL } = process.env;
+  if (S3_PUBLIC_BASE_URL) return S3_PUBLIC_BASE_URL.replace(/\/$/, '');
+  return `${apiPublicUrl()}/api/v1/media`;
+};
+
+export const publicUrlFor = (key: string) => `${publicBase()}/${key}`;
 
 const FILE_NAME = new RegExp(`^[0-9a-f-]{36}\\.(${Object.values(ALLOWED_TYPES).map((t) => t.ext).join('|')})$`);
+
+const MEDIA_KEY = new RegExp(`^users/[0-9a-f-]{36}/(${UPLOAD_PURPOSE.join('|')})/[0-9a-f-]{36}\\.(${Object.values(ALLOWED_TYPES).map((t) => t.ext).join('|')})$`);
+
+/** Signed read address for one uploaded file, or null when the path is not a file name we make. */
+export async function signedReadUrl(key: string): Promise<string | null> {
+  if (!MEDIA_KEY.test(key) || !process.env.S3_BUCKET) return null;
+  return getSignedUrl(s3(), new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: key }), { expiresIn: MEDIA_READ_SECONDS });
+}
 
 /**
  * True only when the URL points at a file inside this user's own folder. With a purpose, the URL must

@@ -1,4 +1,5 @@
 import Stripe from 'stripe';
+import { connectPageUrl } from './payment.return';
 
 /** PAY-01: payment provider abstraction. Stripe Connect Express, separate charges and transfers. */
 export interface ConnectAccountState {
@@ -90,6 +91,11 @@ export function isDefiniteRejection(err: unknown): boolean {
   return type === 'StripeCardError' || type === 'StripeInvalidRequestError';
 }
 
+/** We pay creators with transfers, so an account that can take cards but not transfers is not ready. */
+export function canReceiveTransfers(a: { capabilities?: { transfers?: string } | null }): boolean {
+  return a.capabilities?.transfers === 'active';
+}
+
 export class StripeProvider implements PaymentProvider {
   private stripe: Stripe;
 
@@ -177,9 +183,22 @@ export class StripeProvider implements PaymentProvider {
   }
 
   async createConnectAccount(input: { email: string; userId: string }) {
-    const a = await this.stripe.accounts.create(
-      { type: 'express', email: input.email, metadata: { userId: input.userId } },
-      { idempotencyKey: `acct:${input.userId}` },
+    // Stripe refuses Accounts v1 here and must collect losses itself, which it only
+    // allows when the account also has the merchant configuration. Makora still charges
+    // on the platform and sends the creator a transfer.
+    const a = await this.stripe.v2.core.accounts.create(
+      {
+        contact_email: input.email,
+        dashboard: 'express',
+        identity: { country: 'us' },
+        configuration: {
+          merchant: { capabilities: { card_payments: { requested: true } } },
+          recipient: { capabilities: { stripe_balance: { stripe_transfers: { requested: true } } } },
+        },
+        defaults: { currency: 'usd', responsibilities: { losses_collector: 'stripe', fees_collector: 'application' } },
+        metadata: { userId: input.userId },
+      },
+      { idempotencyKey: `acct-v2:${input.userId}` },
     );
     return { id: a.id };
   }
@@ -198,7 +217,7 @@ export class StripeProvider implements PaymentProvider {
     const a = await this.stripe.accounts.retrieve(accountId);
     return {
       id: a.id,
-      chargesEnabled: !!a.charges_enabled,
+      chargesEnabled: !!a.charges_enabled && canReceiveTransfers(a),
       payoutsEnabled: !!a.payouts_enabled,
       detailsSubmitted: !!a.details_submitted,
     };
@@ -272,8 +291,8 @@ export function getPaymentProvider(): PaymentProvider {
       key,
       whsec,
       process.env.STRIPE_CONNECT_WEBHOOK_SECRET || undefined,
-      process.env.STRIPE_CONNECT_RETURN_URL || 'makora://payouts/done',
-      process.env.STRIPE_CONNECT_REFRESH_URL || 'makora://payouts/retry',
+      connectPageUrl(process.env.STRIPE_CONNECT_RETURN_URL, 'return'),
+      connectPageUrl(process.env.STRIPE_CONNECT_REFRESH_URL, 'refresh'),
     );
   }
   return provider;

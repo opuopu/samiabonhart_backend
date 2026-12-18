@@ -76,7 +76,7 @@ ${await buildPolicyText()}`;
           select: {
             displayName: true, bio: true, city: true, skills: true, languages: true, gear: true, level: true, goals: true, status: true,
             trusted: true, ratingSum: true, ratingCount: true, completedCount: true, cancelCount: true, uniqueClients: true, declineReason: true, createdAt: true,
-            offers: { select: { title: true, mode: true, durationMin: true, priceCents: true, active: true } },
+            offers: { where: { kind: { not: 'CHAT' } }, select: { title: true, mode: true, durationMin: true, priceCents: true, active: true } },
             _count: { select: { portfolio: true } },
           },
         },
@@ -116,7 +116,8 @@ Task: summarise this creator's application and profile for review. "summary": 2-
         status: true, startsAt: true, whereKind: true, platforms: true, vibes: true, brief: true, priceCents: true, currency: true,
         createdAt: true, acceptedAt: true, startedAt: true, deliveredAt: true, releasedAt: true, cancelledAt: true, cancelledBy: true, cancelTier: true,
         clientId: true, creator: { select: { userId: true } },
-        offer: { select: { title: true, mode: true, durationMin: true } },
+        offerTitle: true, durationMin: true, format: true,
+        offer: { select: { mode: true } },
         events: { orderBy: { at: 'asc' }, select: { from: true, to: true, actorId: true, at: true } },
         messages: { orderBy: { createdAt: 'asc' }, take: 200, select: { senderId: true, body: true, system: true, blocked: true, createdAt: true } },
         deliveries: { orderBy: { createdAt: 'asc' }, select: { createdAt: true } },
@@ -127,7 +128,7 @@ Task: summarise this creator's application and profile for review. "summary": 2-
     if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
     const side = (id: string | null) => (id === b.clientId ? 'client' : id === b.creator.userId ? 'creator' : id ? 'other' : 'system');
     const facts = {
-      status: b.status, offer: { title: redact(b.offer.title), mode: b.offer.mode, minutes: b.offer.durationMin },
+      status: b.status, offer: { title: redact(b.offerTitle), mode: b.offer.mode, minutes: b.durationMin, format: b.format },
       price: `$${(b.priceCents / 100).toFixed(2)} ${b.currency}`, startsAt: iso(b.startsAt), where: b.whereKind,
       platforms: b.platforms, vibes: b.vibes, brief: b.brief ? redact(b.brief) : null,
       times: { requested: iso(b.createdAt), accepted: iso(b.acceptedAt), started: iso(b.startedAt), delivered: iso(b.deliveredAt), released: iso(b.releasedAt), cancelled: iso(b.cancelledAt) },

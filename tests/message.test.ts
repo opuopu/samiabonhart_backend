@@ -16,7 +16,7 @@ import { listInbox, listMessages, sendMessage } from '../src/modules/Message/mes
 
 const booking = (status: string) => ({
   id: 'b1', status, clientId: 'client',
-  offer: { title: 'Reel shoot' },
+  offerTitle: 'Reel shoot',
   client: { id: 'client', displayName: 'Cli', handle: 'cli', avatarUrl: null, creator: null },
   creator: {
     userId: 'creator',

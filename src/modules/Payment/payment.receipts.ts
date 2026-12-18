@@ -132,7 +132,6 @@ export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRo
 
 const bookingInclude = {
   ledger: { orderBy: { createdAt: 'asc' as const } },
-  offer: { select: { title: true } },
   client: { select: { displayName: true, handle: true } },
   creator: { select: { displayName: true, userId: true } },
 };
@@ -147,7 +146,7 @@ type TBookingWithLedger = {
   currency: string;
   priceCents: number;
   ledger: TLedgerRow[];
-  offer: { title: string } | null;
+  offerTitle: string;
   client: { displayName: string | null; handle: string } | null;
   creator: { displayName: string; userId: string } | null;
 };
@@ -155,7 +154,7 @@ type TBookingWithLedger = {
 function toReceipt(b: TBookingWithLedger, userId: string): TReceipt {
   const role: TRole = b.clientId === userId ? 'client' : 'creator';
   const counterpart = role === 'client' ? (b.creator?.displayName ?? null) : (b.client?.displayName ?? b.client?.handle ?? null);
-  return buildReceipt({ ...b, title: b.offer?.title ?? null, counterpart }, b.ledger, role, b.creator?.userId);
+  return buildReceipt({ ...b, title: b.offerTitle ?? null, counterpart }, b.ledger, role, b.creator?.userId);
 }
 
 async function partyWhere(userId: string) {

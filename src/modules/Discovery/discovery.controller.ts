@@ -1,34 +1,14 @@
-import { Request, Response } from 'express';
 import httpStatus from 'http-status';
+import { pageMeta } from '../../lib/pagination';
+import { upgradeGuard as guard } from '../../lib/upgrade';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import { ProfileViewService } from '../ProfileView/profileView.service';
-import { UpgradeRequiredError } from './discovery.constant';
+import { remoteCreators } from './discovery.remote';
 import { DiscoveryService } from './discovery.service';
 import { markSeen } from './discovery.emptyState';
 import { smartSearch as runSmartSearch } from './discovery.smart';
-import { availabilityQuerySchema, creatorsQuerySchema, emptyStateSeenSchema, featuredQuerySchema, searchQuerySchema, smartSearchSchema } from './discovery.validation';
-
-/** 402 body the app reads to open the Plus paywall. */
-export function sendUpgrade(res: Response, err: UpgradeRequiredError) {
-  res.status(httpStatus.PAYMENT_REQUIRED).json({
-    success: false,
-    message: err.message,
-    data: { upgrade: true },
-    upgrade: true,
-  });
-}
-
-const guard =
-  (fn: (req: Request, res: Response) => Promise<void>) =>
-  catchAsync(async (req: Request, res: Response) => {
-    try {
-      await fn(req, res);
-    } catch (e) {
-      if (e instanceof UpgradeRequiredError) return sendUpgrade(res, e);
-      throw e;
-    }
-  });
+import { availabilityQuerySchema, creatorsQuerySchema, emptyStateSeenSchema, featuredQuerySchema, remoteQuerySchema, searchQuerySchema, smartSearchSchema } from './discovery.validation';
 
 const creators = guard(async (req, res) => {
   const q = creatorsQuerySchema.parse(req.query);
@@ -40,6 +20,12 @@ const featured = guard(async (req, res) => {
   const q = featuredQuerySchema.parse(req.query);
   const data = await DiscoveryService.featured(req.user.id, q);
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Featured creators retrieved', data });
+});
+
+const remote = catchAsync(async (req, res) => {
+  const q = remoteQuerySchema.parse(req.query);
+  const { rows, total, page } = await remoteCreators(req.user.id, q);
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Remote creators retrieved', data: rows, meta: pageMeta(page, total) });
 });
 
 const search = guard(async (req, res) => {
@@ -77,4 +63,4 @@ const emptyStateSeen = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Recorded', data });
 });
 
-export const DiscoveryController = { emptyStateSeen, creators, featured, search, smartSearch, getCreator, cities, availability };
+export const DiscoveryController = { emptyStateSeen, creators, featured, remote, search, smartSearch, getCreator, cities, availability };

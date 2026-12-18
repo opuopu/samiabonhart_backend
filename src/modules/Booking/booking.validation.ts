@@ -11,7 +11,8 @@ const requestFields = z.object({
   startsAt: startsAt.optional(),
   /** NOW only: ask another creator in the client's own open request. */
   groupId: z.string().uuid().optional(),
-  whereKind: z.enum(['MY_LOCATION', 'MEET_HALFWAY', 'CREATOR_SPOT', 'VIDEO_CALL']),
+  /** Required for in-person offers (checked by the service, which knows the offer); ignored for remote ones. */
+  whereKind: z.enum(['MY_LOCATION', 'MEET_HALFWAY', 'CREATOR_SPOT', 'VIDEO_CALL']).optional(),
   placeText: z.string().max(300).optional(),
   platforms: z.array(z.string().max(40)).max(10).optional(),
   vibes: z.array(z.string().max(40)).max(10).optional(),

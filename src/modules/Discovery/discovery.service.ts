@@ -11,6 +11,8 @@ import {
 } from './discovery.constant';
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
 import { isAvailableNow } from '../CreatorProfile/availableNow';
+import { isRemote } from '../Offer/offer.remote';
+import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
 import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
 import { CreatorsQuery } from './discovery.validation';
 
@@ -49,9 +51,15 @@ export type Teaser = {
 /** On and not past its end time (ADR-0019). Columns hold UTC without a zone, so compare in UTC. */
 const ONLINE_SQL = Prisma.sql`(cp."online" = true AND COALESCE(cp."availableUntil" > (now() AT TIME ZONE 'UTC'), false))`;
 
+/** The creator has Plus right now. Same rule as isPlus(). */
+export const CREATOR_PLUS_SQL = Prisma.sql`EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = cp."userId" AND s."status" IN ('TRIAL','ACTIVE','GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > now()))`;
+
+/** Same as LISTED_OFFER: on, not hidden by an admin, not a private chat copy. */
+export const LISTED_OFFER_SQL = Prisma.sql`o."active" AND o."hiddenAt" IS NULL AND o."kind" <> 'CHAT'`;
+
 const toMi = (m: number) => m / MILES_TO_METERS;
 /** Distance shown to the app: whole miles, never below 1. */
-const roundMi = (m: number) => Math.max(1, Math.round(toMi(m)));
+export const roundMi = (m: number) => Math.max(1, Math.round(toMi(m)));
 /** Map coordinates: 2 decimals (about 1 km). Exact points never leave the server. */
 export const roundCoord = (v: number | null) => (v == null ? null : Math.round(v * 100) / 100);
 /** Locked pins: 0.1 degree grid (about 11 km), coarse enough that no one can be found from it. */
@@ -101,8 +109,8 @@ async function assertCentreAllowed(
 
 const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
-function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
-  const f: Prisma.Sql[] = [
+/** Creators this viewer may see at all, at any distance. */
+export const eligible = (viewerId: string): Prisma.Sql[] => [
     Prisma.sql`cp."status" = 'APPROVED'`,
     Prisma.sql`cp."idStatus" = 'VERIFIED'`,
     Prisma.sql`u."deletedAt" IS NULL`,
@@ -110,15 +118,23 @@ function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
     Prisma.sql`(cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())`,
     Prisma.sql`u."id" <> ${viewerId}`,
     Prisma.sql`NOT EXISTS (SELECT 1 FROM "blocks" b WHERE (b."blockerId" = ${viewerId} AND b."blockedId" = u."id") OR (b."blockerId" = u."id" AND b."blockedId" = ${viewerId}))`,
-  ];
-  // Mode, goal and price must all hold for one active offer (not each for a different one).
+];
+
+/** Remote offers count only when the viewer filters for them (ADR-0020). */
+const formatOf = (q: RunQuery) => q.format ?? 'IN_PERSON';
+
+function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
+  const f = eligible(viewerId);
+  // Mode, goal, price and format must all hold for one active offer (not each for a different one).
   const offer: Prisma.Sql[] = [];
   if (q.mode) offer.push(Prisma.sql`o."mode" = ${q.mode}::"Mode"`);
   if (q.goal) offer.push(Prisma.sql`${q.goal}::"Goal" = ANY(o."goals")`);
   if (q.minPriceCents != null) offer.push(Prisma.sql`o."priceCents" >= ${q.minPriceCents}`);
   if (q.maxPriceCents != null) offer.push(Prisma.sql`o."priceCents" <= ${q.maxPriceCents}`);
-  if (offer.length) {
-    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active" AND ${Prisma.join(offer, ' AND ')})`);
+  if (isRemote(q.format)) f.push(CREATOR_PLUS_SQL);
+  if (offer.length || q.format) {
+    offer.push(Prisma.sql`o."format" = ${formatOf(q)}::"OfferFormat"`);
+    f.push(Prisma.sql`EXISTS (SELECT 1 FROM "offers" o WHERE o."creatorId" = cp."id" AND ${LISTED_OFFER_SQL} AND ${Prisma.join(offer, ' AND ')})`);
   }
   if (q.availableNow) f.push(ONLINE_SQL);
   if (q.minRating != null)
@@ -145,7 +161,7 @@ function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
 
 /** Featured: set by admin (agency creators), or Plus with a good rating. */
 const FEATURED_SQL = Prisma.sql`(cp."featured" = true OR (cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${MIN_FEATURED_RATING}
-        AND EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = cp."userId" AND s."status" IN ('TRIAL','ACTIVE','GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > now()))))`;
+        AND ${CREATOR_PLUS_SQL}))`;
 
 /** Creators between minM and maxM metres (maxM null = no outer limit), featured first, then nearest. */
 function ring(
@@ -169,7 +185,7 @@ function ring(
       CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
       cp."ratingCount", ${ONLINE_SQL} AS "online",
       ${FEATURED_SQL} AS "featured",
-      (SELECT MIN(o."priceCents") FROM "offers" o WHERE o."creatorId" = cp."id" AND o."active") AS "fromPriceCents",
+      (SELECT MIN(o."priceCents") FROM "offers" o WHERE o."creatorId" = cp."id" AND ${LISTED_OFFER_SQL} AND o."format" = ${formatOf(q)}::"OfferFormat") AS "fromPriceCents",
       COUNT(*) OVER() AS "total"
     FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id"
     WHERE u."location" IS NOT NULL
@@ -250,6 +266,8 @@ async function run(userId: string, q: RunQuery, text?: string) {
     plus: boolean;
     emptyCity?: boolean;
   } = { creators: await hidePhotos(rows.map(toCreator)), teasers: [], teaserCount: 0, radiusMi: radius, plus };
+  // Remote prices are for Plus members, as in GET /creators/remote.
+  if (!plus && isRemote(q.format)) result.creators = result.creators.map((c) => ({ ...c, fromPriceCents: null }));
   if (!text) result.emptyCity = await isEmptyCity(userId, rows);
 
   if (!plus) {
@@ -312,8 +330,9 @@ async function getCreator(viewerId: string, creatorUserId: string) {
               id: true, displayName: true, bio: true, city: true, skills: true, languages: true, profileStyle: true, level: true, online: true, availableUntil: true,
               ratingSum: true, ratingCount: true, completedCount: true, trusted: true,
               offers: {
-                where: { active: true },
-                select: { id: true, title: true, mode: true, durationMin: true, priceCents: true, currency: true },
+                where: LISTED_OFFER,
+                orderBy: { priceCents: 'asc' },
+                select: { id: true, kind: true, title: true, description: true, format: true, mode: true, durationMin: true, priceCents: true, currency: true },
               },
             },
           },
@@ -351,7 +370,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
     ratingCount: c.ratingCount,
     completedCount: c.completedCount,
     trusted: c.trusted,
-    offers: c.offers,
+    offers: await offersFor(viewerId, user.id, c.offers, plus),
   };
 }
 
@@ -372,9 +391,9 @@ async function getAvailability(creatorUserId: string, date: string, now = new Da
       status: { in: ACTIVE_STATUSES },
       startsAt: { gte: new Date(dayStart.getTime() - 12 * 3600_000), lt: dayEnd },
     },
-    select: { startsAt: true, offer: { select: { durationMin: true } } },
+    select: { startsAt: true, durationMin: true },
   });
-  const busy = booked.map((b) => [b.startsAt.getTime(), b.startsAt.getTime() + b.offer.durationMin * 60_000]);
+  const busy = booked.map((b) => [b.startsAt.getTime(), b.startsAt.getTime() + b.durationMin * 60_000]);
   return { date, timezone, slots: freeSlots(windows, date, timezone, busy, now) };
 }
 

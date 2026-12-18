@@ -58,7 +58,7 @@ const getEarningsGoal = async (userId: string) => {
     ruleNumber('EARNINGS_GOAL_BOOKINGS_MAX'),
     ruleValue<string>('EARNINGS_GOAL_NOTE'),
     prisma.offer.findFirst({
-      where: { active: true, creator: { userId } },
+      where: { active: true, kind: { not: 'CHAT' }, creator: { userId } },
       orderBy: { priceCents: 'desc' },
       select: { priceCents: true },
     }),

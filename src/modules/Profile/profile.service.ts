@@ -8,6 +8,7 @@ import { publicOnline } from '../CreatorProfile/availableNow';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
+import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
 import { recordViolation } from '../Strike/violation.service';
 import { accessFor } from '../CreatorAccess/creatorAccess.service';
 import { moderateUploads } from '../Moderation/moderation.service';
@@ -121,7 +122,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
           id: true, displayName: true, bio: true, city: true, skills: true, online: true, availableUntil: true, travelRadiusMi: true,
           availability: true, profileStyle: true, trusted: true, ratingSum: true, ratingCount: true,
           completedCount: true, status: true,
-          offers: { where: { active: true }, orderBy: { priceCents: 'asc' as const } },
+          offers: { where: LISTED_OFFER, orderBy: { priceCents: 'asc' as const } },
           portfolio: { orderBy: [{ sort: 'asc' as const }] },
         },
       },
@@ -133,7 +134,8 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
 
   const { deletedAt: _deleted, ...pub } = user;
   void _deleted;
-  return { ...pub, creator: pub.creator ? publicOnline(pub.creator) : null };
+  if (!pub.creator) return { ...pub, creator: null };
+  return { ...pub, creator: { ...publicOnline(pub.creator), offers: await offersFor(viewerId, user.id, pub.creator.offers) } };
 };
 
 /** Client inspiration board: saved creators with a few portfolio pictures each. */

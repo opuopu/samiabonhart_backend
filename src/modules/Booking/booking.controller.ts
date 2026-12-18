@@ -2,6 +2,7 @@ import { Request } from 'express';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
+import { upgradeGuard } from '../../lib/upgrade';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import * as BookingService from './booking.service';
@@ -24,7 +25,7 @@ export const BookingController = {
     const q = await windowQuery.parseAsync({ kind: req.query.kind, startsAt: req.query.startsAt });
     ok(res, 'Response window', await quoteWindow(q.kind, q.startsAt ? new Date(q.startsAt) : null));
   }),
-  request: catchAsync(async (req, res) => {
+  request: upgradeGuard(async (req, res) => {
     const data = await BookingService.requestBooking(await currentUserId(req), req.body);
     ok(res, 'Booking requested', data, httpStatus.CREATED);
   }),

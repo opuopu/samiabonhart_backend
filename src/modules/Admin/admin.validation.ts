@@ -41,3 +41,6 @@ export const cityUpdateSchema = z.object({
 // ADR-0013: Featured and free Plus (ADMIN only, audited).
 export const featureSchema = z.object({ body: z.object({ featured: z.boolean() }).strict() });
 export const grantPlusSchema = z.object({ body: z.object({ days: z.number().int().min(1).max(3650).optional() }).strict() });
+
+// ADR-0020: hide a custom offer (ADMIN only, audited).
+export const offerHideSchema = z.object({ body: z.object({ reason: z.string().trim().min(1).max(500) }).strict() });

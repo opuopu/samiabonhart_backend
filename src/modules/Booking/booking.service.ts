@@ -1,5 +1,6 @@
 import { randomInt, randomUUID, timingSafeEqual } from 'crypto';
 import httpStatus from 'http-status';
+import { ZodError } from 'zod';
 import type { Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
@@ -9,6 +10,7 @@ import { notify } from '../../lib/notify';
 import { tell } from '../../lib/tell';
 import { prisma } from '../../lib/prisma';
 import { isAvailableNow, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
+import { assertRemoteBookable, assertRemoteOpen, isRemote, OFFER_UNAVAILABLE } from '../Offer/offer.remote';
 import { checkPromo, claimPromo, creditBalance, grantCredit, spendCredit, TCheckedPromo } from '../Credit/credit.service';
 import { settlementEntries, TLedgerInput, writeLedger } from '../Payment/payment.ledger';
 import { getOrCreateCustomer, NO_SHEET_CUSTOMER, sheetCustomer, sheetCustomerForIntent } from '../Payment/payment.customer';
@@ -395,13 +397,22 @@ const GROUP_CLOSED = 'This request was already answered. Start a new one';
 export async function requestBooking(clientId: string, input: TRequestInput) {
   const now = new Date();
   const offer = await prisma.offer.findUnique({ where: { id: input.offerId } });
-  if (!offer || !offer.active) throw new AppError(httpStatus.NOT_FOUND, 'Service not found');
+  // A CHAT row is the private copy behind a chat offer; it is booked only by accepting that offer.
+  if (!offer || !offer.active || offer.kind === 'CHAT') throw new AppError(httpStatus.NOT_FOUND, 'Service not found');
+  const remote = isRemote(offer.format);
+  const whereKind = remote ? 'VIDEO_CALL' : input.whereKind;
+  if (!whereKind) throw new ZodError([{ code: 'custom', path: ['body', 'whereKind'], message: 'Required' }]);
   const creator = await prisma.creatorProfile.findUnique({ where: { id: offer.creatorId } });
   if (!creator || creator.status !== 'APPROVED') throw new AppError(httpStatus.BAD_REQUEST, 'Creator is not taking bookings');
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot book yourself');
   // CRTR-09: a creator on vacation cannot receive requests.
   if (creator.vacationUntil && creator.vacationUntil.getTime() > now.getTime()) {
     throw new AppError(httpStatus.BAD_REQUEST, 'This creator is on vacation');
+  }
+  if (offer.hiddenAt) throw new AppError(httpStatus.CONFLICT, OFFER_UNAVAILABLE);
+  if (remote) {
+    if (input.kind === 'NOW') throw new AppError(httpStatus.BAD_REQUEST, 'Choose a start time for a video or phone chat');
+    await assertRemoteBookable(clientId, creator.userId);
   }
 
   const kind = input.kind ?? 'SCHEDULED';
@@ -484,12 +495,15 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
           clientId,
           creatorId: creator.id,
           offerId: offer.id,
+          offerTitle: offer.title,
+          durationMin: offer.durationMin,
+          format: offer.format,
           kind,
           groupId,
           requestedAt: now,
           startsAt,
-          whereKind: input.whereKind,
-          placeText: input.placeText ?? null,
+          whereKind,
+          placeText: remote ? null : (input.placeText ?? null),
           platforms: input.platforms ?? [],
           vibes: input.vibes ?? [],
           brief: input.brief ?? null,
@@ -826,6 +840,8 @@ export async function accept(creatorUserId: string, bookingId: string, now = new
   assertTransition(l.b.status, 'ACCEPTED');
   if (l.b.expiresAt.getTime() <= now.getTime()) throw new AppError(httpStatus.CONFLICT, 'This request has expired');
   await assertCreatorCanWork(creatorUserId, l.creator);
+  // The card is charged here: not for a call that cannot happen yet.
+  if (isRemote(l.b.format)) await assertRemoteOpen();
   let arrivalMinutes: number | null = null;
   if (l.b.kind === 'NOW') {
     const parsed = arrivalSchema.safeParse(input.arrivalMinutes);
@@ -1129,18 +1145,16 @@ async function withCounterparts(rows: TBookingRow[], viewer: 'client' | 'creator
     select: { id: true, userId: true, displayName: true },
   });
   const userIds = viewer === 'client' ? creators.map((c) => c.userId) : [...new Set(rows.map((r) => r.clientId))];
-  const [users, offers] = await Promise.all([
-    prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, handle: true, displayName: true, avatarUrl: true } }),
-    prisma.offer.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.offerId))] } }, select: { id: true, title: true } }),
-  ]);
+  const users = await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, handle: true, displayName: true, avatarUrl: true } });
   const userById = new Map(users.map((u) => [u.id, u]));
   const creatorById = new Map(creators.map((c) => [c.id, c]));
-  const offerById = new Map(offers.map((o) => [o.id, o]));
   return rows.map((b) => {
     const c = creatorById.get(b.creatorId);
     const u = userById.get(viewer === 'client' ? (c?.userId ?? '') : b.clientId);
     return {
-      offerTitle: offerById.get(b.offerId)?.title ?? null,
+      offerTitle: b.offerTitle,
+      durationMin: b.durationMin,
+      format: b.format,
       counterpart: {
         displayName: (viewer === 'client' ? c?.displayName : null) ?? u?.displayName ?? null,
         handle: u?.handle ?? null,

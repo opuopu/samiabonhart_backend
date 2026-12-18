@@ -21,7 +21,7 @@ export async function sendEmail(mail: TEmail): Promise<void> {
   }
   client ??= new Resend(key);
   const { error } = await client.emails.send({
-    from: process.env.EMAIL_FROM || 'Makora <no-reply@example.com>',
+    from: process.env.EMAIL_FROM || 'Makora <no-reply@getmakora.app>',
     to: mail.to,
     subject: mail.subject,
     text: mail.text,

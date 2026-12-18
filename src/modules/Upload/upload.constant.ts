@@ -18,3 +18,5 @@ export const AVATAR_MAX_BYTES = 5 * MB;
 /** Files in one booking delivery. */
 export const DELIVERY_MAX_FILES = 20;
 export const PRESIGN_EXPIRES_SECONDS = 300;
+/** How long a signed read address works. Long enough to watch a video. */
+export const MEDIA_READ_SECONDS = 3600;

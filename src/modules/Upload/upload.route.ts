@@ -14,4 +14,9 @@ router.post(
   UploadController.presign,
 );
 
+/** Reads for media links; open like any image address. */
+const media = express.Router();
+media.get('/users/:userId/:purpose/:file', UploadController.read);
+
+export const MediaRoutes = media;
 export const UploadRoutes = router;

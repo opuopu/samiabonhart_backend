@@ -18,7 +18,7 @@ import { CreatorProfileRoutes } from '../modules/CreatorProfile/creatorProfile.r
 import { ChatOfferRoutes } from '../modules/ChatOffer/chatOffer.route';
 import { OfferRoutes } from '../modules/Offer/offer.route';
 import { PortfolioRoutes } from '../modules/Portfolio/portfolio.route';
-import { UploadRoutes } from '../modules/Upload/upload.route';
+import { MediaRoutes, UploadRoutes } from '../modules/Upload/upload.route';
 import { FavoriteRoutes } from '../modules/Favorite/favorite.route';
 import { MessageRoutes } from '../modules/Message/message.route';
 import { NotificationRoutes } from '../modules/Notification/notification.route';
@@ -72,6 +72,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/chat-offers', route: ChatOfferRoutes },
   { path: '/portfolio', route: PortfolioRoutes },
   { path: '/uploads', route: UploadRoutes },
+  { path: '/media', route: MediaRoutes },
   { path: '/favorites', route: FavoriteRoutes },
   { path: '/devices', route: DeviceRoutes },
   { path: '/messages', route: MessageRoutes },

@@ -76,7 +76,7 @@ describe('webhook idempotency', () => {
 
   it('account.updated sets payoutReady once', async () => {
     await h.db.creatorProfile.create({ data: { id: 'cp1', userId: 'u1', payoutAccountRef: 'acct_9', payoutReady: false } });
-    const evt = event('account.updated', { id: 'acct_9', object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true }) as any;
+    const evt = event('account.updated', { id: 'acct_9', object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true, capabilities: { transfers: 'active' } }) as any;
     expect(await handleStripeEvent(evt)).toBe(true);
     expect(await handleStripeEvent(evt)).toBe(false);
     expect(h.db.creatorProfile.rows[0].payoutReady).toBe(true);
@@ -84,7 +84,7 @@ describe('webhook idempotency', () => {
 
   it('replay is stopped by WebhookEvent before any handler work', async () => {
     await h.db.creatorProfile.create({ data: { id: 'cp1', userId: 'u1', payoutAccountRef: 'acct_9', payoutReady: false } });
-    const evt = event('account.updated', { id: 'acct_9', object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true }) as any;
+    const evt = event('account.updated', { id: 'acct_9', object: 'account', charges_enabled: true, payouts_enabled: true, details_submitted: true, capabilities: { transfers: 'active' } }) as any;
     expect(await handleStripeEvent(evt)).toBe(true);
     // Account flips back; replaying the old "ready" event must not flip it again.
     h.db.creatorProfile.rows[0].payoutReady = false;

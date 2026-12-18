@@ -6,9 +6,12 @@ import validateRequest from '../../middlewares/validateRequest';
 import { USER_ROLE } from '../User/user.utils';
 import { ConfirmPayment } from './payment.confirm.route';
 import { PaymentController as C } from './payment.controller';
+import { PaymentReturnRoutes } from './payment.return';
 import { tipSchema } from './payment.validation';
 
 const router = Router();
+// Pages Stripe sends the creator to after payout setup. No auth: they open in a browser.
+router.use(PaymentReturnRoutes);
 const creator = auth(USER_ROLE.creator, USER_ROLE.both);
 const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both);
 

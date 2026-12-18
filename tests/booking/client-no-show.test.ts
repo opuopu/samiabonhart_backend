@@ -147,7 +147,7 @@ describe('client no-show', () => {
 
   it('is refused before accept and after check-in', async () => {
     await seed(h.db);
-    const { booking } = await S.requestBooking(CLIENT, { offerId: 'offer-1', startsAt: inHours(10).toISOString(), whereKind: 'VIDEO_CALL', agree: true } as any);
+    const { booking } = await S.requestBooking(CLIENT, { offerId: 'offer-1', startsAt: inHours(10).toISOString(), whereKind: 'CREATOR_SPOT', agree: true } as any);
     await expect(S.markClientNoShow(CREATOR, booking.id, HERE, inHours(11))).rejects.toMatchObject({ statusCode: 409 });
     h.db = makeDb();
     const id = await accepted();

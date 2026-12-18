@@ -25,7 +25,7 @@ beforeEach(async () => {
 });
 
 const book = async () => {
-  const res = await S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true } as any);
+  const res = await S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'CREATOR_SPOT', agree: true } as any);
   await S.confirmCardHold(`pi_${res.booking.id}`, res.cardCents);
   return res.booking.id;
 };
@@ -80,7 +80,7 @@ describe('booking notifications (NOTIF-01)', () => {
   });
 
   it('does not tell the creator about a card hold that never went through', async () => {
-    const res = await S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'VIDEO_CALL', agree: true } as any);
+    const res = await S.requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'CREATOR_SPOT', agree: true } as any);
     await S.cancelUnpaidBooking(`pi_${res.booking.id}`, 'card_declined');
     expect(sent()).toEqual([]);
   });

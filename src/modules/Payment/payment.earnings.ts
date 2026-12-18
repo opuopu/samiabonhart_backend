@@ -112,7 +112,7 @@ export async function getPayouts(userId: string, page: Page) {
       orderBy: { createdAt: 'desc' },
       skip: page.skip,
       take: page.limit,
-      include: { booking: { select: { id: true, startsAt: true, offer: { select: { title: true } } } } },
+      include: { booking: { select: { id: true, startsAt: true, offerTitle: true } } },
     }),
     prisma.ledgerEntry.count({ where }),
     prisma.ledgerEntry.findMany({ where: { userId, kind: 'PAYOUT' }, orderBy: { createdAt: 'desc' }, take: 20 }),
@@ -120,7 +120,7 @@ export async function getPayouts(userId: string, page: Page) {
   const transfers = rows.map((r) => ({
     id: r.id,
     bookingId: r.bookingId,
-    title: r.booking?.offer?.title ?? null,
+    title: r.booking?.offerTitle ?? null,
     sessionAt: r.booking?.startsAt ?? null,
     amountCents: r.amountCents,
     currency: r.currency,

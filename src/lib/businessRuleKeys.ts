@@ -107,6 +107,11 @@ BUSINESS_RULE_DEFAULTS.AI_TRANSLATE_DAILY = { value: 50, note: 'AI message trans
 BUSINESS_RULE_DEFAULTS.AI_SCREEN_PHOTOS = { value: true, note: 'AI checks new avatar and portfolio photos and flags them for admin review (never hides)' };
 BUSINESS_RULE_DEFAULTS.AI_SCREEN_MESSAGES = { value: true, note: 'AI checks new chat messages and flags them for admin review (never hides)' };
 
+// Added by creator offers and remote sessions (ADR-0020). MIN_OFFER_PRICE_CENTS is above.
+BUSINESS_RULE_DEFAULTS.MAX_OFFER_PRICE_CENTS = { value: 50000, note: 'Highest price (cents) of a custom or chat offer' };
+BUSINESS_RULE_DEFAULTS.CUSTOM_OFFERS_MAX_ACTIVE = { value: 5, note: 'Custom offers a creator can have switched on at once' };
+BUSINESS_RULE_DEFAULTS.REMOTE_SESSIONS_ENABLED = { value: false, note: 'Video and phone chats can be booked. Keep off until in-app calls are live' };
+
 // Added by the earnings goal calculator (T-059).
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_DEFAULT = { value: 5, note: 'Earnings goal calculator: bookings per week the slider starts on' };
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_DEFAULT_CENTS = { value: 7500, note: 'Earnings goal calculator: starting rate (cents) when the creator has no active offer' };

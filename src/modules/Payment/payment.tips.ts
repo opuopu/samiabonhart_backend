@@ -63,11 +63,15 @@ export async function startTipPayment(clientId: string, bookingId: string) {
     captureMethod: 'automatic',
     metadata: { kind: 'tip', clientId },
   });
+  // So the payment can be checked with Stripe when the webhook does not arrive.
+  await prisma.review.updateMany({ where: { bookingId, authorId: clientId }, data: { tipPaymentIntentId: pi.id, tipStartedAt: new Date() } });
   return { clientSecret: pi.clientSecret, ...sheet, amountCents: review.tipCents, currency: booking.currency };
 }
 
-/** Webhook: a tip intent succeeded. Writes the ledger once and tells the creator. */
-export async function recordTipPaid(pi: Stripe.PaymentIntent, eventKey: string): Promise<boolean> {
+type TTipIntent = Pick<Stripe.PaymentIntent, 'id' | 'amount' | 'amount_received' | 'currency' | 'metadata'>;
+
+/** Webhook or our own check: a tip intent succeeded. Writes the ledger once and tells the creator. */
+export async function recordTipPaid(pi: TTipIntent, eventKey: string): Promise<boolean> {
   const bookingId = pi.metadata?.bookingId;
   if (!bookingId) return false;
   const booking = await prisma.booking.findUnique({ where: { id: bookingId } });

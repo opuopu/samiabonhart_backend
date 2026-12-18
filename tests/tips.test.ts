@@ -4,7 +4,7 @@ const h = vi.hoisted(() => ({ ledger: [] as any[] }));
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn(), updateMany: vi.fn() },
   booking: { findUnique: vi.fn() },
-  review: { findUnique: vi.fn() },
+  review: { findUnique: vi.fn(), updateMany: vi.fn() },
   creatorProfile: { findUnique: vi.fn() },
   ledgerEntry: { findFirst: vi.fn(), createMany: vi.fn() },
   businessRule: { findMany: vi.fn() },

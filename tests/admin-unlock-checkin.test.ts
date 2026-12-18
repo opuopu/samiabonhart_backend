@@ -92,7 +92,7 @@ describe('GET /admin/verifications', () => {
     expect(r.status).toBe(200);
     expect(r.body.data[0].offers).toEqual(offers);
     const { include } = db.creatorProfile.findMany.mock.calls[0][0];
-    expect(include.offers.where).toEqual({ active: true });
+    expect(include.offers.where).toEqual({ active: true, kind: { not: 'CHAT' } });
     expect(Object.keys(include.offers.select).sort()).toEqual(['currency', 'durationMin', 'id', 'mode', 'priceCents', 'title']);
     for (const k of ['lat', 'lng', 'lastLat', 'lastLng', 'passwordHash']) expect(include.user.select).not.toHaveProperty(k);
   });

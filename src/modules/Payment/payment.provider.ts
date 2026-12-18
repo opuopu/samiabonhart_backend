@@ -17,6 +17,18 @@ export interface SavedCard {
   expYear: number;
 }
 
+/** What Stripe itself says about a payment. */
+export interface PaymentState {
+  id: string;
+  status: string;
+  amountCents: number;
+  /** Held and not captured yet. */
+  capturableCents: number;
+  receivedCents: number;
+  currency: string;
+  metadata: Record<string, string>;
+}
+
 export interface PaymentProvider {
   createPaymentIntent(input: {
     bookingId: string;
@@ -32,6 +44,8 @@ export interface PaymentProvider {
   }): Promise<{ id: string; clientSecret: string | null }>;
   /** Read an intent's client secret again (client retries the payment sheet). */
   getClientSecret(paymentIntentId: string): Promise<{ clientSecret: string | null; status: string; customerId?: string | null }>;
+  /** Read the payment from Stripe, to confirm it without a webhook. */
+  getPaymentIntent(paymentIntentId: string): Promise<PaymentState>;
   capture(paymentIntentId: string, idempotencyKey: string): Promise<void>;
   cancel(paymentIntentId: string, idempotencyKey: string): Promise<void>;
   refund(input: { paymentIntentId: string; amountCents: number; idempotencyKey: string }): Promise<{ id: string }>;
@@ -118,6 +132,19 @@ export class StripeProvider implements PaymentProvider {
     const pi = await this.stripe.paymentIntents.retrieve(paymentIntentId, {}, READ_REQUEST);
     const customerId = typeof pi.customer === 'string' ? pi.customer : (pi.customer?.id ?? null);
     return { clientSecret: pi.client_secret, status: pi.status, customerId };
+  }
+
+  async getPaymentIntent(paymentIntentId: string): Promise<PaymentState> {
+    const pi = await this.stripe.paymentIntents.retrieve(paymentIntentId, {}, READ_REQUEST);
+    return {
+      id: pi.id,
+      status: pi.status,
+      amountCents: pi.amount,
+      capturableCents: pi.amount_capturable,
+      receivedCents: pi.amount_received,
+      currency: pi.currency,
+      metadata: pi.metadata,
+    };
   }
 
   async capture(paymentIntentId: string, idempotencyKey: string) {

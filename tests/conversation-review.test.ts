@@ -32,7 +32,7 @@ beforeEach(() => {
 
 describe('read receipts use Message.readAt', () => {
   it('marks only the other side unread messages', async () => {
-    db.booking.findUnique.mockResolvedValue({ id: 'b1', status: 'ACCEPTED', clientId: 'client', offer: { title: 'T' }, client: { id: 'client', displayName: null, handle: 'cli', avatarUrl: null, creator: null }, creator: { userId: 'creator', user: { id: 'creator', displayName: null, handle: 'cre', avatarUrl: null, creator: null } } });
+    db.booking.findUnique.mockResolvedValue({ id: 'b1', status: 'ACCEPTED', clientId: 'client', offerTitle: 'T', client: { id: 'client', displayName: null, handle: 'cli', avatarUrl: null, creator: null }, creator: { userId: 'creator', user: { id: 'creator', displayName: null, handle: 'cre', avatarUrl: null, creator: null } } });
     await M.markThreadRead('b1', 'client');
     expect(db.message.updateMany).toHaveBeenCalledWith({
       where: { bookingId: 'b1', senderId: { not: 'client' }, readAt: null },

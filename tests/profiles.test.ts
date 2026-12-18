@@ -118,7 +118,7 @@ describe('owner-only edits', () => {
   it('lets the owner update an offer, and rejects a price under the minimum', async () => {
     db.offer.findUnique.mockResolvedValue({ id: 'o1', creatorId: 'c1' });
     db.offer.update.mockResolvedValue({ id: 'o1' });
-    await expect(OfferService.update('u1', 'o1', { priceCents: 5000 })).resolves.toEqual({ id: 'o1' });
+    await expect(OfferService.update('u1', 'o1', { priceCents: 5000 })).resolves.toMatchObject({ id: 'o1' });
     await expect(OfferService.update('u1', 'o1', { priceCents: 100 })).rejects.toMatchObject({ statusCode: 400 });
   });
 

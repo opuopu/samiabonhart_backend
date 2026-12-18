@@ -4,6 +4,7 @@ import { pageMeta, parsePage } from '../../lib/pagination';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import { AdminOffers } from './admin.offers';
+import { AdminSuspension } from './admin.suspension';
 import { AdminService } from './admin.service';
 
 const adminId = (res: Response): string => res.locals.adminId;
@@ -26,6 +27,8 @@ export const AdminController = {
   listUsers: list('Users', (p, q) => AdminService.listUsers(p, q)),
   userDetail: act('User', (req) => AdminService.userDetail(req.params.id)),
   addStrike: act('Strike issued', (req, res) => AdminService.addStrike(adminId(res), req.params.id, req.body.reason, req.body.level), httpStatus.CREATED),
+  suspendUser: act('Account suspended', (req, res) => AdminSuspension.suspend(adminId(res), req.params.id, req.body.reason)),
+  restoreUser: act('Account restored', (req, res) => AdminSuspension.restore(adminId(res), req.params.id)),
   listVerifications: list('Verification queue', (p) => AdminService.listVerifications(p)),
   decideVerification: act('Decision saved', (req, res) => AdminService.decideVerification(adminId(res), req.params.creatorId, req.body.decision, req.body.reason)),
   setFeatured: act('Featured updated', (req, res) => AdminService.setFeatured(adminId(res), req.params.id, req.body.featured)),

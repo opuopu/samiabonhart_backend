@@ -116,7 +116,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
   const user = await prisma.user.findUnique({
     where: { handle: handle.toLowerCase() },
     select: {
-      id: true, handle: true, displayName: true, avatarUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true,
+      id: true, handle: true, displayName: true, avatarUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true, suspendedAt: true,
       creator: {
         select: {
           id: true, displayName: true, bio: true, city: true, skills: true, online: true, availableUntil: true, travelRadiusMi: true,
@@ -128,12 +128,13 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
       },
     },
   });
-  if (!user || user.deletedAt) throw new AppError(httpStatus.NOT_FOUND, 'Profile not found');
+  if (!user || user.deletedAt || user.suspendedAt) throw new AppError(httpStatus.NOT_FOUND, 'Profile not found');
 
   await ProfileViewService.record(viewerId, user.id); // skips self views and Plus private browsing
 
-  const { deletedAt: _deleted, ...pub } = user;
+  const { deletedAt: _deleted, suspendedAt: _suspended, ...pub } = user;
   void _deleted;
+  void _suspended;
   if (!pub.creator) return { ...pub, creator: null };
   return { ...pub, creator: { ...publicOnline(pub.creator), offers: await offersFor(viewerId, user.id, pub.creator.offers) } };
 };

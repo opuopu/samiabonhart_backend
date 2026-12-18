@@ -42,5 +42,8 @@ export const cityUpdateSchema = z.object({
 export const featureSchema = z.object({ body: z.object({ featured: z.boolean() }).strict() });
 export const grantPlusSchema = z.object({ body: z.object({ days: z.number().int().min(1).max(3650).optional() }).strict() });
 
+// Suspend an account for now (ADMIN only, audited).
+export const suspendSchema = z.object({ body: z.object({ reason: z.string().trim().min(1).max(500) }).strict() });
+
 // ADR-0020: hide a custom offer (ADMIN only, audited).
 export const offerHideSchema = z.object({ body: z.object({ reason: z.string().trim().min(1).max(500) }).strict() });

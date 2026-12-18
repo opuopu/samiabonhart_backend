@@ -44,6 +44,7 @@ type TUser = {
   acceptedTermsAt: Date | null;
   termsVersion: string | null;
   deletedAt: Date | null;
+  suspendedAt: Date | null;
 };
 
 const hashPassword = (password: string) =>
@@ -138,6 +139,12 @@ const refreshExpiry = (token: string) => {
 };
 
 const issueSession = async (user: TUser, familyId: string = crypto.randomUUID()) => {
+  // Every way in ends here: password, Apple, Google and email code. Refresh is refused before this.
+  if (user.suspendedAt) {
+    const err = new AppError(httpStatus.FORBIDDEN, 'Your account is suspended. Contact Makora support.');
+    err.code = 'ACCOUNT_SUSPENDED';
+    throw err;
+  }
   const jti = crypto.randomUUID();
   const refreshToken = createRefreshJwt({ sub: user.id, jti, fam: familyId });
   await prisma.refreshToken.create({
@@ -192,7 +199,7 @@ const refreshSession = async (token: string | undefined) => {
   }
 
   const user = (await prisma.user.findUnique({ where: { id: sub } })) as TUser | null;
-  if (!user || user.deletedAt) throw unauthorized();
+  if (!user || user.deletedAt || user.suspendedAt) throw unauthorized();
   return issueSession(user, row.familyId);
 };
 

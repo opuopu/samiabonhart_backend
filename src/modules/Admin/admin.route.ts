@@ -27,6 +27,8 @@ router.get('/metrics', MetricsController.metrics);
 router.get('/users', C.listUsers);
 router.get('/users/:id', C.userDetail);
 router.post('/users/:id/strikes', A, validateRequest(V.strikeSchema), C.addStrike);
+router.post('/users/:id/suspend', A, validateRequest(V.suspendSchema), C.suspendUser);
+router.post('/users/:id/restore', A, C.restoreUser);
 router.post('/users/:id/grant-plus', A, validateRequest(V.grantPlusSchema), C.grantPlus);
 // ADR-0015: creators who left or deleted their account, newest first.
 router.get('/creators/left', A, C.listLeftCreators);

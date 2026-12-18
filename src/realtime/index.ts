@@ -2,6 +2,7 @@ import { Server as HttpServer } from 'http';
 import jwt, { JwtPayload } from 'jsonwebtoken';
 import { Server } from 'socket.io';
 import config from '../config';
+import { prisma } from '../lib/prisma';
 import { canJoinConversation, conversationRoom, getThread, markThreadRead } from '../modules/Message/message.service';
 import { setIO, threadRoom, userRoom } from './io';
 
@@ -10,12 +11,14 @@ export function initRealtime(httpServer: HttpServer) {
   const io = new Server(httpServer, { cors: { origin: config.cors_origins, credentials: true } });
   setIO(io);
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
       const token = (socket.handshake.auth?.token ?? socket.handshake.headers.authorization) as string | undefined;
       if (!token) return next(new Error('unauthorized'));
       const decoded = jwt.verify(token.replace(/^Bearer\s+/i, ''), config.jwt_access_secret as string) as JwtPayload;
       if (!decoded.id) return next(new Error('unauthorized'));
+      const user = await prisma.user.findUnique({ where: { id: decoded.id as string }, select: { deletedAt: true, suspendedAt: true } });
+      if (!user || user.deletedAt || user.suspendedAt) return next(new Error('unauthorized'));
       socket.data.userId = decoded.id as string;
       next();
     } catch {

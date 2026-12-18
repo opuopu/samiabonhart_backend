@@ -67,11 +67,12 @@ export const AdminService = {
     const where = {
       ...(str(q.role) ? { role: str(q.role) as never } : {}),
       ...(str(q.idStatus) ? { idStatus: str(q.idStatus) as never } : {}),
+      ...(q.state === 'active' ? { deletedAt: null, suspendedAt: null } : q.state === 'suspended' ? { deletedAt: null, suspendedAt: { not: null } } : q.state === 'closed' ? { deletedAt: { not: null } } : {}),
       ...(s ? { OR: [{ email: { contains: s, mode: 'insensitive' as const } }, { handle: { contains: s, mode: 'insensitive' as const } }, { displayName: { contains: s, mode: 'insensitive' as const } }] } : {}),
     };
     return paged(p,
       prisma.user.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' },
-        select: { id: true, email: true, handle: true, displayName: true, role: true, idStatus: true, blueCheck: true, violationCount: true, deletedAt: true, createdAt: true } }),
+        select: { id: true, email: true, handle: true, displayName: true, role: true, idStatus: true, blueCheck: true, violationCount: true, deletedAt: true, suspendedAt: true, createdAt: true } }),
       prisma.user.count({ where }));
   },
 
@@ -80,7 +81,7 @@ export const AdminService = {
       where: { id },
       select: {
         id: true, email: true, handle: true, displayName: true, role: true, idStatus: true, blueCheck: true,
-        violationCount: true, deletedAt: true, createdAt: true, homeCity: true,
+        violationCount: true, deletedAt: true, suspendedAt: true, suspendedReason: true, createdAt: true, homeCity: true,
         creator: true,
         idVerifications: { orderBy: { createdAt: 'desc' }, take: 5 },
         subscriptions: { orderBy: { createdAt: 'desc' }, take: 5 },

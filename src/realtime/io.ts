@@ -9,6 +9,11 @@ export const setIO = (server: Server) => {
 export const threadRoom = (bookingId: string) => `thread:${bookingId}`;
 export const userRoom = (userId: string) => `user:${userId}`;
 
+/** Closes every open connection of a user, e.g. when the account is suspended. */
+export const disconnectUser = (userId: string) => {
+  io?.in(userRoom(userId)).disconnectSockets(true);
+};
+
 /** No-op when sockets are not started (tests, scripts). */
 export function emitToRoom(room: string, event: string, data: unknown) {
   io?.to(room).emit(event, data);

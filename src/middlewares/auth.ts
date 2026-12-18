@@ -26,9 +26,9 @@ const resolveUser = async (token: string) => {
   if (!decoded.id) return null;
   const user = await prisma.user.findUnique({
     where: { id: decoded.id as string },
-    select: { id: true, email: true, role: true, deletedAt: true },
+    select: { id: true, email: true, role: true, deletedAt: true, suspendedAt: true },
   });
-  if (!user || user.deletedAt) return null;
+  if (!user || user.deletedAt || user.suspendedAt) return null;
   return { id: user.id, email: user.email, role: user.role as string };
 };
 

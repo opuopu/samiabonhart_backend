@@ -169,6 +169,25 @@ const revokeFamily = (familyId: string) =>
     data: { revokedAt: new Date() },
   });
 
+// A page reload or a dropped connection can lose the answer that carried the new token, so the
+// client honestly sends the old one again. That is accepted for a short time.
+const REUSE_GRACE_MS = 30_000;
+
+/**
+ * True when the token was replaced moments ago and its session is still open. Logout, suspension and
+ * detected theft close every token of the session, so they never pass.
+ */
+const replacedJustNow = async (id: string, familyId: string): Promise<boolean> => {
+  // The request that replaces the token may still be saving the new one: look again for a moment.
+  for (let i = 0; i < 5; i++) {
+    const row = await prisma.refreshToken.findUnique({ where: { id } });
+    if (!row?.revokedAt || Date.now() - row.revokedAt.getTime() > REUSE_GRACE_MS) return false;
+    if (await prisma.refreshToken.findFirst({ where: { familyId, revokedAt: null } })) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+};
+
 const refreshSession = async (token: string | undefined) => {
   if (!token) throw unauthorized();
   let decoded;
@@ -182,18 +201,14 @@ const refreshSession = async (token: string | undefined) => {
 
   const row = await prisma.refreshToken.findUnique({ where: { id: jti } });
   if (!row || row.tokenHash !== sha256(token) || row.userId !== sub) throw unauthorized();
-  if (row.revokedAt) {
-    // A used token came back: someone may have stolen it. End the whole chain.
-    await revokeFamily(row.familyId);
-    throw unauthorized();
-  }
   if (row.expiresAt.getTime() <= Date.now()) throw unauthorized();
 
   const { count } = await prisma.refreshToken.updateMany({
     where: { id: jti, revokedAt: null },
     data: { revokedAt: new Date() },
   });
-  if (count !== 1) {
+  if (count !== 1 && !(await replacedJustNow(jti, row.familyId))) {
+    // A token used long ago came back: someone may have stolen it. End the whole chain.
     await revokeFamily(row.familyId);
     throw unauthorized();
   }

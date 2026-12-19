@@ -44,6 +44,11 @@ describe('journey a: email sign-up with code, login, refresh, logout', () => {
     const rotated = r.body.data.refreshToken as string;
     expect(rotated).not.toBe(refreshToken);
 
+    // Sent again at once, the old token still works: the answer with the new one may have been lost.
+    const again = await api().post(`${V1}/auth/refresh-token`).set('x-client', 'mobile').send({ refreshToken });
+    expect(again.status).toBe(200);
+    await prisma.refreshToken.updateMany({ where: { revokedAt: { not: null } }, data: { revokedAt: new Date(Date.now() - 31_000) } });
+
     // Re-using the old refresh token is theft: the whole family is revoked.
     r = await api().post(`${V1}/auth/refresh-token`).set('x-client', 'mobile').send({ refreshToken });
     expect(r.status).toBe(401);

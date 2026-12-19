@@ -93,6 +93,7 @@ vi.mock('../../lib/prisma', () => {
         return row;
       },
       findUnique: async ({ where }: Row) => unique(db.tokens, where),
+      findFirst: async ({ where }: Row) => db.tokens.find((t) => matches(t, where)) ?? null,
       updateMany: async ({ where, data }: Row) => {
         const rows = db.tokens.filter((t) => matches(t, where));
         rows.forEach((r) => apply(r, data));
@@ -220,8 +221,36 @@ describe('sessions', () => {
     expect(second).not.toBe(first.refreshToken);
 
     // Reuse of the old token fails and revokes the new one too.
+    for (const t of db.tokens) if (t.revokedAt) t.revokedAt = new Date(Date.now() - 31_000);
     await request(app).post('/api/v1/auth/refresh-token').send({ refreshToken: first.refreshToken }).expect(401);
     await request(app).post('/api/v1/auth/refresh-token').send({ refreshToken: second }).expect(401);
+  });
+
+  it('accepts a token replaced moments ago, when the answer with the new one was lost', async () => {
+    const first = await signUpAndVerify('lost@example.com');
+    const send = (refreshToken: string) =>
+      request(app).post('/api/v1/auth/refresh-token').set('X-Client', 'mobile').send({ refreshToken });
+    const lost = (await send(first.refreshToken).expect(200)).body.data.refreshToken as string;
+    const again = (await send(first.refreshToken).expect(200)).body.data.refreshToken as string;
+    await send(again).expect(200);
+    await send(lost).expect(200);
+  });
+
+  it('keeps the session when two requests send the same token at once', async () => {
+    const { refreshToken } = await signUpAndVerify('race@example.com');
+    const send = () => request(app).post('/api/v1/auth/refresh-token').send({ refreshToken });
+    const both = await Promise.all([send(), send()]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+  });
+
+  it('refuses a replaced token right after logout', async () => {
+    const first = await signUpAndVerify('out@example.com');
+    const send = (path: string, refreshToken: string) =>
+      request(app).post(`/api/v1/auth/${path}`).set('X-Client', 'mobile').send({ refreshToken });
+    const second = (await send('refresh-token', first.refreshToken).expect(200)).body.data.refreshToken as string;
+    await send('logout', second).expect(200);
+    await send('refresh-token', first.refreshToken).expect(401);
+    await send('refresh-token', second).expect(401);
   });
 
   it('refreshes from the cookie and logout revokes it', async () => {

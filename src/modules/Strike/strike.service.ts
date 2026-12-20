@@ -16,7 +16,12 @@ export function nextStrikeLevel(existing: number, ladder: Level[]): Level {
 export async function issueStrike(userId: string, reason: string, forceLevel?: Level) {
   const ladder = await getBusinessRule<Level[]>('STRIKE_LADDER');
   const existing = await prisma.strike.count({ where: { userId } });
-  const level = forceLevel ?? nextStrikeLevel(existing, ladder);
+  let level = forceLevel ?? nextStrikeLevel(existing, ladder);
+  if (level === 'REMOVAL') {
+    // Staff logins are removed only by an owner (ADR-0021), never by a strike.
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+    if (user?.role === 'ADMIN') level = 'WARNING';
+  }
   const strike = await prisma.strike.create({ data: { userId, level, reason } });
   if (level === 'TRUSTED_LOSS' || level === 'REMOVAL') {
     await prisma.creatorProfile.updateMany({

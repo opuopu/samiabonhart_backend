@@ -23,7 +23,7 @@ import { setPaymentProvider } from '../src/modules/Payment/payment.provider';
 const CLIENT = 'client-1';
 const MAKER = 'creator-user-1';
 const V1 = '/api/v1';
-const bearer = (id: string) => ({ Authorization: `Bearer ${jwt.sign({ id }, 'test-secret')}` });
+const bearer = (id: string) => ({ Authorization: `Bearer ${jwt.sign({ id, mfa: 1000 }, 'test-secret')}` });
 const as = (id: string) => ({
   get: (p: string) => request(app).get(V1 + p).set(bearer(id)),
   post: (p: string, body: object = {}) => request(app).post(V1 + p).set(bearer(id)).send(body),
@@ -275,7 +275,7 @@ describe('admin offers', () => {
   const admin = () => as(ADMIN);
   beforeEach(async () => {
     await h.db.user.create({ data: { id: ADMIN, email: 'a@x.test', role: 'ADMIN' } });
-    await h.db.adminUser.create({ data: { id: 'a1', email: 'a@x.test', role: 'ADMIN' } });
+    await h.db.adminUser.create({ data: { id: 'a1', email: 'a@x.test', role: 'ADMIN', totpEnabledAt: new Date(1000) } });
     await offer('mine');
   });
   const audit = () => h.db.auditLog.rows.map((a: any) => a.action);

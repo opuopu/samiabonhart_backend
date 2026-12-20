@@ -15,3 +15,4 @@ export const CANCEL_TIER_BUCKET: Record<string, 'free' | 'credit' | 'late' | 'no
 };
 
 export const SIGNUP_ROLES = ['CLIENT', 'CREATOR', 'BOTH'] as const;
+export const SIGNUP_SOURCES = ['NONE', 'CREATOR_CODE', 'AGENCY_CODE', 'PERSONAL_INVITE', 'FRIEND_INVITE'] as const;

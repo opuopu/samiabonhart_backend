@@ -9,7 +9,7 @@ const create = catchAsync(async (req, res) => {
   respond(res, await CreatorProfileService.create(req.user.id, req.body), 'Creator profile created', httpStatus.CREATED);
 });
 const getOwn = catchAsync(async (req, res) => {
-  respond(res, await CreatorProfileService.getOwn(req.user.id), 'Creator profile');
+  respond(res, await CreatorProfileService.getOwnView(req.user.id), 'Creator profile');
 });
 const update = catchAsync(async (req, res) => {
   respond(res, await CreatorProfileService.update(req.user.id, req.body), 'Creator profile updated');

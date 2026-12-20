@@ -4,6 +4,7 @@ import jwt, { JwtPayload } from 'jsonwebtoken';
 import config from '../config';
 import AppError from '../errors/AppError';
 import { prisma } from '../lib/prisma';
+import { adminSessionValid } from '../modules/Auth/auth.twoFactor';
 import catchAsync from '../utils/catchAsync';
 import { USER_ROLE } from './../modules/User/user.utils';
 
@@ -16,7 +17,7 @@ const readBearer = (req: Request): string | null => {
 };
 
 /** Verifies the access token and loads the user. Returns null when there is no usable token. */
-const resolveUser = async (token: string) => {
+export const resolveUser = async (token: string) => {
   let decoded: JwtPayload;
   try {
     decoded = jwt.verify(token, config.jwt_access_secret as string) as JwtPayload;
@@ -29,6 +30,8 @@ const resolveUser = async (token: string) => {
     select: { id: true, email: true, role: true, deletedAt: true, suspendedAt: true },
   });
   if (!user || user.deletedAt || user.suspendedAt) return null;
+  // ADR-0021: an admin token counts only while the two-step setup it was opened with is in place.
+  if (user.role === USER_ROLE.admin && !(await adminSessionValid(user.email, decoded.mfa))) return null;
   return { id: user.id, email: user.email, role: user.role as string };
 };
 

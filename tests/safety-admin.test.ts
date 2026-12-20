@@ -45,7 +45,7 @@ import { issueStrike, nextStrikeLevel } from '../src/modules/Strike/strike.servi
 import { meetsTrusted, TrustedRules, TrustedStats } from '../src/modules/Trusted/trusted.service';
 
 // auth() loads the role from the DB, so the token's user id carries the role for the mock below.
-const token = (role: string) => jwt.sign({ email: `${role}@x.test`, role, id: `u-${role}` }, 'test-secret');
+const token = (role: string) => jwt.sign({ email: `${role}@x.test`, role, id: `u-${role}`, mfa: 1000 }, 'test-secret');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -64,14 +64,14 @@ describe('admin access and audit', () => {
     expect(res2.status).toBe(403);
   });
 
-  it('rejects an ADMIN user with no AdminUser row', async () => {
+  it('gives an ADMIN user with no AdminUser row no session', async () => {
     db.adminUser.findUnique.mockResolvedValue(null);
     const res = await request(app).get('/api/v1/admin/audit-log').set('Authorization', token('ADMIN'));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(401);
   });
 
   it('writes an audit row for a write (business rule edit) and clears the cache', async () => {
-    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
     db.businessRule.upsert.mockResolvedValue({ key: 'PLUS_TRIAL_DAYS', value: 7 });
     const res = await request(app)
       .put('/api/v1/admin/business-rules/PLUS_TRIAL_DAYS')
@@ -85,7 +85,7 @@ describe('admin access and audit', () => {
   });
 
   it('writes an audit row when issuing a strike', async () => {
-    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
     db.strike.count.mockResolvedValue(0);
     db.strike.create.mockResolvedValue({ id: 's1', level: 'WARNING' });
     const id = '11111111-1111-4111-8111-111111111111';
@@ -95,7 +95,7 @@ describe('admin access and audit', () => {
   });
 
   it('dispute resolve runs the registered money move, then writes the audit row', async () => {
-    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
     db.booking.findUnique.mockResolvedValue({ id: 'b1', status: 'DISPUTED', priceCents: 5000 });
     const exec = vi.fn().mockResolvedValue(undefined);
     setDisputeExecutor(exec);
@@ -106,7 +106,7 @@ describe('admin access and audit', () => {
   });
 
   it('dispute resolve writes no audit row when the money move fails', async () => {
-    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
     db.booking.findUnique.mockResolvedValue({ id: 'b1', status: 'DISPUTED', priceCents: 5000 });
     setDisputeExecutor(vi.fn().mockRejectedValue(new Error('stripe down')));
     const res = await request(app).post('/api/v1/admin/disputes/b1/resolve').set('Authorization', token('ADMIN')).send({ resolution: 'REFUND' });

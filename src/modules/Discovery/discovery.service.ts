@@ -15,6 +15,7 @@ import { isRemote } from '../Offer/offer.remote';
 import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
 import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
 import { CreatorsQuery } from './discovery.validation';
+import { GENRE_LINKS_SELECT, genreIdsSql, genreTextSql, tagsOf } from '../Genre/genre.links';
 
 /** CreatorsQuery plus filters only smart search sets (ADR-0018). */
 export type RunQuery = CreatorsQuery & { skills?: string[] };
@@ -146,14 +147,21 @@ function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
       Prisma.sql`(${ONLINE_SQL} OR jsonb_array_length(CASE WHEN jsonb_typeof(cp."availability"->'weekly'->${day}) = 'array' THEN cp."availability"->'weekly'->${day} ELSE '[]'::jsonb END) > 0)`,
     );
   }
+  if (q.genreIds?.length) f.push(genreIdsSql(q.genreIds));
   if (q.skills?.length) {
-    const any = q.skills.map((sk) => Prisma.sql`s ILIKE ${`%${sk.replace(/[\\%_]/g, (c) => `\\${c}`)}%`}`);
-    f.push(Prisma.sql`EXISTS (SELECT 1 FROM unnest(cp."skills") s WHERE ${Prisma.join(any, ' OR ')})`);
+    // A skill word matches the creator's skills, or a genre the creator picked.
+    const any = q.skills.map((sk) => {
+      const like = `%${sk.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const genre = genreTextSql(sk);
+      return Prisma.sql`(EXISTS (SELECT 1 FROM unnest(cp."skills") s WHERE s ILIKE ${like})${genre ? Prisma.sql` OR ${genre}` : Prisma.empty})`;
+    });
+    f.push(Prisma.sql`(${Prisma.join(any, ' OR ')})`);
   }
   if (text) {
     const like = `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const genre = genreTextSql(text);
     f.push(
-      Prisma.sql`(u."displayName" ILIKE ${like} OR u."handle" ILIKE ${like} OR cp."displayName" ILIKE ${like} OR EXISTS (SELECT 1 FROM unnest(cp."skills") s WHERE s ILIKE ${like}))`,
+      Prisma.sql`(u."displayName" ILIKE ${like} OR u."handle" ILIKE ${like} OR cp."displayName" ILIKE ${like} OR EXISTS (SELECT 1 FROM unnest(cp."skills") s WHERE s ILIKE ${like})${genre ? Prisma.sql` OR ${genre}` : Prisma.empty})`,
     );
   }
   return f;
@@ -328,6 +336,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
           creator: {
             select: {
               id: true, displayName: true, bio: true, city: true, skills: true, languages: true, profileStyle: true, level: true, online: true, availableUntil: true,
+              genres: GENRE_LINKS_SELECT,
               ratingSum: true, ratingCount: true, completedCount: true, trusted: true,
               offers: {
                 where: LISTED_OFFER,
@@ -364,6 +373,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
     languages: c.languages,
     profileStyle: c.profileStyle,
     skills: c.skills,
+    genres: tagsOf(c.genres),
     level: c.level,
     availableNow: isAvailableNow(c),
     rating: c.ratingCount > 0 ? Math.round((c.ratingSum / c.ratingCount) * 10) / 10 : null,

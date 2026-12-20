@@ -59,9 +59,16 @@ beforeEach(() => {
 describe('receipts from the ledger (PAY-08)', () => {
   it('client view: card + credit + tip, no hold once captured', () => {
     const r = buildReceipt({ ...booking, title: 'Reels', counterpart: 'Maya' }, ledger() as any, 'client');
-    expect(r.totals as TClientTotals).toEqual({ cardCents: 4000, creditCents: 2000, heldCents: 0, tipCents: 1000, refundedCents: 0, creditBackCents: 0, totalCents: 7000 });
+    expect(r.totals as TClientTotals).toEqual({ cardCents: 4000, creditCents: 2000, referralDiscountCents: 0, heldCents: 0, tipCents: 1000, refundedCents: 0, creditBackCents: 0, totalCents: 7000 });
     expect(r.lines.map((l) => l.kind)).not.toContain('TRANSFER');
     expect(receiptText(r)).toContain('Total paid: $70.00');
+  });
+
+  it('client view: the creator code discount shows, the escrow line for the full price does not', () => {
+    const rows = [line('REFERRAL_DISCOUNT', 1000), line('HOLD', 5000, { idempotencyKey: 'b1:card_hold' }), line('CHARGE', 5000), line('HOLD', 6000, { idempotencyKey: 'b1:hold' })];
+    const r = buildReceipt({ ...booking, title: null, counterpart: null }, rows as any, 'client');
+    expect(r.totals).toMatchObject({ referralDiscountCents: 1000, totalCents: 5000 });
+    expect(r.lines.map((l) => [l.kind, l.amountCents])).toEqual([['REFERRAL_DISCOUNT', 1000], ['HOLD', 5000], ['CHARGE', 5000]]);
   });
 
   it('creator view: session, fee, tip, paid out vs scheduled', () => {

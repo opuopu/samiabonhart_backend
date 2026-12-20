@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import httpStatus from 'http-status';
+import { AdminRole } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
@@ -7,10 +8,18 @@ import auth from '../../middlewares/auth';
 import catchAsync from '../../utils/catchAsync';
 import { USER_ROLE } from '../User/user.utils';
 
-/** ADMIN role only, plus a matching AdminUser row (AuditLog.adminId points at it). */
+/**
+ * ADMIN role only, plus a matching AdminUser row (AuditLog.adminId points at it) that still has a login with
+ * two-step verification on. DEVELOPER only reads: every write is refused here, so no sub-router can forget it.
+ */
 const resolveAdmin = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const admin = await prisma.adminUser.findUnique({ where: { email: req.user.email } });
   if (!admin) throw new AppError(httpStatus.FORBIDDEN, 'No admin account for this user');
+  if (admin.removedAt) throw new AppError(httpStatus.FORBIDDEN, 'This admin login was removed.');
+  if (!admin.totpEnabledAt) throw new AppError(httpStatus.FORBIDDEN, 'Set up two-step verification first.');
+  if (admin.role === 'DEVELOPER' && req.method !== 'GET' && req.method !== 'HEAD') {
+    throw new AppError(httpStatus.FORBIDDEN, 'Developer accounts can only read.');
+  }
   res.locals.adminId = admin.id;
   res.locals.adminRole = admin.role;
   next();
@@ -56,13 +65,32 @@ export async function auditCancel<T extends Record<string, unknown>>(adminId: st
   return withAudit(adminId, action, target, out, async () => out);
 }
 
-/** Money actions, strikes, removals, rules, promos, cities, CMS and admin users: ADMIN only. SUPPORT gets 403. */
-export const requireAdminRole = (req: Request, res: Response, next: NextFunction) => {
-  if (res.locals.adminRole !== 'ADMIN') {
-    return next(new AppError(httpStatus.FORBIDDEN, 'Only an admin can do this.'));
-  }
+const requireRole = (message: string, ...roles: AdminRole[]) => (_req: Request, res: Response, next: NextFunction) => {
+  if (!roles.includes(res.locals.adminRole)) return next(new AppError(httpStatus.FORBIDDEN, message));
   next();
 };
+
+/** Money actions, strikes, removals, rules, promos, cities and CMS: ADMIN and OWNER. SUPPORT and DEVELOPER get 403. */
+export const requireAdminRole = requireRole('Only an admin can do this.', 'OWNER', 'ADMIN');
+
+/** Admin accounts: OWNER only. */
+export const requireOwnerRole = requireRole('Only an owner can do this.', 'OWNER');
+
+/** Audit log and business rules: DEVELOPER may read them too. Use on GET routes. */
+export const requireTechnicalRead = requireRole('Only an admin can see this.', 'OWNER', 'ADMIN', 'DEVELOPER');
+
+/** The plain user routes must not make someone staff. */
+export const refuseStaffRole = (req: Request, _res: Response, next: NextFunction) =>
+  next(req.body?.role === USER_ROLE.admin ? new AppError(httpStatus.BAD_REQUEST, 'Staff accounts are managed under Admin users.') : undefined);
+
+/** For writes on a user's /:id: staff logins change only under /admin/admins, so nobody works around the OWNER rules. */
+export const refuseStaffTarget = catchAsync(async (req: Request, _res: Response, next: NextFunction) => {
+  const target = await prisma.user.findUnique({ where: { id: req.params.id }, select: { role: true } });
+  if (target?.role === USER_ROLE.admin) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Staff accounts are managed under Admin users.');
+  }
+  next();
+});
 
 /** Marking a report ACTIONED or adding a strike is ADMIN only; SUPPORT may review or dismiss. */
 export const requireAdminForReportAction = (req: Request, res: Response, next: NextFunction) => {

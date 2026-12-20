@@ -44,7 +44,7 @@ import { tell } from '../src/lib/tell';
 const db = h.db;
 const V1 = '/api/v1';
 const DAY = 24 * 60 * 60 * 1000;
-const tokenFor = (id: string, role = 'CLIENT') => `Bearer ${jwt.sign({ id, email: `${id}@x.test`, role }, 'test-secret')}`;
+const tokenFor = (id: string, role = 'CLIENT') => `Bearer ${jwt.sign({ id, email: `${id}@x.test`, role, mfa: 1000 }, 'test-secret')}`;
 const userRow = (id: string, extra: Record<string, unknown> = {}) => {
   h.users[id] = { id, email: `${id}@x.test`, role: 'CLIENT', deletedAt: null, creatorAccessAt: null, creatorAccessRedemption: null, ...extra };
   return { auth: tokenFor(id, h.users[id].role) };
@@ -59,7 +59,7 @@ const staff = () => {
   return { auth: tokenFor('u-staff', 'ADMIN') };
 };
 const agency = (extra: Record<string, unknown> = {}) => ({
-  id: 'ka', code: 'MK-AGENCY', kind: 'AGENCY', agencyName: 'Bright Agency', active: true, expiresAt: null, maxUses: 50, usedCount: 3, ...extra,
+  id: 'ka', code: 'MK-AGENCY', kind: 'AGENCY', agencyName: 'Bright Agency', active: true, expiresAt: null, maxUses: 50, usedCount: 3, grantsPlus: true, ...extra,
 });
 
 beforeEach(() => {
@@ -69,7 +69,7 @@ beforeEach(() => {
   db.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(db));
   db.user.findUnique.mockImplementation(async ({ where }: any) => h.users[where.id] ?? null);
   db.user.update.mockImplementation(async ({ where, data }: any) => Object.assign(h.users[where.id], data));
-  db.adminUser.findUnique.mockImplementation(async ({ where }: any) => (where.email === 'staff@x.test' ? { id: 'a1', email: where.email, role: h.adminRole } : null));
+  db.adminUser.findUnique.mockImplementation(async ({ where }: any) => (where.email === 'staff@x.test' ? { id: 'a1', email: where.email, role: h.adminRole, totpEnabledAt: new Date(1000) } : null));
   db.auditLog.create.mockResolvedValue({});
   db.$executeRaw.mockResolvedValue(1);
   db.creatorAccessCode.findUnique.mockResolvedValue(null);
@@ -128,7 +128,7 @@ describe('POST /creator-access/redeem gives agency Plus', () => {
 
   it('PERSONAL code gives no free Plus', async () => {
     const u = userRow('rp');
-    db.creatorAccessCode.findUnique.mockResolvedValue(agency({ kind: 'PERSONAL', agencyName: null, maxUses: 1, usedCount: 0 }));
+    db.creatorAccessCode.findUnique.mockResolvedValue(agency({ kind: 'PERSONAL', agencyName: null, maxUses: 1, usedCount: 0, grantsPlus: false }));
     const r = await as(u).post('/creator-access/redeem', { code: 'MKR-ABCDEF' }).expect(200);
     expect(r.body.data).toEqual({ granted: true, kind: 'PERSONAL', agencyName: null, plusUntil: null });
     expect(db.subscription.create).not.toHaveBeenCalled();
@@ -188,14 +188,29 @@ describe('POST /creator-access/requests (login optional)', () => {
 describe('admin approve request makes a personal code', () => {
   it('creates MKR-XXXXXX (maxUses 1, PERSONAL), links it and emails it', async () => {
     db.creatorAccessRequest.updateMany.mockResolvedValue({ count: 1 });
-    db.creatorAccessRequest.findUniqueOrThrow.mockResolvedValue({ id: 'r1', status: 'APPROVED' });
+    db.creatorAccessRequest.findUniqueOrThrow.mockResolvedValue({ id: 'r1', status: 'APPROVED', name: 'Ana', city: 'Washington', email: 'ana@example.com' });
     db.creatorAccessCode.create.mockImplementation(async ({ data }: any) => ({ id: 'kp', ...data }));
     db.creatorAccessRequest.update.mockImplementation(async ({ data }: any) => ({ id: 'r1', email: 'ana@example.com', name: 'Ana', status: 'APPROVED', ...data }));
     const r = await as(staff()).post('/admin/creator-access-requests/r1/approve').expect(200);
     expect(r.body.data.code).toMatch(/^MKR-[A-HJ-NP-Z2-9]{6}$/);
-    expect(db.creatorAccessCode.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'PERSONAL', maxUses: 1, createdById: 'a1' }) });
+    expect(db.creatorAccessCode.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      kind: 'PERSONAL', maxUses: 1, createdById: 'a1', personName: 'Ana', city: 'Washington', email: 'ana@example.com', grantsPlus: false,
+    }) });
     expect(db.creatorAccessRequest.update).toHaveBeenCalledWith({ where: { id: 'r1' }, data: { codeId: 'kp' } });
     expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'ana@example.com', subject: "You're invited to Makora" }));
+  });
+
+  it.each([[true, 1], [false, 0]])('email accepted = %s: sentAt saved %i times', async (accepted, times) => {
+    vi.mocked(sendEmail).mockResolvedValueOnce(accepted);
+    db.creatorAccessCode.update.mockClear();
+    db.creatorAccessRequest.updateMany.mockResolvedValue({ count: 1 });
+    db.creatorAccessRequest.findUniqueOrThrow.mockResolvedValue({ id: 'r1', status: 'APPROVED', name: 'Ana', city: 'Washington', email: 'ana@example.com' });
+    db.creatorAccessCode.create.mockImplementation(async ({ data }: any) => ({ id: 'kp', ...data }));
+    db.creatorAccessRequest.update.mockImplementation(async ({ data }: any) => ({ id: 'r1', email: 'ana@example.com', name: 'Ana', status: 'APPROVED', ...data }));
+    await as(staff()).post('/admin/creator-access-requests/r1/approve').expect(200);
+    await new Promise((done) => setImmediate(done));
+    expect(db.creatorAccessCode.update).toHaveBeenCalledTimes(times);
+    if (accepted) expect(db.creatorAccessCode.update).toHaveBeenCalledWith({ where: { id: 'kp' }, data: { sentAt: expect.any(Date) } });
   });
 
   it('codes list has stats { sent, approved }; create takes kind AGENCY + agencyName', async () => {

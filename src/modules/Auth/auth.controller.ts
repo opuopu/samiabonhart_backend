@@ -17,7 +17,7 @@ const cookieOptions = (): CookieOptions => ({
 
 const isMobile = (req: Request) => req.get(CLIENT_HEADER)?.toLowerCase() === 'mobile';
 
-type TSession = { accessToken: string; refreshToken: string; user: unknown; isNew?: boolean };
+type TSession = { accessToken: string; refreshToken: string; user: unknown; isNew?: boolean; recoveryCodes?: string[] };
 
 /** Sets the refresh cookie; mobile apps also get the refresh token in the body. */
 const sendSession = (req: Request, res: Response, session: TSession, message: string) => {
@@ -51,7 +51,21 @@ export const AuthControllers = {
     ok(res, 'If the email can get a code, we sent one.');
   }),
   login: catchAsync(async (req, res) => {
-    sendSession(req, res, await AuthServices.login(req.body), 'Logged in.');
+    const result = await AuthServices.login(req.body);
+    // Admins get no session and no cookie here, only the token for the second step.
+    if ('twoFactor' in result) return ok(res, 'Two-step verification needed.', result);
+    sendSession(req, res, result, 'Logged in.');
+  }),
+  twoFactorSetup: catchAsync(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    ok(res, 'Add this key to your authenticator app.', await AuthServices.setupTwoFactor(req.body.challengeToken));
+  }),
+  twoFactorEnable: catchAsync(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    sendSession(req, res, await AuthServices.twoFactorEnable(req.body), 'Two-step verification is on.');
+  }),
+  twoFactorVerify: catchAsync(async (req, res) => {
+    sendSession(req, res, await AuthServices.twoFactorVerify(req.body), 'Logged in.');
   }),
   forgotPassword: catchAsync(async (req, res) => {
     await AuthServices.forgotPassword(req.body);

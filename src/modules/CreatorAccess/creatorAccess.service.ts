@@ -9,6 +9,7 @@ import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { withAudit } from '../Admin/admin.audit';
+import { markSignupSource } from '../Referral/signupSource';
 import {
   ACCESS_ERROR, COMP_PRODUCT, CREATOR_CODE_RULE, PERSONAL_ALPHABET, PERSONAL_LENGTH, PERSONAL_PREFIX, normalizeCode,
 } from './creatorAccess.constant';
@@ -105,11 +106,11 @@ const grantView = (code: { kind: string; agencyName: string | null }, comp: { pe
   granted: true,
   kind: code.kind,
   agencyName: code.agencyName ?? null,
-  plusUntil: code.kind === 'AGENCY' && comp ? comp.periodEnd : null,
+  plusUntil: comp?.periodEnd ?? null,
 });
 
-/** Agency perk: one COMP subscription per user (grantedById null = from an agency code). */
-async function grantAgencyPlus(tx: Tx, userId: string, days: number) {
+/** Free Plus from a code: one COMP subscription per user (grantedById null = from a code). */
+async function grantCodePlus(tx: Tx, userId: string, days: number) {
   const had = await tx.subscription.findFirst({ where: { userId, store: 'COMP', grantedById: null } });
   if (had) return had;
   return tx.subscription.create({
@@ -156,7 +157,8 @@ async function redeem(userId: string, rawCode: string) {
 
       await tx.creatorAccessRedemption.create({ data: { codeId: row.id, userId } });
       await tx.user.update({ where: { id: userId }, data: { creatorAccessAt: new Date() } });
-      const comp = row.kind === 'AGENCY' ? await grantAgencyPlus(tx, userId, plusDays) : null;
+      await markSignupSource(tx, userId, row.kind === 'AGENCY' ? 'AGENCY_CODE' : 'PERSONAL_INVITE');
+      const comp = row.grantsPlus ? await grantCodePlus(tx, userId, plusDays) : await compPlusFor(tx, userId);
       return grantView(row, comp);
     }).then(async (out) => (out === 'AGAIN' ? (await again()) ?? { granted: true, kind: null, agencyName: null, plusUntil: null } : out));
   } catch (err) {
@@ -218,13 +220,26 @@ const logView = (adminId: string, action: string, target: string, meta?: Record<
 const userBrief = { select: { id: true, handle: true, displayName: true, email: true } } as const;
 
 /** Codes with stats: sent = redemptions, approved = redeemers whose creator profile is APPROVED. */
-async function listCodes(adminId: string, p: Page) {
+async function listCodes(adminId: string, p: Page, q: Q = {}) {
+  const kind = str(q.kind)?.toUpperCase();
+  if (kind && kind !== 'AGENCY' && kind !== 'PERSONAL') throw new AppError(httpStatus.BAD_REQUEST, 'kind must be AGENCY or PERSONAL');
+  const state = str(q.state)?.toLowerCase();
+  if (state && state !== 'unused' && state !== 'used') throw new AppError(httpStatus.BAD_REQUEST, 'state must be unused or used');
+  const contains = { contains: str(q.q)?.trim() ?? '', mode: 'insensitive' as const };
+  const where = {
+    ...(kind ? { kind: kind as 'AGENCY' | 'PERSONAL' } : {}),
+    ...(state ? { usedCount: state === 'used' ? { gt: 0 } : 0 } : {}),
+    ...(contains.contains
+      ? { OR: [{ code: contains }, { agencyName: contains }, { personName: contains }, { city: contains }, { email: contains }, { note: contains }] }
+      : {}),
+  };
   const [codes, total] = await Promise.all([
     prisma.creatorAccessCode.findMany({
-      skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' },
+      // Codes from one bulk call share a time, so the id keeps the pages stable.
+      where, skip: p.skip, take: p.limit, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       include: { _count: { select: { redemptions: true } } },
     }),
-    prisma.creatorAccessCode.count(),
+    prisma.creatorAccessCode.count({ where }),
   ]);
   const approved = codes.length
     ? await prisma.creatorAccessRedemption.groupBy({
@@ -235,7 +250,8 @@ async function listCodes(adminId: string, p: Page) {
     : [];
   const approvedBy = new Map(approved.map((a) => [a.codeId, a._count._all]));
   const rows = codes.map(({ _count, ...c }) => ({ ...c, stats: { sent: _count.redemptions, approved: approvedBy.get(c.id) ?? 0 } }));
-  await logView(adminId, 'CREATOR_CODE_LIST', 'creator-codes');
+  // The search text may be a name or an email, so it is not logged.
+  await logView(adminId, 'CREATOR_CODE_LIST', 'creator-codes', kind || state ? { kind, state } : undefined);
   return { rows, total };
 }
 
@@ -253,7 +269,10 @@ async function newPersonalCode(tx: Tx): Promise<string> {
   throw new AppError(httpStatus.INTERNAL_SERVER_ERROR, 'Could not make a unique code. Please try again.');
 }
 
-type TCreateCode = { code?: string; kind?: 'AGENCY' | 'PERSONAL'; agencyName?: string; note?: string; maxUses?: number; expiresAt?: Date };
+type TPerson = { personName?: string; city?: string; email?: string };
+type TCreateCode = TPerson & {
+  code?: string; kind?: 'AGENCY' | 'PERSONAL'; agencyName?: string; note?: string; maxUses?: number; expiresAt?: Date; grantsPlus?: boolean;
+};
 
 async function createCode(adminId: string, d: TCreateCode) {
   const kind = d.kind ?? 'AGENCY';
@@ -261,15 +280,68 @@ async function createCode(adminId: string, d: TCreateCode) {
   // Personal codes work once (ADR-0013).
   const maxUses = kind === 'PERSONAL' ? 1 : d.maxUses ?? null;
   const agencyName = kind === 'AGENCY' ? d.agencyName ?? null : null;
+  const grantsPlus = d.grantsPlus ?? kind === 'AGENCY';
+  const person = { personName: d.personName ?? null, city: d.city ?? null, email: d.email ?? null };
   try {
-    return await withAudit(adminId, 'CREATOR_CODE_CREATE', `creator-code:${code}`, { kind, agencyName, note: d.note, maxUses, expiresAt: d.expiresAt }, (tx) =>
+    return await withAudit(adminId, 'CREATOR_CODE_CREATE', `creator-code:${code}`, { kind, agencyName, note: d.note, maxUses, expiresAt: d.expiresAt, grantsPlus }, (tx) =>
       tx.creatorAccessCode.create({
-        data: { code, kind, agencyName, note: d.note ?? null, maxUses, expiresAt: d.expiresAt ?? null, createdById: adminId },
+        data: { code, kind, agencyName, ...person, grantsPlus, note: d.note ?? null, maxUses, expiresAt: d.expiresAt ?? null, createdById: adminId },
       }));
   } catch (err) {
     if (isUniqueClash(err)) throw codedError(httpStatus.CONFLICT, 'That code already exists.', ACCESS_ERROR.codeTaken);
     throw err;
   }
+}
+
+/** One PERSONAL code per person, all or nothing (ADR-0021). */
+async function bulkCodes(adminId: string, d: { grantsPlus?: boolean; expiresAt?: Date; people: TPerson[] }) {
+  const grantsPlus = d.grantsPlus ?? false;
+  const make = () => {
+    const picked = new Set<string>();
+    while (picked.size < d.people.length) picked.add(personalCode());
+    const codes = [...picked];
+    return withAudit(adminId, 'CREATOR_CODE_BULK_CREATE', 'creator-codes', { count: codes.length, codes, grantsPlus, expiresAt: d.expiresAt }, async (tx) => {
+      const rows = await tx.creatorAccessCode.createManyAndReturn({
+        data: d.people.map((p, i) => ({
+          code: codes[i], kind: 'PERSONAL' as const, maxUses: 1, personName: p.personName ?? null, city: p.city ?? null, email: p.email ?? null,
+          grantsPlus, expiresAt: d.expiresAt ?? null, createdById: adminId,
+        })),
+      });
+      // Same order as the people that were sent in.
+      const byCode = new Map(rows.map((r) => [r.code, r]));
+      return codes.map((c) => byCode.get(c)!);
+    });
+  };
+  // A clash with an older code undoes the whole batch, so try again with new codes.
+  for (let i = 0; i < 3; i++) {
+    try {
+      return await make();
+    } catch (err) {
+      if (!isUniqueClash(err)) throw err;
+    }
+  }
+  throw new AppError(httpStatus.INTERNAL_SERVER_ERROR, 'Could not make unique codes. Please try again.');
+}
+
+/** Emails an unused PERSONAL code. sentAt is saved only after the email was accepted (ADR-0021). */
+async function sendCode(adminId: string, id: string, toEmail?: string) {
+  const row = await prisma.creatorAccessCode.findUnique({ where: { id } });
+  if (!row) throw new AppError(httpStatus.NOT_FOUND, 'Code not found');
+  const refuse = (why: string) => codedError(httpStatus.CONFLICT, why, ACCESS_ERROR.notSendable);
+  if (row.kind !== 'PERSONAL') throw refuse('Only personal codes can be sent by email.');
+  if (!row.active) throw refuse('This code is switched off.');
+  if (row.usedCount > 0) throw refuse('This code was already used.');
+  if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) throw refuse('This code has expired.');
+  const to = toEmail ?? row.email;
+  if (!to) throw new AppError(httpStatus.BAD_REQUEST, 'Email is required');
+
+  const accepted = await sendEmail(inviteEmail(to, row.personName, "You're invited to join Makora as a creator.", row.code)).catch((err) => {
+    logger.warn({ err, codeId: id }, 'creator code email failed');
+    return false;
+  });
+  if (!accepted) throw codedError(httpStatus.BAD_GATEWAY, 'The email could not be sent. Please try again.', ACCESS_ERROR.emailFailed);
+  return withAudit(adminId, 'CREATOR_CODE_SEND', `creator-code:${row.code}`, undefined, (tx) =>
+    tx.creatorAccessCode.update({ where: { id }, data: { email: to, sentAt: new Date() } }));
 }
 
 async function updateCode(adminId: string, id: string, d: { note?: string | null; maxUses?: number | null; expiresAt?: Date | null; active?: boolean }) {
@@ -320,27 +392,39 @@ async function review(tx: Tx, id: string, data: { status: TStatus; reason?: stri
 const mail = (to: string, subject: string, text: string) =>
   void sendEmail({ to, subject, text }).catch((err) => logger.warn({ err, subject }, 'creator access email failed'));
 
+/** The invitation email with a personal code in it. */
+const inviteEmail = (to: string, name: string | null, intro: string, code: string) => ({
+  to,
+  subject: "You're invited to Makora",
+  text: [
+    name ? `Hi ${name},` : 'Hi,',
+    intro,
+    `Your personal invite code: ${code}`,
+    'Open the Makora app, choose to join as a creator and enter this code. It works once.',
+    'Welcome to Makora!',
+  ].join('\n\n'),
+});
+
 /** Approve: makes a one-time PERSONAL code, links it to the request and emails it. */
 async function approve(adminId: string, id: string) {
   const row = await withAudit(adminId, 'CREATOR_REQUEST_APPROVE', `creator-request:${id}`, undefined, async (tx) => {
-    await review(tx, id, { status: 'APPROVED', reason: null, reviewedById: adminId });
+    const asked = await review(tx, id, { status: 'APPROVED', reason: null, reviewedById: adminId });
     const code = await tx.creatorAccessCode.create({
-      data: { code: await newPersonalCode(tx), kind: 'PERSONAL', maxUses: 1, note: `Invitation request ${id}`, createdById: adminId },
+      data: {
+        code: await newPersonalCode(tx), kind: 'PERSONAL', maxUses: 1, note: `Invitation request ${id}`, createdById: adminId,
+        personName: asked.name, city: asked.city, email: asked.email, grantsPlus: false,
+      },
     });
     const r = await tx.creatorAccessRequest.update({ where: { id }, data: { codeId: code.id } });
-    return { ...r, code: code.code };
+    return { ...r, code: code.code, codeId: code.id };
   });
-  mail(
-    row.email,
-    "You're invited to Makora",
-    [
-      `Hi ${row.name},`,
-      'Good news: your request to join Makora as a creator was approved.',
-      `Your personal invite code: ${row.code}`,
-      'Open the Makora app, choose to join as a creator and enter this code. It works once.',
-      'Welcome to Makora!',
-    ].join('\n\n'),
-  );
+  const invite = inviteEmail(row.email, row.name, 'Good news: your request to join Makora as a creator was approved.', row.code);
+  // Marked as sent only when the email was accepted. Never holds up or fails the approval.
+  void sendEmail(invite)
+    .then(async (accepted) => {
+      if (accepted) await prisma.creatorAccessCode.update({ where: { id: row.codeId }, data: { sentAt: new Date() } });
+    })
+    .catch((err) => logger.warn({ err, codeId: row.codeId }, 'creator invite email failed'));
   return row;
 }
 
@@ -362,5 +446,5 @@ async function decline(adminId: string, id: string, reason: string) {
 
 export const CreatorAccessService = {
   status, check, redeem, createRequest,
-  listCodes, createCode, updateCode, listRedemptions, listRequests, approve, decline,
+  listCodes, createCode, bulkCodes, sendCode, updateCode, listRedemptions, listRequests, approve, decline,
 };

@@ -21,6 +21,7 @@ const db = vi.hoisted(() => {
     city: model('findMany', 'create'),
     booking: model('findMany', 'count'),
     $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
   };
   root.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(root));
   return root;
@@ -32,9 +33,9 @@ import app from '../src/app';
 import { AdminService } from '../src/modules/Admin/admin.service';
 import { ModerationAdminService } from '../src/modules/Moderation/moderation.service';
 
-const token = jwt.sign({ email: 'staff@x.test', role: 'ADMIN', id: 'u-staff' }, 'test-secret');
-const as = (role: 'ADMIN' | 'SUPPORT') => db.adminUser.findUnique.mockImplementation(async ({ where = {} }: any = {}) =>
-  where.email === 'staff@x.test' ? { id: 'a1', email: 'staff@x.test', role } : where.id === 'a2' ? { id: 'a2', email: 'b@x.test', role: 'SUPPORT' } : null);
+const token = jwt.sign({ email: 'staff@x.test', role: 'ADMIN', id: 'u-staff', mfa: 1000 }, 'test-secret');
+const as = (role: 'OWNER' | 'ADMIN' | 'SUPPORT') => db.adminUser.findUnique.mockImplementation(async ({ where = {} }: any = {}) =>
+  where.email === 'staff@x.test' ? { id: 'a1', email: 'staff@x.test', role, totpEnabledAt: new Date(1000) } : where.id === 'a2' ? { id: 'a2', email: 'b@x.test', role: 'SUPPORT' } : null);
 const api = '/api/v1';
 const get = (p: string) => request(app).get(api + p).set('Authorization', token);
 const send = (m: 'post' | 'patch' | 'put' | 'delete', p: string, body: object = {}) => request(app)[m](api + p).set('Authorization', token).send(body);
@@ -123,12 +124,19 @@ describe('ADMIN role', () => {
     expect((await get('/admin/business-rules')).status).toBe(200);
   });
 
+  it('cannot manage admin accounts', async () => {
+    expect((await get('/admin/admins')).status).toBe(403);
+    expect((await send('patch', '/admin/admins/a2', { role: 'ADMIN' })).status).toBe(403);
+    expect((await send('delete', '/admin/admins/a2')).status).toBe(403);
+    expect((await send('post', '/admin/admins/a2/reset-2fa')).status).toBe(403);
+  });
+
   it('GET /admin/me returns the role', async () => {
     expect((await get('/admin/me')).body.data.role).toBe('ADMIN');
   });
 
   it('creates a support account and audits it', async () => {
-    db.adminUser.findUnique.mockImplementation(async ({ where = {} }: any = {}) => (where.email === 'staff@x.test' ? { id: 'a1', role: 'ADMIN' } : null));
+    db.adminUser.findUnique.mockImplementation(async ({ where = {} }: any = {}) => (where.email === 'staff@x.test' ? { id: 'a1', role: 'OWNER', totpEnabledAt: new Date(1000) } : null));
     db.user.findUnique.mockImplementation(async ({ where = {} }: any = {}) => (where.id ? { id: where.id, email: 'staff@x.test', role: 'ADMIN', deletedAt: null } : null));
     db.adminUser.create.mockResolvedValue({ id: 'a2', email: 'n@x.test', role: 'SUPPORT', createdAt: new Date() });
     const res = await send('post', '/admin/admins', { email: 'N@x.test', password: 'password123', role: 'SUPPORT' });
@@ -141,11 +149,13 @@ describe('ADMIN role', () => {
   });
 
   it('cannot demote itself', async () => {
-    db.adminUser.findUnique.mockImplementation(async () => ({ id: 'a1', email: 'staff@x.test', role: 'ADMIN' }));
+    db.adminUser.findUnique.mockImplementation(async () => ({ id: 'a1', email: 'staff@x.test', role: 'OWNER', totpEnabledAt: new Date(1000) }));
     expect((await send('patch', '/admin/admins/a1', { role: 'SUPPORT' })).status).toBe(400);
   });
 
-  it('changes another admin role', async () => {
+  it('an owner changes another admin role', async () => {
+    as('OWNER');
+    db.adminUser.findMany.mockResolvedValue([{ id: 'a1', email: 'staff@x.test' }]);
     db.adminUser.update.mockResolvedValue({ id: 'a2', email: 'b@x.test', role: 'ADMIN', createdAt: new Date() });
     const res = await send('patch', '/admin/admins/a2', { role: 'ADMIN' });
     expect(res.status).toBe(200);

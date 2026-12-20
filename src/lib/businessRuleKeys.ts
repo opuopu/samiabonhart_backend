@@ -118,3 +118,7 @@ BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_DEFAULT_CENTS = { value: 7500, note: '
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_MAX_CENTS = { value: 50000, note: 'Earnings goal calculator: highest rate (cents) on the slider' };
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_MAX = { value: 30, note: 'Earnings goal calculator: most bookings per week on the slider' };
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_NOTE = { value: 'Illustrative only, not guaranteed. Based on keeping 90% of each booking, before taxes.', note: 'Earnings goal calculator: disclaimer shown under the result' };
+
+// Added by creator referral codes (ADR-0021). Whole cents, 0 or more.
+BUSINESS_RULE_DEFAULTS.REFERRAL_DISCOUNT_CENTS = { value: 1000, note: 'Creator referral code: discount (cents) on the first booking with that creator, paid by Makora. 0 = off' };
+BUSINESS_RULE_DEFAULTS.REFERRAL_MIN_BOOKING_CENTS = { value: 4000, note: 'Creator referral code: lowest booking price (cents) that gets the discount' };

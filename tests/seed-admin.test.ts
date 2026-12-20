@@ -30,6 +30,7 @@ describe('seedAdminOnStart', () => {
     await seedAdminOnStart();
     const { data } = db.user.create.mock.calls[0][0];
     expect(data).toMatchObject({ email: 'boss@example.test', role: 'ADMIN' });
+    expect(db.adminUser.upsert.mock.calls[0][0].create.role).toBe('OWNER');
     expect(data.passwordHash).not.toContain('a-long-test-password');
   });
 

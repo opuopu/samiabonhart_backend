@@ -55,7 +55,7 @@ function freshDb() {
     adminUser: table('adminUser'),
   };
   for (const m of ['refreshToken', 'device', 'authCode', 'favorite', 'inspirationItem', 'notification', 'profileView',
-    'emptyStateSeen', 'idempotencyKey', 'creatorAccessRequest', 'offer', 'portfolioItem']) db[m] = table(m);
+    'emptyStateSeen', 'idempotencyKey', 'creatorAccessRequest', 'offer', 'portfolioItem', 'userGenre', 'creatorGenre']) db[m] = table(m);
   db.$executeRaw = vi.fn();
   db.$transaction = vi.fn(async (cb: (tx: any) => unknown) => cb(db));
   return db;
@@ -69,7 +69,7 @@ const seed = async () => {
   await db.subscription.create({ data: { id: 's1', userId: 'u1', store: 'COMP', grantedById: null, status: 'ACTIVE', periodEnd: later } });
 };
 
-const token = (id: string, role: string) => jwt.sign({ id, role, email: `${id}@x.test` }, 'test-secret');
+const token = (id: string, role: string) => jwt.sign({ id, role, email: `${id}@x.test`, mfa: 1000 }, 'test-secret');
 const api = '/api/v1';
 const codeOf = async (p: Promise<unknown>) => {
   try {
@@ -173,7 +173,7 @@ describe('DELETE /users/me for a creator', () => {
 describe('GET /admin/creators/left', () => {
   const asAdmin = async (role: 'ADMIN' | 'SUPPORT') => {
     await h.db.user.create({ data: { id: 'adm', email: 'adm@x.test', role: 'ADMIN', deletedAt: null } });
-    await h.db.adminUser.create({ data: { id: 'a1', email: 'adm@x.test', role } });
+    await h.db.adminUser.create({ data: { id: 'a1', email: 'adm@x.test', role, totpEnabledAt: new Date(1000) } });
     return token('adm', 'ADMIN');
   };
   const list = (t: string) => request(app).get(`${api}/admin/creators/left?limit=10`).set('Authorization', t);

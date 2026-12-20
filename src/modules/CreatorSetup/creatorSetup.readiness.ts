@@ -2,6 +2,7 @@ import httpStatus from 'http-status';
 import { codedError } from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
+import { activeGenreCountForUser } from '../Genre/genre.links';
 
 export const CREATOR_NOT_READY = 'CREATOR_NOT_READY';
 
@@ -82,10 +83,17 @@ export async function hasPosition(userId: string): Promise<boolean> {
 /**
  * 422 CREATOR_NOT_READY with the missing keys, unless the creator is ready.
  * needPosition (submit only) also asks for a saved place: 'location'.
+ * needGenres (submit only) asks for at least one active genre (ADR-0022). Approval by an admin
+ * does not ask for it, so a profile that was sent before genres existed can still be approved.
  */
-export async function assertCreatorReady(userId: string, opts: { needPosition?: boolean } = {}): Promise<Readiness> {
+export async function assertCreatorReady(userId: string, opts: { needPosition?: boolean; needGenres?: boolean } = {}): Promise<Readiness> {
   const r = await loadReadiness(userId);
   const missing = missingKeys(r);
+  if (opts.needGenres && (await activeGenreCountForUser(userId)) === 0) {
+    // Checklist order: genres come after bio.
+    const at = missing.findIndex((k) => k === 'portfolio' || k === 'id' || k === 'payout');
+    missing.splice(at < 0 ? missing.length : at, 0, 'genres');
+  }
   if (opts.needPosition && !(await hasPosition(userId))) missing.push('location');
   if (missing.length > 0) {
     throw codedError(

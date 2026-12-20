@@ -207,7 +207,7 @@ describe('ADM-04 dispute detail', () => {
     const at = new Date('2026-01-01T10:00:00Z');
     db.booking.findUnique.mockResolvedValue({
       id: 'b1', startedAt: null, codeAttempts: 3, checkInLockedAt: at,
-      events: [{ to: 'ON_THE_WAY', at }], messages: [], deliveries: [],
+      events: [{ to: 'ON_THE_WAY', at }], messages: [], deliveries: [], ledger: [],
     });
     const b = await AdminService.bookingDetail('b1');
     expect(b.checkIn).toEqual({ onTheWayAt: at, startedAt: null, codeAttempts: 3, maxAttempts: 3, lockedAt: at });

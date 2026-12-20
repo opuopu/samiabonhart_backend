@@ -30,6 +30,7 @@ import { MeetupRoutes } from '../modules/Meetup/meetup.route';
 import { WorkshopRoutes } from '../modules/Workshop/workshop.route';
 import { ContentRoutes } from '../modules/Content/content.route';
 import { InviteRoutes } from '../modules/Invite/invite.route';
+import { ReferralRoutes } from '../modules/Referral/referral.route';
 import { PublicRoutes } from '../modules/Public/public.route';
 import { AppVersionRoutes } from '../modules/AppVersion/appVersion.route';
 import { CreatorAccessRoutes } from '../modules/CreatorAccess/creatorAccess.route';
@@ -37,6 +38,7 @@ import { AnalyticsRoutes } from '../modules/Analytics/analytics.route';
 import { AssistantRoutes } from '../modules/Assistant/assistant.route';
 import { AiHelpRoutes } from '../modules/AiHelp/aiHelp.route';
 import { SupportRoutes } from '../modules/Support/support.route';
+import { GenreRoutes } from '../modules/Genre/genre.route';
 
 type TModuleRoutes = {
   path: string;
@@ -83,6 +85,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/meetups', route: MeetupRoutes },
   { path: '/workshops', route: WorkshopRoutes },
   { path: '/invites', route: InviteRoutes },
+  { path: '/referrals', route: ReferralRoutes },
   { path: '/content', route: ContentRoutes },
   { path: '/public', route: PublicRoutes },
   { path: '/app', route: AppVersionRoutes },
@@ -91,6 +94,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/assistant', route: AssistantRoutes },
   { path: '/ai', route: AiHelpRoutes },
   { path: '/support', route: SupportRoutes },
+  { path: '/genres', route: GenreRoutes },
 ];
 
 moduleRoutes.forEach((route) => router.use(route.path, route.route));

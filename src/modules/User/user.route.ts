@@ -7,9 +7,13 @@ import {
   updateUserValidationSchema,
 } from './user.validation';
 import auth from '../../middlewares/auth';
+import { adminOnly, refuseStaffRole, refuseStaffTarget, requireAdminRole } from '../Admin/admin.audit';
 import { USER_ROLE } from './user.utils';
 
 const router = express.Router();
+
+// Same checks as /admin (two-step login, role). Staff logins change only under /admin/admins.
+const staff = [...adminOnly, requireAdminRole];
 
 // AUTH-11: delete my own account. Must sit above '/:id'.
 router.delete(
@@ -21,23 +25,26 @@ router.delete(
 
 router.post(
   '/',
-  auth(USER_ROLE.admin),
+  ...staff,
+  refuseStaffRole,
   validateRequest(createUserValidationSchema),
   UserController.createUser,
 );
 
-router.get('/', auth(USER_ROLE.admin), UserController.getAllUsers);
+router.get('/', ...staff, UserController.getAllUsers);
 
 // Admin only: the row holds email and location. Public profiles come from /profiles/:handle.
-router.get('/:id', auth(USER_ROLE.admin), UserController.findUserById);
+router.get('/:id', ...staff, UserController.findUserById);
 
 router.patch(
   '/:id',
-  auth(USER_ROLE.admin),
+  ...staff,
+  refuseStaffRole,
+  refuseStaffTarget,
   validateRequest(updateUserValidationSchema),
   UserController.updateUserById,
 );
 
-router.delete('/:id', auth(USER_ROLE.admin), UserController.deleteUserById);
+router.delete('/:id', ...staff, refuseStaffTarget, UserController.deleteUserById);
 
 export const UserRoutes = router;

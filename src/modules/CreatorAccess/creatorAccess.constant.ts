@@ -10,6 +10,8 @@ export const ACCESS_ERROR = {
   requestPending: 'REQUEST_PENDING',
   notPending: 'REQUEST_NOT_PENDING',
   codeTaken: 'CODE_TAKEN',
+  notSendable: 'CODE_NOT_SENDABLE',
+  emailFailed: 'EMAIL_FAILED',
 } as const;
 
 /** Redeem attempts per user in the window (guessing codes). */
@@ -30,3 +32,5 @@ export const COMP_PRODUCT = 'comp';
 export const PERSONAL_PREFIX = 'MKR-';
 export const PERSONAL_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const PERSONAL_LENGTH = 6;
+/** Most personal codes one bulk call can make (ADR-0021). */
+export const BULK_CODES_MAX = 100;

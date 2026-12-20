@@ -33,6 +33,7 @@ export const AdminController = {
   decideVerification: act('Decision saved', (req, res) => AdminService.decideVerification(adminId(res), req.params.creatorId, req.body.decision, req.body.reason)),
   setFeatured: act('Featured updated', (req, res) => AdminService.setFeatured(adminId(res), req.params.id, req.body.featured)),
   grantPlus: act('Plus granted', (req, res) => AdminService.grantPlus(adminId(res), req.params.id, req.body.days ?? 365)),
+  revokePlus: act('Free Plus ended', (req, res) => AdminService.revokePlus(adminId(res), req.params.id)),
   listBookings: list('Bookings', (p, q) => AdminService.listBookings(p, q)),
   bookingDetail: act('Booking', (req) => AdminService.bookingDetail(req.params.id)),
   unlockCheckIn: act('Check-in unlocked', (req, res) => AdminService.unlockCheckIn(adminId(res), req.params.id)),

@@ -17,9 +17,9 @@ export type TLedgerInput = {
 };
 
 /** Money into a booking. A TIP is paid out as its own TRANSFER (+ PLATFORM_FEE if TIP_FEE_RATE > 0). */
-export const IN_KINDS: LedgerKind[] = ['CHARGE', 'CREDIT_SPEND', 'TIP'];
+export const IN_KINDS: LedgerKind[] = ['CHARGE', 'CREDIT_SPEND', 'TIP', 'REFERRAL_DISCOUNT'];
 /** Money out of a booking once it is settled. HOLD, RELEASE, PAYOUT are memo lines. */
-export const OUT_KINDS: LedgerKind[] = ['REFUND', 'CREDIT_ISSUE', 'PLATFORM_FEE', 'TRANSFER'];
+export const OUT_KINDS: LedgerKind[] = ['REFUND', 'CREDIT_ISSUE', 'PLATFORM_FEE', 'TRANSFER', 'REFERRAL_RETURN'];
 
 /** Write ledger lines. Duplicate idempotency keys are skipped, so retries are safe. */
 export async function writeLedger(tx: Tx, entries: TLedgerInput[]): Promise<number> {
@@ -76,5 +76,7 @@ export function settlementEntries(
       scheduledFor: opts.payoutAt,
       status: LEDGER_STATUS.scheduled,
     },
+    // Back to Makora, so no user on the line.
+    ...(s.referralReturnCents ? [{ bookingId: b.id, kind: 'REFERRAL_RETURN', amountCents: s.referralReturnCents, idempotencyKey: key('referral_return') }] : []),
   ].map((e) => ({ ...e, currency: b.currency })) as TLedgerInput[];
 }

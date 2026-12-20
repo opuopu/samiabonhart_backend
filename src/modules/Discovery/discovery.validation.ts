@@ -27,6 +27,12 @@ export const creatorsQuerySchema = z.object({
   anywhere: bool.optional(),
   /** Only creators with an active offer in this format. VIDEO and AUDIO also need the creator to have Plus. */
   format: z.enum(['IN_PERSON', 'VIDEO', 'AUDIO']).optional(),
+  /** genreIds=id1,id2 (max 20). A creator matches with any of them. Unknown ids match nothing. */
+  genreIds: z
+    .string()
+    .transform((s) => [...new Set(s.split(',').map((x) => x.trim()).filter(Boolean))])
+    .pipe(z.array(z.string().max(64)).max(20))
+    .optional(),
 });
 
 export const featuredQuerySchema = creatorsQuerySchema.pick({ lat: true, lng: true, limit: true });

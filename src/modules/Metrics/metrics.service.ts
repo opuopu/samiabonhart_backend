@@ -12,7 +12,7 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
   const { from, to } = range;
   const inRange = (col: Prisma.Sql) => Prisma.sql`${col} >= ${from} AND ${col} < ${to}`;
 
-  const [roles, cities, median, cancels, scalars] = await Promise.all([
+  const [roles, cities, median, cancels, scalars, sources, creatorCities, accepted] = await Promise.all([
     prisma.$queryRaw<{ role: string; n: number }[]>`
       SELECT "role"::text AS "role", COUNT(*)::int AS "n" FROM "users"
       WHERE ${inRange(Prisma.sql`"createdAt"`)} AND "role" <> 'ADMIN' GROUP BY "role"`,
@@ -55,7 +55,30 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
           SELECT 1 FROM "meetup_rsvps" r WHERE r."userId" = b."clientId" AND r."paymentStatus" IN ('FREE', 'PAID')
             AND r."createdAt" <= b."createdAt" AND r."createdAt" >= b."createdAt" - make_interval(days => ${MEETUP_BOOKING_WINDOW_DAYS}::int)
         ))::int AS "afterMeetup",
-        (SELECT COUNT(*) FROM "reports" WHERE "reason" = 'ASKED_OFF_APP' AND ${inRange(Prisma.sql`"createdAt"`)})::int AS "offApp"`,
+        (SELECT COUNT(*) FROM "reports" WHERE "reason" = 'ASKED_OFF_APP' AND ${inRange(Prisma.sql`"createdAt"`)})::int AS "offApp",
+        (SELECT COALESCE(SUM("amountCents"), 0) FROM "ledger_entries" WHERE "kind" = 'REFERRAL_DISCOUNT' AND ${inRange(Prisma.sql`"createdAt"`)})::bigint AS "referralDiscountCents",
+        (SELECT COALESCE(SUM("amountCents"), 0) FROM "ledger_entries" WHERE "kind" = 'REFERRAL_RETURN' AND ${inRange(Prisma.sql`"createdAt"`)})::bigint AS "referralReturnCents",
+        (SELECT COALESCE(SUM("amountCents"), 0) FROM "credit_entries" WHERE "reason" LIKE 'promo:%' AND ${inRange(Prisma.sql`"createdAt"`)})::bigint AS "promoCents"`,
+    prisma.$queryRaw<{ source: string; n: number }[]>`
+      SELECT "signupSource"::text AS "source", COUNT(*)::int AS "n" FROM "users"
+      WHERE ${inRange(Prisma.sql`"createdAt"`)} AND "role" <> 'ADMIN' GROUP BY "signupSource"`,
+    // Current total, not for the period. "Austin, TX" and "austin" are one city.
+    prisma.$queryRaw<{ city: string | null; n: number }[]>`
+      SELECT MIN(c."city") AS "city", COUNT(*)::int AS "n"
+      FROM (
+        SELECT NULLIF(TRIM(SPLIT_PART(COALESCE(NULLIF(TRIM(cp."city"), ''), u."homeCity"), ',', 1)), '') AS "city"
+        FROM "creator_profiles" cp JOIN "users" u ON u."id" = cp."userId"
+        WHERE cp."status" = 'APPROVED' AND u."deletedAt" IS NULL
+      ) c
+      GROUP BY LOWER(c."city") ORDER BY "n" DESC, "city" ASC NULLS LAST`,
+    // Bookings accepted in the period: the client's first accepted one ever, or a later one.
+    prisma.$queryRaw<{ first: number; repeat: number }[]>`
+      SELECT COUNT(*) FILTER (WHERE a."nth" = 1)::int AS "first", COUNT(*) FILTER (WHERE a."nth" > 1)::int AS "repeat"
+      FROM (
+        SELECT "acceptedAt", ROW_NUMBER() OVER (PARTITION BY "clientId" ORDER BY "acceptedAt", "createdAt", "id") AS "nth"
+        FROM "bookings" WHERE "acceptedAt" IS NOT NULL
+      ) a
+      WHERE ${inRange(Prisma.sql`a."acceptedAt"`)}`,
   ]);
 
   const s = scalars[0] ?? {};
@@ -75,6 +98,11 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
     meetupRsvps: n(s.meetupRsvps),
     bookingsWithin14DaysOfMeetup: n(s.afterMeetup),
     offAppReports: n(s.offApp),
+    signupsBySource: sources,
+    approvedCreatorsByCity: creatorCities,
+    firstBookings: n(accepted[0]?.first),
+    repeatBookings: n(accepted[0]?.repeat),
+    discounts: { referralDiscountCents: n(s.referralDiscountCents), referralReturnCents: n(s.referralReturnCents), promoCents: n(s.promoCents) },
   };
   return buildMetrics(range, raw);
 }

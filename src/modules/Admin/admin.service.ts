@@ -1,16 +1,20 @@
 import { notifyCreatorJoined } from '../Discovery/discovery.emptyState';
 import httpStatus from 'http-status';
-import AppError from '../../errors/AppError';
+import AppError, { codedError } from '../../errors/AppError';
 import { clearBusinessRuleCache, getBusinessRule } from '../../lib/businessRules';
 import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
+import { cityCounts, cityKey, plusNow } from './admin.gaps';
 import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
 import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
+import { logger } from '../../lib/logger';
 import { tell } from '../../lib/tell';
+import { ensureReferralCode } from '../Referral/referral.code';
 import { TRANSITIONS } from '../Booking/booking.constant';
+import { GENRE_LINKS_SELECT, tagsOf } from '../Genre/genre.links';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
 import { assertCreatorReady, portfolioMin, readinessOf } from '../CreatorSetup/creatorSetup.readiness';
 
@@ -42,7 +46,7 @@ export const setDisputeExecutor = (fn: DisputeExecutor | null) => {
 export const AdminService = {
   // ----- overview -----
   async overview() {
-    const [users, creators, bookings, disputed, openReports, pendingCreators, pendingMeetups, gmv, flaggedMedia] = await Promise.all([
+    const [users, creators, bookings, disputed, openReports, pendingCreators, pendingMeetups, gmv, flaggedMedia, accessRequests] = await Promise.all([
       prisma.user.count({ where: { deletedAt: null } }),
       prisma.creatorProfile.count({ where: { status: 'APPROVED' } }),
       prisma.booking.count(),
@@ -52,12 +56,14 @@ export const AdminService = {
       prisma.meetup.count({ where: { approved: false, cancelledAt: null } }),
       prisma.booking.aggregate({ where: { status: 'RELEASED' }, _sum: { priceCents: true, platformFeeCents: true } }),
       prisma.moderationItem.count({ where: { status: 'FLAGGED' } }),
+      prisma.creatorAccessRequest.count({ where: { status: 'PENDING' } }),
     ]);
     return {
       users, activeCreators: creators, bookings, disputedBookings: disputed, openReports, pendingCreators, pendingMeetups,
       gmvCents: gmv._sum.priceCents ?? 0,
       platformFeeCents: gmv._sum.platformFeeCents ?? 0,
       flaggedMedia,
+      accessRequests,
     };
   },
 
@@ -81,7 +87,7 @@ export const AdminService = {
       where: { id },
       select: {
         id: true, email: true, handle: true, displayName: true, role: true, idStatus: true, blueCheck: true,
-        violationCount: true, deletedAt: true, suspendedAt: true, suspendedReason: true, createdAt: true, homeCity: true,
+        violationCount: true, deletedAt: true, suspendedAt: true, suspendedReason: true, createdAt: true, homeCity: true, signupSource: true,
         creator: true,
         idVerifications: { orderBy: { createdAt: 'desc' }, take: 5 },
         subscriptions: { orderBy: { createdAt: 'desc' }, take: 5 },
@@ -91,7 +97,7 @@ export const AdminService = {
     });
     if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
     const plusActive = user.subscriptions.some((s) => ['TRIAL', 'ACTIVE', 'GRACE'].includes(s.status));
-    return { ...user, plusActive };
+    return { ...user, plusActive, ...(await plusNow(id)) };
   },
 
   async addStrike(adminId: string, userId: string, reason: string, level?: Level) {
@@ -113,6 +119,7 @@ export const AdminService = {
         include: { user: { select: { id: true, email: true, handle: true, displayName: true, avatarUrl: true, idStatus: true, blueCheck: true,
           idVerifications: { orderBy: { createdAt: 'desc' }, take: 1 },
           creatorAccessRedemption: { select: { code: { select: { kind: true, agencyName: true } } } } } }, portfolio: { orderBy: { sort: 'asc' } },
+          genres: GENRE_LINKS_SELECT,
           // Prices for the review panel.
           offers: { where: { active: true, kind: { not: 'CHAT' } }, orderBy: { priceCents: 'asc' }, select: { id: true, title: true, mode: true, durationMin: true, priceCents: true, currency: true } } } }),
       prisma.creatorProfile.count({ where }),
@@ -125,7 +132,7 @@ export const AdminService = {
           avatarUrl: r.user.avatarUrl, bio: r.bio, portfolioCount: r.portfolio?.length ?? 0,
           idStatus: r.user.idStatus, blueCheck: r.user.blueCheck, payoutReady: r.payoutReady,
         }, min);
-        return { ...r, agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null, readiness };
+        return { ...r, genres: tagsOf(r.genres), agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null, readiness };
       }),
       total,
     };
@@ -149,6 +156,8 @@ export const AdminService = {
       tx.creatorProfile.update({ where: { id: creatorId }, data }));
     await refreshTrusted(creatorId);
     if (decision === 'APPROVE') {
+      // The approval stands if this fails: the code is then made when the creator first opens it (ADR-0021).
+      await ensureReferralCode(c).catch((err) => logger.warn({ err, creatorId }, 'referral code not created yet'));
       void notifyCreatorJoined(c.userId);
       tell(c.userId, 'access.creator_approved', { creatorId }, 'Approved. Welcome to Makora', 'Your creator profile was approved. You can now go live and take bookings.');
     } else {
@@ -178,6 +187,21 @@ export const AdminService = {
         ? tx.subscription.update({ where: { id: had.id }, data })
         : tx.subscription.create({ data: { userId, store: 'COMP', ...data } });
     });
+  },
+
+  /** Ends free (COMP) Plus now. Paid plans are never touched (ADR-0021). */
+  async revokePlus(adminId: string, userId: string) {
+    const u = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+    if (!u) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
+    const now = new Date();
+    await withAudit(adminId, 'PLUS_REVOKE', `user:${userId}`, undefined, async (tx) => {
+      const ended = await tx.subscription.updateMany({
+        where: { userId, store: 'COMP', status: { in: ['TRIAL', 'ACTIVE', 'GRACE'] }, OR: [{ periodEnd: null }, { periodEnd: { gt: now } }] },
+        data: { status: 'EXPIRED', periodEnd: now },
+      });
+      if (ended.count === 0) throw codedError(httpStatus.CONFLICT, 'This user has no free Plus.', 'NO_COMP_PLUS');
+    });
+    return { userId, ...(await plusNow(userId)) };
   },
 
   // ----- bookings and disputes -----
@@ -212,7 +236,9 @@ export const AdminService = {
       maxAttempts: await checkInMaxAttempts(),
       lockedAt: b.checkInLockedAt,
     };
-    return { ...b, checkIn };
+    // Card and credit the client paid. The part Makora paid is referralDiscountCents (ADR-0021).
+    const paidByClientCents = b.ledger.filter((e) => e.kind === 'CHARGE' || e.kind === 'CREDIT_SPEND').reduce((n, e) => n + e.amountCents, 0);
+    return { ...b, checkIn, paidByClientCents };
   },
 
   /** Clears a check-in lock so the creator can try the same code again. Only while the session can still start. */
@@ -337,7 +363,11 @@ export const AdminService = {
   },
 
   // ----- cities -----
-  listCities: () => prisma.city.findMany({ orderBy: { name: 'asc' } }),
+  /** Each city with its approved creators and its clients (ADR-0021). */
+  async listCities() {
+    const [cities, counts] = await Promise.all([prisma.city.findMany({ orderBy: { name: 'asc' } }), cityCounts()]);
+    return cities.map((c) => ({ ...c, ...(counts.get(cityKey(c.name)) ?? { creators: 0, clients: 0 }) }));
+  },
   createCity: (adminId: string, d: { name: string; country: string; active?: boolean; currency?: string; units?: string; lat?: number; lng?: number }) =>
     withAudit(adminId, 'CITY_CREATE', `city:${d.name}`, { ...d }, (tx) => tx.city.create({ data: d })),
   updateCity: (adminId: string, id: string, d: { name?: string; country?: string; active?: boolean; currency?: string; units?: string; lat?: number; lng?: number }) =>
@@ -366,8 +396,11 @@ export const AdminService = {
   },
 
   // ----- audit log -----
-  listAudit(p: Page, q: Q) {
+  async listAudit(p: Page, q: Q) {
     const where = { ...(str(q.adminId) ? { adminId: str(q.adminId) } : {}), ...(str(q.action) ? { action: str(q.action) } : {}), ...range(q, 'at') };
-    return paged(p, prisma.auditLog.findMany({ where, skip: p.skip, take: p.limit, orderBy: { at: 'desc' } }), prisma.auditLog.count({ where }));
+    const { rows, total } = await paged(p,
+      prisma.auditLog.findMany({ where, skip: p.skip, take: p.limit, orderBy: { at: 'desc' }, include: { admin: { select: { email: true } } } }),
+      prisma.auditLog.count({ where }));
+    return { rows: rows.map(({ admin, ...r }) => ({ ...r, adminEmail: admin?.email ?? null })), total };
   },
 };

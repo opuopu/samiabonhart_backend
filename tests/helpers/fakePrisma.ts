@@ -82,6 +82,8 @@ export const fakePrisma: any = {
   creatorProfile: table(),
   idVerification: table(() => ({ status: 'CREATED', failReason: null, lastEventId: null })),
   subscription: table(() => ({ trial: false, periodEnd: null, lastEventId: null })),
+  // The creator has picked one genre (ADR-0022).
+  creatorGenre: { count: async () => 1 },
   webhookEvent: webhookEvents(),
   $transaction: async (fn: (tx: any) => any) => fn(fakePrisma),
 };

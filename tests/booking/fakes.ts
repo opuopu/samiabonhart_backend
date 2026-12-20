@@ -15,6 +15,7 @@ function matchValue(actual: any, cond: any): boolean {
     for (const [op, v] of Object.entries(cond)) {
       const a = actual instanceof Date ? actual.getTime() : actual;
       const b = v instanceof Date ? v.getTime() : v;
+      if (op === 'startsWith' && !String(actual).startsWith(v as string)) return false;
       if (op === 'in' && !(v as any[]).includes(actual)) return false;
       if (op === 'notIn' && (v as any[]).includes(actual)) return false;
       if (op === 'lte' && !(a != null && a <= (b as any))) return false;
@@ -54,6 +55,7 @@ const UNIQUE: Record<string, (string | string[])[]> = {
   creatorProfile: ['id', 'userId'],
   ledgerEntry: ['id', 'idempotencyKey'],
   promoCode: ['id', 'code'],
+  creatorReferralCode: ['id', 'creatorId', 'code'],
 };
 
 // Prisma returns fresh objects, never live rows.
@@ -123,10 +125,13 @@ export function table(name: string, defaults: () => Row = () => ({}), relations:
 
 export function makeDb() {
   const db: Row = {
-    user: table('user'),
+    user: table('user', () => ({ signupSource: 'NONE', referredByCreatorId: null, referredAt: null }), {
+      clientBookings: (u) => db.booking.rows.filter((b: Row) => b.clientId === u.id),
+    }),
+    creatorReferralCode: table('creatorReferralCode', () => ({ active: true })),
     creatorProfile: table('creatorProfile', () => ({ cancelCount: 0, completedCount: 0, payoutReady: false, online: false, availableUntil: null, onlineOffReason: null, nowIgnoredCount: 0 })),
     offer: table('offer'),
-    booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, shareToken: null, kind: 'SCHEDULED', groupId: null, acceptClaimedAt: null, acceptedAt: null, paymentIntentId: null, voidPending: false, updatedAt: new Date() }), {
+    booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, shareToken: null, kind: 'SCHEDULED', groupId: null, acceptClaimedAt: null, acceptedAt: null, paymentIntentId: null, promoCodeId: null, referralDiscountCents: 0, voidPending: false, updatedAt: new Date() }), {
       ledger: (b) => db.ledgerEntry.rows.filter((e: Row) => e.bookingId === b.id),
     }),
     chatOffer: table('chatOffer', () => ({ status: 'OPEN', conversationId: null, bookingId: null, sourceOfferId: null, acceptedBookingId: null })),

@@ -11,8 +11,9 @@ import {
   RESERVED_SUBSTRINGS,
 } from './auth.constant';
 
-export type TAccessPayload = { id: string; email: string; role: string };
-export type TRefreshPayload = { sub: string; jti: string; fam: string };
+/** `mfa` is set on admin sessions only: when their two-step login was turned on (ADR-0021). */
+export type TAccessPayload = { id: string; email: string; role: string; mfa?: number };
+export type TRefreshPayload = { sub: string; jti: string; fam: string; mfa?: number };
 
 export const createToken = (
   payload: object,

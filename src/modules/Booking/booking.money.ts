@@ -16,29 +16,61 @@ export function splitPrice(priceCents: number, feeRate: number) {
 
 export type TCancelTier = 'BEFORE_ACCEPT' | 'EARLY' | 'LATE' | 'CREATOR_CANCEL' | 'NO_SHOW';
 
-/** Where each cent of a booking goes when it ends. toCard + toCredit + platformFee + toCreator = paid. */
+/** Where each cent of a booking goes when it ends. All parts together = paid, the referral discount included. */
 export type TSettlement = {
   toCardCents: number; // refund to the original payment method
   toCreditCents: number; // Makora credit to the client
   platformFeeCents: number;
   toCreatorCents: number;
+  /** Referral discount that goes back to Makora, never to the client (ADR-0021). Left out when there is none. */
+  referralReturnCents?: number;
 };
 
-export type TPaid = { cardCents: number; creditCents: number };
+/** What covers the price. `discountCents` is the referral discount: Makora paid it, not the client. */
+export type TPaid = { cardCents: number; creditCents: number; discountCents?: number };
+
+export const totalPaid = (p: TPaid) => p.cardCents + p.creditCents + (p.discountCents ?? 0);
+
+/** What the client paid themselves: the price less the referral discount. */
+const paidByClient = (p: TPaid) => p.cardCents + p.creditCents;
 
 /**
- * Give `clientBackCents` back to the client (card first, rest as credit, or all as credit),
- * then split what is left between Makora and the creator with the normal fee.
+ * The client's part of money that comes back under a cancel rule: back * paidByClient / price, rounded half up.
+ * Without a discount it is all of it. What is left out is back * discount / price, so never more than the discount.
  */
-export function settle(paid: TPaid, clientBackCents: number, feeRate: number, allAsCredit = false): TSettlement {
-  const total = paid.cardCents + paid.creditCents;
-  if (!Number.isInteger(clientBackCents) || clientBackCents < 0 || clientBackCents > total) {
-    throw new Error(`Bad refund amount ${clientBackCents} for ${total}`);
+function clientShare(paid: TPaid, backCents: number): number {
+  const total = totalPaid(paid);
+  return total === 0 ? 0 : Math.floor((2 * backCents * paidByClient(paid) + total) / (2 * total));
+}
+
+/**
+ * `backCents` is what comes back as if there were no discount; `kept` is the rest of the price. The client gets
+ * `clientCents` of it, card first and then credit (or all as credit), and Makora gets its discount back with the rest.
+ */
+function payBack(
+  paid: TPaid, backCents: number, clientCents: number, kept: { platformFeeCents: number; toCreatorCents: number }, allAsCredit = false,
+): TSettlement {
+  const toCardCents = allAsCredit ? 0 : Math.min(clientCents, paid.cardCents);
+  const referralReturnCents = backCents - clientCents;
+  return { toCardCents, toCreditCents: clientCents - toCardCents, ...kept, ...(referralReturnCents > 0 ? { referralReturnCents } : {}) };
+}
+
+/** The part of the price that stays, split with the normal fee. */
+function keptSplit(keptCents: number, feeRate: number) {
+  const { platformFeeCents, creatorCents } = splitPrice(keptCents, feeRate);
+  return { platformFeeCents, toCreatorCents: creatorCents };
+}
+
+/**
+ * Dispute: the client gets exactly `refundCents`, at most what they paid themselves. The creator and the fee
+ * come from the rest of the full price, as without a discount. A full refund is the whole price here.
+ */
+export function settle(paid: TPaid, refundCents: number, feeRate: number, allAsCredit = false): TSettlement {
+  const total = totalPaid(paid);
+  if (!Number.isInteger(refundCents) || refundCents < 0 || refundCents > total) {
+    throw new Error(`Bad refund amount ${refundCents} for ${total}`);
   }
-  const toCardCents = allAsCredit ? 0 : Math.min(clientBackCents, paid.cardCents);
-  const toCreditCents = clientBackCents - toCardCents;
-  const { platformFeeCents, creatorCents } = splitPrice(total - clientBackCents, feeRate);
-  return { toCardCents, toCreditCents, platformFeeCents, toCreatorCents: creatorCents };
+  return payBack(paid, refundCents, Math.min(refundCents, paidByClient(paid)), keptSplit(total - refundCents, feeRate), allAsCredit);
 }
 
 export type TCancelRates = {
@@ -49,20 +81,22 @@ export type TCancelRates = {
 
 /** R5 cancellation table. `paid` is what was actually taken (card only counts once captured). */
 export function quoteCancellation(tier: TCancelTier, paid: TPaid, rates: TCancelRates): TSettlement {
-  const total = paid.cardCents + paid.creditCents;
+  const total = totalPaid(paid);
   switch (tier) {
     case 'BEFORE_ACCEPT':
     case 'CREATOR_CANCEL':
     case 'NO_SHOW':
-      return { toCardCents: paid.cardCents, toCreditCents: paid.creditCents, platformFeeCents: 0, toCreatorCents: 0 };
+      return payBack(paid, total, paidByClient(paid), { platformFeeCents: 0, toCreatorCents: 0 });
     case 'EARLY': {
       // Whole amount back as Makora credit, minus the service charge. Creator gets nothing.
       const service = pct(total, rates.creditServiceRate);
-      return { toCardCents: 0, toCreditCents: total - service, platformFeeCents: service, toCreatorCents: 0 };
+      return payBack(paid, total - service, clientShare(paid, total - service), { platformFeeCents: service, toCreatorCents: 0 }, true);
     }
-    case 'LATE':
-      // e.g. $60: client $30 back, creator $27, Makora $3 (fee from the creator's half).
-      return settle(paid, pct(total, rates.lateRefundRate), rates.feeRate);
+    case 'LATE': {
+      // e.g. $60: client $30 back, creator $27, Makora $3 (fee from the creator's half). With $10 off: client $25, $5 back to Makora.
+      const back = pct(total, rates.lateRefundRate);
+      return payBack(paid, back, clientShare(paid, back), keptSplit(total - back, rates.feeRate));
+    }
     default:
       throw new Error(`Unknown tier ${tier as string}`);
   }

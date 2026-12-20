@@ -33,6 +33,17 @@ const setRole = z.object({ body: z.object({ role: z.enum(SELF_ROLES) }) });
 const setBirthday = z.object({
   body: z.object({ birthday: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD.') }),
 });
+const challengeToken = z.string().min(1).max(2048);
+const twoFactorSetup = z.object({ body: z.object({ challengeToken }) });
+const twoFactorEnable = z.object({ body: z.object({ challengeToken, code }) });
+// 6 digits from the app, or a recovery code like ABCDE-FGH23.
+const twoFactorVerify = z.object({
+  body: z.object({
+    challengeToken,
+    code: z.string().max(32).transform((c) => c.replace(/[\s-]/g, '').toUpperCase())
+      .pipe(z.string().regex(/^(\d{6}|[A-Z2-7]{10})$/, 'Enter the 6-digit code or a recovery code.')),
+  }),
+});
 const acceptTerms = z.object({ body: z.object({ termsVersion: z.string().trim().min(1).max(32) }) });
 
 export const AuthValidation = {
@@ -49,4 +60,7 @@ export const AuthValidation = {
   setRole,
   setBirthday,
   acceptTerms,
+  twoFactorSetup,
+  twoFactorEnable,
+  twoFactorVerify,
 };

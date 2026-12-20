@@ -1,19 +1,21 @@
 import { prisma } from '../../lib/prisma';
 import { ruleNumber, ruleValue } from '../../lib/ruleNumber';
+import { activeGenreCountForUser } from '../Genre/genre.links';
 import { portfolioMin, readinessOf } from './creatorSetup.readiness';
 
 /**
  * "Finish setup to get booked" checklist (VER-04, ADR-0014):
- * profile, photo, bio, portfolio, ID, payout.
+ * profile, photo, bio, genres, portfolio, ID, payout.
  */
 const getChecklist = async (userId: string) => {
-  const [user, profile, min] = await Promise.all([
+  const [user, profile, min, genreCount] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true, blueCheck: true, avatarUrl: true, lat: true, lng: true } }),
     prisma.creatorProfile.findUnique({
       where: { userId },
       select: { displayName: true, skills: true, city: true, bio: true, payoutReady: true, _count: { select: { portfolio: true } } },
     }),
     portfolioMin(),
+    activeGenreCountForUser(userId),
   ]);
 
   // The place needs coordinates, not only a city name: search works on the saved point.
@@ -37,11 +39,13 @@ const getChecklist = async (userId: string) => {
       { key: 'profile', done: profileDone },
       { key: 'photo', done: r.photo },
       { key: 'bio', done: r.bio },
+      { key: 'genres', done: genreCount > 0 },
       { key: 'portfolio', done: r.portfolioCount >= r.portfolioMin, count: r.portfolioCount, min: r.portfolioMin },
       { key: 'id', done: r.id, idStatus: user?.idStatus ?? 'NONE' },
       { key: 'payout', done: r.payout },
     ],
-    done: profileDone && r.ready,
+    // Creators approved before genres existed stay approved; the app asks them to add one.
+    done: profileDone && r.ready && genreCount > 0,
   };
 };
 

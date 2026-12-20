@@ -14,16 +14,17 @@ let client: Resend | null = null;
 /**
  * Send one email through Resend. Without RESEND_API_KEY (local dev) the email
  * is written to the log instead, so codes can be read from the console.
+ * Answers false when production has no key, so nothing was sent. Throws when the provider refuses it.
  */
-export async function sendEmail(mail: TEmail): Promise<void> {
+export async function sendEmail(mail: TEmail): Promise<boolean> {
   const key = clean(process.env.RESEND_API_KEY);
   if (!key) {
     if (process.env.NODE_ENV === 'production') {
       logger.error({ to: mail.to, subject: mail.subject }, 'RESEND_API_KEY missing: email not sent');
-      return;
+      return false;
     }
     logger.info({ to: mail.to, subject: mail.subject, text: mail.text }, 'Email (dev, not sent)');
-    return;
+    return true;
   }
   client ??= new Resend(key);
   const resend = client;
@@ -40,4 +41,5 @@ export async function sendEmail(mail: TEmail): Promise<void> {
     logger.error({ to: mail.to, code: error.name, err: error.message }, 'Email send failed');
     throw new Error('Email send failed');
   }
+  return true;
 }

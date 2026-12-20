@@ -49,6 +49,8 @@ const fields = {
   // Vacation mode (CRTR-09): hidden from discovery and no new requests until this time. null = back from vacation.
   vacationUntil: z.string().datetime().nullable().refine((v) => v === null || new Date(v).getTime() > Date.now(), 'Vacation end must be in the future'),
   profileStyle: z.enum(PROFILE_STYLES),
+  // 1 to 5 active genres, all different (ADR-0022). Active is checked in the service: 400 INVALID_GENRES.
+  genreIds: z.array(z.string().min(1).max(64)).min(1).max(5).refine((a) => new Set(a).size === a.length, 'Genres must be different'),
 };
 
 const create = z.object({ body: z.object(fields).partial().required({ displayName: true }).strict() });

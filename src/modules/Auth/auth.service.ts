@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import httpStatus from 'http-status';
 import jwt from 'jsonwebtoken';
 import config from '../../config';
-import AppError from '../../errors/AppError';
+import AppError, { codedError } from '../../errors/AppError';
 import { sendEmail } from '../../lib/email';
 import { prisma } from '../../lib/prisma';
 import {
@@ -14,6 +14,7 @@ import {
   TCodePurpose,
 } from './auth.constant';
 import { TSocialIdentity, verifyAppleIdToken, verifyGoogleIdToken } from './auth.social';
+import { adminSessionValid, enableTwoFactor, setupTwoFactor, startTwoFactor, verifyTwoFactor } from './auth.twoFactor';
 import { accessFor, assertCreatorAccess } from '../CreatorAccess/creatorAccess.service';
 import {
   checkHandleRules,
@@ -138,15 +139,24 @@ const refreshExpiry = (token: string) => {
   return new Date((decoded?.exp ?? Math.floor(Date.now() / 1000) + 30 * 86400) * 1000);
 };
 
-const issueSession = async (user: TUser, familyId: string = crypto.randomUUID()) => {
-  // Every way in ends here: password, Apple, Google and email code. Refresh is refused before this.
+const assertNotSuspended = (user: TUser) => {
   if (user.suspendedAt) {
-    const err = new AppError(httpStatus.FORBIDDEN, 'Your account is suspended. Contact Makora support.');
-    err.code = 'ACCOUNT_SUSPENDED';
-    throw err;
+    throw codedError(httpStatus.FORBIDDEN, 'Your account is suspended. Contact Makora support.', 'ACCOUNT_SUSPENDED');
   }
+};
+
+const adminLoginOnly = () =>
+  codedError(httpStatus.FORBIDDEN, 'Admin accounts log in with a password and an authenticator code.', 'ADMIN_LOGIN_ONLY');
+
+/** `mfa` comes from the two-step login or from the admin session being refreshed, never from anywhere else. */
+const issueSession = async (user: TUser, familyId: string = crypto.randomUUID(), mfa?: number) => {
+  // Every way in ends here: password, Apple, Google and email code. Refresh is refused before this.
+  assertNotSuspended(user);
+  const isAdmin = user.role === 'ADMIN';
+  if (isAdmin && !(await adminSessionValid(user.email, mfa))) throw adminLoginOnly();
+  const stamp = isAdmin ? { mfa } : {};
   const jti = crypto.randomUUID();
-  const refreshToken = createRefreshJwt({ sub: user.id, jti, fam: familyId });
+  const refreshToken = createRefreshJwt({ sub: user.id, jti, fam: familyId, ...stamp });
   await prisma.refreshToken.create({
     data: {
       id: jti,
@@ -156,7 +166,7 @@ const issueSession = async (user: TUser, familyId: string = crypto.randomUUID())
       expiresAt: refreshExpiry(refreshToken),
     },
   });
-  const accessToken = createAccessToken({ id: user.id, email: user.email, role: user.role });
+  const accessToken = createAccessToken({ id: user.id, email: user.email, role: user.role, ...stamp });
   return { accessToken, refreshToken, user: toPublicUser(user) };
 };
 
@@ -196,7 +206,7 @@ const refreshSession = async (token: string | undefined) => {
   } catch {
     throw unauthorized();
   }
-  const { jti, fam, sub } = decoded as { jti?: string; fam?: string; sub?: string };
+  const { jti, fam, sub, mfa } = decoded as { jti?: string; fam?: string; sub?: string; mfa?: number };
   if (!jti || !fam || !sub) throw unauthorized();
 
   const row = await prisma.refreshToken.findUnique({ where: { id: jti } });
@@ -215,7 +225,12 @@ const refreshSession = async (token: string | undefined) => {
 
   const user = (await prisma.user.findUnique({ where: { id: sub } })) as TUser | null;
   if (!user || user.deletedAt || user.suspendedAt) throw unauthorized();
-  return issueSession(user, row.familyId);
+  if (user.role === 'ADMIN' && !(await adminSessionValid(user.email, mfa))) {
+    // Two-step login was reset, the login was removed, or the session is from before the person became staff.
+    await revokeFamily(row.familyId);
+    throw unauthorized();
+  }
+  return issueSession(user, row.familyId, mfa);
 };
 
 const logout = async (token: string | undefined) => {
@@ -234,7 +249,7 @@ const findByEmail = async (email: string) =>
 const signUp = async ({ email, password }: { email: string; password: string }) => {
   const normalized = email.toLowerCase();
   const existing = await findByEmail(normalized);
-  if (existing && (existing.emailVerifiedAt || existing.deletedAt)) {
+  if (existing && (existing.emailVerifiedAt || existing.deletedAt || existing.role === 'ADMIN')) {
     throw new AppError(httpStatus.CONFLICT, 'An account with this email already exists.');
   }
   const passwordHash = await hashPassword(password);
@@ -279,7 +294,21 @@ const login = async ({ email, password }: { email: string; password: string }) =
   if (!user.emailVerifiedAt) {
     throw new AppError(httpStatus.FORBIDDEN, 'Please verify your email first.');
   }
-  return issueSession(user);
+  if (user.role !== 'ADMIN') return issueSession(user);
+  assertNotSuspended(user);
+  const challenge = await startTwoFactor(user);
+  if (!challenge) throw new AppError(httpStatus.UNAUTHORIZED, 'Email or password is wrong.');
+  return challenge;
+};
+
+const twoFactorEnable = async ({ challengeToken, code }: { challengeToken: string; code: string }) => {
+  const { user, mfa, recoveryCodes } = await enableTwoFactor(challengeToken, code);
+  return { ...(await issueSession(user, undefined, mfa)), recoveryCodes };
+};
+
+const twoFactorVerify = async ({ challengeToken, code }: { challengeToken: string; code: string }) => {
+  const { user, mfa } = await verifyTwoFactor(challengeToken, code);
+  return issueSession(user, undefined, mfa);
 };
 
 const forgotPassword = async ({ email }: { email: string }) =>
@@ -327,6 +356,8 @@ const socialSignIn = async (provider: 'apple' | 'google', identity: TSocialIdent
     }
     const byEmail = await findByEmail(identity.email);
     if (byEmail) {
+      // Refused before anything is linked to the account.
+      if (byEmail.role === 'ADMIN') throw adminLoginOnly();
       user = (await prisma.user.update({
         where: { id: byEmail.id },
         data: { [subField]: identity.sub, emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date() },
@@ -439,6 +470,9 @@ export const AuthServices = {
   verifyEmail,
   resendCode,
   login,
+  setupTwoFactor,
+  twoFactorEnable,
+  twoFactorVerify,
   forgotPassword,
   resetPassword,
   appleSignIn,

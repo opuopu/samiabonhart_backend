@@ -23,6 +23,17 @@ enum UserRole {
 enum AdminRole {
   ADMIN
   SUPPORT
+  OWNER
+  DEVELOPER
+}
+
+/// Which code brought the person here (ADR-0021). The first one wins.
+enum SignupSource {
+  NONE
+  CREATOR_CODE
+  AGENCY_CODE
+  PERSONAL_INVITE
+  FRIEND_INVITE
 }
 
 enum SupportTicketStatus {
@@ -178,6 +189,9 @@ enum LedgerKind {
   CREDIT_EXPIRE
   TIP
   CHARGEBACK
+  /// Creator referral discount paid by Makora, and the part that comes back on a refund (ADR-0021).
+  REFERRAL_DISCOUNT
+  REFERRAL_RETURN
 }
 
 enum SubscriptionStatus {
@@ -291,45 +305,50 @@ enum SeatPaymentStatus {
 // ==================== ACCOUNTS ====================
 
 model User {
-  id                String                                @id @default(uuid())
-  email             String                                @unique
-  passwordHash      String?
-  appleSub          String?                               @unique
-  googleSub         String?                               @unique
-  emailVerifiedAt   DateTime?
-  birthday          DateTime?                             @db.Date
-  handle            String                                @unique
-  handleSetAt       DateTime?
-  displayName       String?
-  avatarUrl         String?
-  bio               String                                @default("")
-  role              UserRole                              @default(CLIENT)
-  interests         String[]
-  placeName         String?
-  lat               Float?
-  lng               Float?
-  location          Unsupported("geography(Point,4326)")?
-  homeCity          String?
-  acceptedTermsAt   DateTime?
-  termsVersion      String?
-  notificationPrefs Json                                  @default("{}")
-  violationCount    Int                                   @default(0)
-  idStatus          IdStatus                              @default(NONE)
-  blueCheck         Boolean                               @default(false)
-  privateBrowsing   Boolean                               @default(false)
-  publicProfile     Boolean                               @default(false)
+  id                  String                                @id @default(uuid())
+  email               String                                @unique
+  passwordHash        String?
+  appleSub            String?                               @unique
+  googleSub           String?                               @unique
+  emailVerifiedAt     DateTime?
+  birthday            DateTime?                             @db.Date
+  handle              String                                @unique
+  handleSetAt         DateTime?
+  displayName         String?
+  avatarUrl           String?
+  bio                 String                                @default("")
+  role                UserRole                              @default(CLIENT)
+  interests           String[]
+  placeName           String?
+  lat                 Float?
+  lng                 Float?
+  location            Unsupported("geography(Point,4326)")?
+  homeCity            String?
+  acceptedTermsAt     DateTime?
+  termsVersion        String?
+  notificationPrefs   Json                                  @default("{}")
+  violationCount      Int                                   @default(0)
+  idStatus            IdStatus                              @default(NONE)
+  blueCheck           Boolean                               @default(false)
+  privateBrowsing     Boolean                               @default(false)
+  publicProfile       Boolean                               @default(false)
   /// Set when the user may become a creator (code redeemed or request approved, ADR-0012).
-  creatorAccessAt   DateTime?
+  creatorAccessAt     DateTime?
   /// Stripe customer for saved cards (T-060). Metadata on Stripe holds only the user id.
-  stripeCustomerId  String?                               @unique
+  stripeCustomerId    String?                               @unique
   /// Set while an admin has suspended the account. No sign-in and no sessions until it is restored.
-  suspendedAt       DateTime?
-  suspendedReason   String?
-  deletedAt         DateTime?
-  createdAt         DateTime                              @default(now())
-  updatedAt         DateTime                              @updatedAt
+  suspendedAt         DateTime?
+  suspendedReason     String?
+  signupSource        SignupSource                          @default(NONE)
+  /// Creator whose referral code this client used. Set once (ADR-0021).
+  referredByCreatorId String?
+  referredBy          CreatorProfile?                       @relation("ReferredClients", fields: [referredByCreatorId], references: [id])
+  referredAt          DateTime?
+  deletedAt           DateTime?
+  createdAt           DateTime                              @default(now())
+  updatedAt           DateTime                              @updatedAt
 
-  creator                 CreatorProfile?
+  creator                 CreatorProfile?          @relation("CreatorUser")
   devices                 Device[]
   idVerifications         IdVerification[]
   subscriptions           Subscription[]
@@ -368,16 +387,18 @@ model User {
   creatorAccessRequests   CreatorAccessRequest[]
   supportTickets          SupportTicket[]
   aiConversations         AiConversation[]
+  genres                  UserGenre[]
 
   @@index([location], type: Gist)
   @@index([role])
+  @@index([referredByCreatorId])
   @@map("users")
 }
 
 model CreatorProfile {
   id               String           @id @default(uuid())
   userId           String           @unique
-  user             User             @relation(fields: [userId], references: [id])
+  user             User             @relation("CreatorUser", fields: [userId], references: [id])
   displayName      String
   bio              String           @default("")
   city             String?
@@ -422,6 +443,10 @@ model CreatorProfile {
   conversations Conversation[]
   chatOffers    ChatOffer[]
 
+  referralCode    CreatorReferralCode?
+  referredClients User[]               @relation("ReferredClients")
+  genres          CreatorGenre[]
+
   @@index([status, idStatus])
   @@map("creator_profiles")
 }
@@ -440,11 +465,20 @@ model Device {
 }
 
 model AdminUser {
-  id           String    @id @default(uuid())
-  email        String    @unique
-  role         AdminRole
-  passwordHash String
-  createdAt    DateTime  @default(now())
+  id                 String    @id @default(uuid())
+  email              String    @unique
+  role               AdminRole
+  passwordHash       String
+  /// Two-step verification (ADR-0021). The secret is encrypted; recovery codes are hashes.
+  totpSecretEnc      String?
+  totpEnabledAt      DateTime?
+  totpLastStep       Int?
+  recoveryCodeHashes String[]  @default([])
+  twoFactorAttempts  Int       @default(0)
+  twoFactorWindowAt  DateTime?
+  /// Login removed for good; the row stays for the audit log.
+  removedAt          DateTime?
+  createdAt          DateTime  @default(now())
 
   auditLogs            AuditLog[]
   moderationReviews    ModerationItem[]
@@ -546,60 +580,62 @@ model PortfolioItem {
 // ==================== BOOKING ====================
 
 model Booking {
-  id               String         @id @default(uuid())
-  clientId         String
-  client           User           @relation("ClientBookings", fields: [clientId], references: [id])
-  creatorId        String
-  creator          CreatorProfile @relation(fields: [creatorId], references: [id])
-  offerId          String
-  offer            Offer          @relation(fields: [offerId], references: [id])
+  id                    String         @id @default(uuid())
+  clientId              String
+  client                User           @relation("ClientBookings", fields: [clientId], references: [id])
+  creatorId             String
+  creator               CreatorProfile @relation(fields: [creatorId], references: [id])
+  offerId               String
+  offer                 Offer          @relation(fields: [offerId], references: [id])
   /// Copy of the offer at booking time, so editing the offer never changes a booking (ADR-0020).
-  offerTitle       String
-  durationMin      Int
-  format           OfferFormat    @default(IN_PERSON)
+  offerTitle            String
+  durationMin           Int
+  format                OfferFormat    @default(IN_PERSON)
   /// Set when the booking pays for a chat offer. Until acceptedAt is set it is only a payment in progress (ADR-0020).
-  chatOfferId      String?
-  chatOffer        ChatOffer?     @relation("ChatOfferPayment", fields: [chatOfferId], references: [id])
-  status           BookingStatus  @default(REQUESTED)
-  kind             BookingKind    @default(SCHEDULED)
-  groupId          String?
-  group            BookingGroup?  @relation(fields: [groupId], references: [id])
+  chatOfferId           String?
+  chatOffer             ChatOffer?     @relation("ChatOfferPayment", fields: [chatOfferId], references: [id])
+  status                BookingStatus  @default(REQUESTED)
+  kind                  BookingKind    @default(SCHEDULED)
+  groupId               String?
+  group                 BookingGroup?  @relation(fields: [groupId], references: [id])
   /// For a NOW request this is the request time until a creator accepts, then accept time + arrival.
-  startsAt         DateTime
-  arrivalMinutes   Int?
+  startsAt              DateTime
+  arrivalMinutes        Int?
   /// When the answer clock started. Null on rows older than ADR-0019 (use createdAt).
-  requestedAt      DateTime?
+  requestedAt           DateTime?
   /// Set while an accept is capturing the card; blocks expiry, cancel and decline.
-  acceptClaimedAt  DateTime?
+  acceptClaimedAt       DateTime?
   /// The request is closed and its card hold still has to be released.
-  voidPending      Boolean        @default(false)
-  whereKind        WhereKind
-  placeText        String?
-  platforms        String[]
-  vibes            String[]
-  brief            String?
-  portfolioConsent Boolean        @default(false)
-  priceCents       Int
-  platformFeeCents Int
-  creatorCents     Int
-  currency         String         @default("usd")
-  sessionCode      String
-  codeAttempts     Int            @default(0)
-  checkInLockedAt  DateTime?
-  paymentIntentId  String?        @unique
-  promoCodeId      String?
-  promoCode        PromoCode?     @relation(fields: [promoCodeId], references: [id])
-  expiresAt        DateTime
-  acceptedAt       DateTime?
-  startedAt        DateTime?
-  deliveredAt      DateTime?
-  releasedAt       DateTime?
-  cancelledAt      DateTime?
-  cancelledBy      String?
-  cancelTier       CancelTier?
-  shareToken       String?        @unique
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
+  voidPending           Boolean        @default(false)
+  whereKind             WhereKind
+  placeText             String?
+  platforms             String[]
+  vibes                 String[]
+  brief                 String?
+  portfolioConsent      Boolean        @default(false)
+  priceCents            Int
+  platformFeeCents      Int
+  creatorCents          Int
+  /// Referral discount on this booking, paid by Makora (ADR-0021).
+  referralDiscountCents Int            @default(0)
+  currency              String         @default("usd")
+  sessionCode           String
+  codeAttempts          Int            @default(0)
+  checkInLockedAt       DateTime?
+  paymentIntentId       String?        @unique
+  promoCodeId           String?
+  promoCode             PromoCode?     @relation(fields: [promoCodeId], references: [id])
+  expiresAt             DateTime
+  acceptedAt            DateTime?
+  startedAt             DateTime?
+  deliveredAt           DateTime?
+  releasedAt            DateTime?
+  cancelledAt           DateTime?
+  cancelledBy           String?
+  cancelTier            CancelTier?
+  shareToken            String?        @unique
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
 
   events        BookingEvent[]
   messages      Message[]
@@ -1270,6 +1306,12 @@ model CreatorAccessCode {
   code        String                @unique
   kind        CreatorAccessCodeKind @default(AGENCY)
   agencyName  String?
+  personName  String?
+  city        String?
+  email       String?
+  sentAt      DateTime?
+  /// Redeeming this code gives free Plus for AGENCY_PLUS_DAYS.
+  grantsPlus  Boolean               @default(false)
   note        String?
   maxUses     Int?
   usedCount   Int                   @default(0)
@@ -1284,6 +1326,19 @@ model CreatorAccessCode {
   request     CreatorAccessRequest?
 
   @@map("creator_access_codes")
+}
+
+/// A creator's own code for new clients (ADR-0021).
+model CreatorReferralCode {
+  id        String         @id @default(uuid())
+  creatorId String         @unique
+  creator   CreatorProfile @relation(fields: [creatorId], references: [id])
+  code      String         @unique
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@map("creator_referral_codes")
 }
 
 /// One per user: the code that gave them creator access.
@@ -1415,4 +1470,45 @@ model AiLog {
   @@index([kind, createdAt])
   @@index([userId, kind, createdAt])
   @@map("ai_logs")
+}
+
+/// Kinds of content, managed by the client in the admin panel (ADR-0022).
+model Genre {
+  id        String   @id @default(uuid())
+  /// Unique without case (index in migration 0019).
+  name      String
+  /// Close words for search, lower case.
+  synonyms  String[]
+  position  Int      @default(0)
+  /// false = removed in the admin panel: hidden everywhere, links kept.
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  creators CreatorGenre[]
+  users    UserGenre[]
+
+  @@map("genres")
+}
+
+model CreatorGenre {
+  creatorId String
+  creator   CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  genreId   String
+  genre     Genre          @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([creatorId, genreId])
+  @@index([genreId])
+  @@map("creator_genres")
+}
+
+model UserGenre {
+  userId  String
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  genreId String
+  genre   Genre  @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([userId, genreId])
+  @@index([genreId])
+  @@map("user_genres")
 }

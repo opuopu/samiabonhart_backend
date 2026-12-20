@@ -3,6 +3,7 @@ import request from 'supertest';
 import { expect } from 'vitest';
 import app from '../../src/app';
 import { prisma } from '../../src/lib/prisma';
+import { createAccessToken } from '../../src/modules/Auth/auth.utils';
 import { publicUrlFor, userKeyPrefix } from '../../src/modules/Upload/upload.service';
 import { fakeStripe, outbox, STRIPE_SIG } from './fakes';
 
@@ -84,12 +85,13 @@ export async function personaWebhook(inquiryId: string, status: string, name = `
   return api().post(`${V1}/verification/webhook`).set('persona-signature', `t=${t},v1=${sig}`).set('content-type', 'application/json').send(body);
 }
 
-/** Admin login: a user with role ADMIN plus an AdminUser row, as the seed makes. */
+/** Admin session: a user with role ADMIN plus an AdminUser row with two-step login on (ADR-0021). */
 export async function admin(): Promise<TUser> {
   const u = await signUp('admin');
   await prisma.user.update({ where: { id: u.id }, data: { role: 'ADMIN' } });
-  await prisma.adminUser.create({ data: { email: u.email, role: 'ADMIN', passwordHash: 'x' } });
-  return u;
+  const totpEnabledAt = new Date();
+  await prisma.adminUser.create({ data: { email: u.email, role: 'ADMIN', passwordHash: 'x', totpEnabledAt } });
+  return { ...u, token: createAccessToken({ id: u.id, email: u.email, role: 'ADMIN', mfa: totpEnabledAt.getTime() }) };
 }
 
 export type TCreator = TUser & { profileId: string; offerId: string };

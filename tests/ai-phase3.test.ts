@@ -55,7 +55,7 @@ import { AiProvider, AiRequest, AiResult, setAiProvider } from '../src/lib/ai/pr
 import { sendMessage } from '../src/modules/Message/message.service';
 import { screenMessage, screenPhoto, SCREEN_MAX_BYTES } from '../src/modules/Moderation/moderation.ai';
 
-const token = (id: string) => jwt.sign({ id }, 'test-secret');
+const token = (id: string) => jwt.sign({ id, mfa: 1000 }, 'test-secret');
 const CREATOR = 'u-CREATOR';
 const CLIENT = 'u-CLIENT';
 const MSG = '22222222-2222-4222-8222-222222222222';
@@ -101,7 +101,7 @@ beforeEach(() => {
     id: where.id, email: `${where.id}@x.test`, deletedAt: null,
     role: where.id === 'u-ADMIN' ? 'ADMIN' : where.id === CREATOR ? 'CREATOR' : 'CLIENT',
   }));
-  db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+  db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
   db.aiLog.aggregate.mockResolvedValue({ _sum: { costMicros: 0 } });
   db.aiLog.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 'log1', ...data }));
   db.aiLog.count.mockResolvedValue(0);

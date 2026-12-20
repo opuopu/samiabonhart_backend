@@ -116,7 +116,8 @@ async function bodyOf(b: Booking, sheet: { clientSecret: string | null; customer
     booking: { ...viewFor(b, 'client'), paymentPending: !b.acceptedAt && cardCents > 0, cardCents },
     ...sheet,
     cardCents,
-    creditCents: b.priceCents - cardCents,
+    creditCents: b.priceCents - b.referralDiscountCents - cardCents,
+    referralDiscountCents: b.referralDiscountCents,
   };
 }
 

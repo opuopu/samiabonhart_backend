@@ -14,8 +14,9 @@ export async function seedAdmin(): Promise<void> {
   const existing = await prisma.user.findUnique({ where: { email } });
   // An existing account keeps its password; the env password is only used on first create.
   const passwordHash = existing?.passwordHash ?? (await bcrypt.hash(admin.password, 12));
+  // ADR-0021: the first admin owns the panel and sets up two-step login at the first login.
   // Admin API access needs an AdminUser row with the same email.
-  await prisma.adminUser.upsert({ where: { email }, update: {}, create: { email, role: 'ADMIN', passwordHash } });
+  await prisma.adminUser.upsert({ where: { email }, update: {}, create: { email, role: 'OWNER', passwordHash } });
   if (existing) {
     // The seeded admin signs in with the env password; there is no email code to verify it.
     if (!existing.emailVerifiedAt) await prisma.user.update({ where: { id: existing.id }, data: { emailVerifiedAt: new Date() } });

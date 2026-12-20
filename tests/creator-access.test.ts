@@ -36,7 +36,7 @@ import { sendEmail } from '../src/lib/email';
 
 const db = h.db;
 const V1 = '/api/v1';
-const tokenFor = (id: string, role = 'CLIENT') => `Bearer ${jwt.sign({ id, email: `${id}@x.test`, role }, 'test-secret')}`;
+const tokenFor = (id: string, role = 'CLIENT') => `Bearer ${jwt.sign({ id, email: `${id}@x.test`, role, mfa: 1000 }, 'test-secret')}`;
 const userRow = (id: string, extra: Record<string, unknown> = {}) => {
   h.users[id] = {
     id, email: `${id}@x.test`, role: 'CLIENT', deletedAt: null, handle: id, displayName: id, creatorAccessAt: null,
@@ -60,7 +60,7 @@ beforeEach(() => {
   db.user.findUnique.mockImplementation(async ({ where }: any) => h.users[where.id] ?? null);
   db.user.update.mockImplementation(async ({ where, data }: any) => Object.assign(h.users[where.id], data));
   db.user.updateMany.mockResolvedValue({ count: 1 });
-  db.adminUser.findUnique.mockImplementation(async ({ where }: any) => (where.email === 'staff@x.test' ? { id: 'a1', email: where.email, role: h.adminRole } : null));
+  db.adminUser.findUnique.mockImplementation(async ({ where }: any) => (where.email === 'staff@x.test' ? { id: 'a1', email: where.email, role: h.adminRole, totpEnabledAt: new Date(1000) } : null));
   db.auditLog.create.mockResolvedValue({});
   db.$executeRaw.mockResolvedValue(1);
   db.creatorAccessCode.findUnique.mockResolvedValue(null);

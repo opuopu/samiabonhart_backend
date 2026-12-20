@@ -103,6 +103,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
     await tx.emptyStateSeen.deleteMany({ where: { userId } });
     await tx.idempotencyKey.deleteMany({ where: { userId } });
     await tx.creatorAccessRequest.deleteMany({ where: { userId } });
+    await tx.userGenre.deleteMany({ where: { userId } });
     if (profile) {
       await tx.creatorProfile.update({
         where: { id: profile.id },
@@ -126,6 +127,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
       await tx.offer.updateMany({ where: { creatorId: profile.id }, data: { active: false } });
       await tx.portfolioItem.deleteMany({ where: { creatorId: profile.id } });
       await tx.favorite.deleteMany({ where: { creatorId: profile.id } });
+      await tx.creatorGenre.deleteMany({ where: { creatorId: profile.id } });
     }
   });
   // Reason is kept in the log for product feedback only.

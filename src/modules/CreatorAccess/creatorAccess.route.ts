@@ -41,6 +41,8 @@ export const CreatorAccessRoutes = router;
 const admin = express.Router();
 admin.get('/creator-codes', C.listCodes);
 admin.post('/creator-codes', A, validateRequest(V.createCode), C.createCode);
+admin.post('/creator-codes/bulk', A, validateRequest(V.bulkCodes), C.bulkCodes);
+admin.post('/creator-codes/:id/send', A, validateRequest(V.sendCode), C.sendCode);
 admin.patch('/creator-codes/:id', A, validateRequest(V.updateCode), C.updateCode);
 admin.get('/creator-codes/:id/redemptions', C.listRedemptions);
 admin.get('/creator-access-requests', C.listRequests);

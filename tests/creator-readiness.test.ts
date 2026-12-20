@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeDb, table } from './booking/fakes';
 
-const h = vi.hoisted(() => ({ db: null as any }));
+const h = vi.hoisted(() => ({ db: null as any, genres: 1 }));
 vi.mock('../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.db[k] }) }));
 vi.mock('../src/lib/tell', () => ({ tell: vi.fn() }));
 vi.mock('../src/modules/Trusted/trusted.service', () => ({ refreshTrusted: vi.fn(async () => false) }));
@@ -19,6 +19,7 @@ const CP = 'creator-1';
 /** The fakes ignore select/include: add the bits the code reads (_count, user relation). */
 function withRelations(db: any) {
   db.portfolioItem = table('portfolioItem');
+  db.creatorGenre = { count: async () => h.genres };
   const find = db.creatorProfile.findUnique;
   db.creatorProfile.findUnique = async (args: any) => {
     const r = await find(args);
@@ -49,6 +50,7 @@ async function seedCreator(o: { photo?: boolean; bio?: string; items?: number; i
 }
 
 beforeEach(() => {
+  h.genres = 1; // active genres the creator picked
   h.db = withRelations(makeDb());
   clearBusinessRuleCache();
 });
@@ -61,7 +63,7 @@ describe('setup checklist', () => {
   it('adds photo, bio and portfolio {count,min} next to profile, id and payout', async () => {
     await seedCreator({ photo: false, bio: '  ', items: 1 });
     const c = await CreatorSetupService.getChecklist(USER);
-    expect(c.items.map((i) => i.key)).toEqual(['profile', 'photo', 'bio', 'portfolio', 'id', 'payout']);
+    expect(c.items.map((i) => i.key)).toEqual(['profile', 'photo', 'bio', 'genres', 'portfolio', 'id', 'payout']);
     expect(c.items.find((i) => i.key === 'portfolio')).toEqual({ key: 'portfolio', done: false, count: 1, min: 3 });
     expect(c.items.find((i) => i.key === 'photo')?.done).toBe(false);
     expect(c.items.find((i) => i.key === 'bio')?.done).toBe(false);
@@ -146,5 +148,6 @@ describe('admin approve and queue', () => {
     await seedCreator({ status: 'PENDING', items: 1, photo: false });
     const { rows } = await AdminService.listVerifications({ skip: 0, limit: 20, page: 1 } as any);
     expect(rows[0].readiness).toEqual({ photo: false, bio: true, portfolioCount: 1, portfolioMin: 3, id: true, payout: true, ready: false });
+    expect(rows[0].genres).toEqual([]);
   });
 });

@@ -19,6 +19,11 @@ const raw = (over: Partial<TRawMetrics> = {}): TRawMetrics => ({
   meetupRsvps: 15,
   bookingsWithin14DaysOfMeetup: 6,
   offAppReports: 2,
+  signupsBySource: [{ source: 'NONE', n: 30 }, { source: 'CREATOR_CODE', n: 15 }, { source: 'AGENCY_CODE', n: 5 }],
+  approvedCreatorsByCity: [{ city: 'Austin', n: 4 }, { city: null, n: 1 }],
+  firstBookings: 12,
+  repeatBookings: 7,
+  discounts: { referralDiscountCents: 5_000, referralReturnCents: 1_500, promoCents: 900 },
   ...over,
 });
 
@@ -40,6 +45,13 @@ describe('metrics math', () => {
     expect(m).toMatchObject({
       plusTrialStarts: 12, plusTrialConversions: 4, lockedProfileTaps: 90, meetupRsvps: 15, bookingsWithin14DaysOfMeetup: 6, offAppReports: 2,
     });
+  });
+
+  it('signup sources, creators by city, first and repeat bookings, discounts', () => {
+    const m = buildMetrics(range, raw());
+    expect(m.signupsBySource).toEqual({ NONE: 30, CREATOR_CODE: 15, AGENCY_CODE: 5, PERSONAL_INVITE: 0, FRIEND_INVITE: 0 });
+    expect(m.approvedCreatorsByCity).toEqual([{ city: 'Austin', count: 4 }, { city: null, count: 1 }]);
+    expect(m).toMatchObject({ firstBookings: 12, repeatBookings: 7, discountsGiven: { referralCents: 3_500, promoCents: 900 } });
   });
 
   it('empty period: zero counts and null rates, never NaN', () => {

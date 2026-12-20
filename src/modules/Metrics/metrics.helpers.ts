@@ -1,6 +1,6 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
-import { CANCEL_TIER_BUCKET, METRICS_DEFAULT_DAYS, METRICS_MAX_DAYS, METRICS_TOP_CITIES, SIGNUP_ROLES } from './metrics.constant';
+import { CANCEL_TIER_BUCKET, METRICS_DEFAULT_DAYS, METRICS_MAX_DAYS, METRICS_TOP_CITIES, SIGNUP_ROLES, SIGNUP_SOURCES } from './metrics.constant';
 
 const DAY_MS = 86_400_000;
 
@@ -37,11 +37,19 @@ export type TRawMetrics = {
   meetupRsvps: number;
   bookingsWithin14DaysOfMeetup: number;
   offAppReports: number;
+  signupsBySource: { source: string; n: number }[];
+  approvedCreatorsByCity: { city: string | null; n: number }[];
+  firstBookings: number;
+  repeatBookings: number;
+  discounts: { referralDiscountCents: number; referralReturnCents: number; promoCents: number };
 };
 
 export function buildMetrics(range: TRange, raw: TRawMetrics) {
   const byRole = Object.fromEntries(SIGNUP_ROLES.map((r) => [r, 0])) as Record<(typeof SIGNUP_ROLES)[number], number>;
   for (const r of raw.signupsByRole) if (r.role in byRole) byRole[r.role as keyof typeof byRole] += Number(r.n);
+
+  const bySource = Object.fromEntries(SIGNUP_SOURCES.map((s) => [s, 0])) as Record<(typeof SIGNUP_SOURCES)[number], number>;
+  for (const r of raw.signupsBySource) if (r.source in bySource) bySource[r.source as keyof typeof bySource] += Number(r.n);
 
   const cancels = { free: 0, credit: 0, late: 0, noShow: 0, creator: 0, total: 0 };
   for (const c of raw.cancels) {
@@ -73,6 +81,14 @@ export function buildMetrics(range: TRange, raw: TRawMetrics) {
     meetupRsvps: raw.meetupRsvps,
     bookingsWithin14DaysOfMeetup: raw.bookingsWithin14DaysOfMeetup,
     offAppReports: raw.offAppReports,
+    signupsBySource: bySource,
+    approvedCreatorsByCity: raw.approvedCreatorsByCity.map((c) => ({ city: c.city, count: Number(c.n) })),
+    firstBookings: raw.firstBookings,
+    repeatBookings: raw.repeatBookings,
+    discountsGiven: {
+      referralCents: raw.discounts.referralDiscountCents - raw.discounts.referralReturnCents,
+      promoCents: raw.discounts.promoCents,
+    },
   };
 }
 

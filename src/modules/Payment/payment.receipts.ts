@@ -11,7 +11,7 @@ import { isTipKey } from './payment.tips';
 // PAY-08: receipts are read from the ledger, never from booking fields, so they always match
 // the money that really moved. One receipt per booking, seen from the client or the creator side.
 
-export const CLIENT_KINDS: LedgerKind[] = ['HOLD', 'CHARGE', 'CREDIT_SPEND', 'TIP', 'REFUND', 'CREDIT_ISSUE'];
+export const CLIENT_KINDS: LedgerKind[] = ['HOLD', 'CHARGE', 'CREDIT_SPEND', 'REFERRAL_DISCOUNT', 'TIP', 'REFUND', 'CREDIT_ISSUE'];
 export const CREATOR_KINDS: LedgerKind[] = ['TRANSFER', 'PLATFORM_FEE'];
 
 export type TRole = 'client' | 'creator';
@@ -44,6 +44,8 @@ export type TReceiptBooking = {
 export type TClientTotals = {
   cardCents: number;
   creditCents: number;
+  /** Paid by Makora, not part of totalCents. */
+  referralDiscountCents: number;
   heldCents: number;
   tipCents: number;
   refundedCents: number;
@@ -79,6 +81,9 @@ export type TReceipt = {
 
 const sum = (rows: TLedgerRow[], pick: (r: TLedgerRow) => boolean) => rows.filter(pick).reduce((n, r) => n + r.amountCents, 0);
 
+/** The full price set aside for the creator after accept (`<booking>:hold`). Our own bookkeeping, not a move on the client's card. */
+const isEscrowLine = (r: TLedgerRow) => r.kind === 'HOLD' && !!r.idempotencyKey?.endsWith(':hold');
+
 /** Pure: build one receipt from a booking and its ledger lines. */
 export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRole, creatorUserId?: string): TReceipt {
   const mine =
@@ -91,12 +96,14 @@ export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRo
   if (role === 'client') {
     const cardCents = of('CHARGE');
     const creditCents = of('CREDIT_SPEND');
+    const referralDiscountCents = of('REFERRAL_DISCOUNT');
     const tipCents = of('TIP');
     const refundedCents = of('REFUND');
     const creditBackCents = of('CREDIT_ISSUE');
-    // A card hold is shown until the card is captured (accept) or the hold is voided.
-    const heldCents = cardCents > 0 || ['DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'TAKEN'].includes(b.status) ? 0 : of('HOLD');
-    totals = { cardCents, creditCents, heldCents, tipCents, refundedCents, creditBackCents, totalCents: cardCents + creditCents + tipCents - refundedCents - creditBackCents };
+    // A card hold is shown until the card is captured (accept) or the hold is voided. Nothing is held without a card part.
+    const noCard = creditCents + referralDiscountCents >= b.priceCents;
+    const heldCents = noCard || cardCents > 0 || ['DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'TAKEN'].includes(b.status) ? 0 : of('HOLD');
+    totals = { cardCents, creditCents, referralDiscountCents, heldCents, tipCents, refundedCents, creditBackCents, totalCents: cardCents + creditCents + tipCents - refundedCents - creditBackCents };
   } else {
     const transfers = mine.filter((r) => r.kind === 'TRANSFER');
     const fees = mine.filter((r) => r.kind === 'PLATFORM_FEE');
@@ -125,7 +132,7 @@ export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRo
     priceCents: b.priceCents,
     totals,
     lines: mine
-      .filter((r) => r.amountCents > 0)
+      .filter((r) => r.amountCents > 0 && !isEscrowLine(r))
       .map((r) => ({ id: r.id, kind: r.kind, amountCents: r.amountCents, status: r.status, isTip: isTipKey(r.idempotencyKey), scheduledFor: r.scheduledFor, at: r.createdAt })),
   };
 }
@@ -194,6 +201,7 @@ export function receiptText(r: TReceipt): string {
     body = [
       t.cardCents ? `Card: ${usd(t.cardCents)}` : '',
       t.creditCents ? `Makora credit: ${usd(t.creditCents)}` : '',
+      t.referralDiscountCents ? `Creator code discount, paid by Makora: ${usd(t.referralDiscountCents)}` : '',
       t.tipCents ? `Tip: ${usd(t.tipCents)}` : '',
       t.refundedCents ? `Refunded to card: -${usd(t.refundedCents)}` : '',
       t.creditBackCents ? `Returned as credit: -${usd(t.creditBackCents)}` : '',

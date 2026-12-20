@@ -5,6 +5,7 @@ import { getBusinessRule } from '../../lib/businessRules';
 import { prisma } from '../../lib/prisma';
 import { grantFields } from '../Credit/credit.service';
 import { writeLedger } from '../Payment/payment.ledger';
+import { markSignupSource } from '../Referral/signupSource';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -58,6 +59,7 @@ export async function redeemInvite(userId: string, rawCode: string, now = new Da
       { userId, kind: 'CREDIT_ISSUE', amountCents: amount, idempotencyKey: `invite:${userId}:redeemer` },
       { userId: invite.inviterId, kind: 'CREDIT_ISSUE', amountCents: amount, idempotencyKey: `invite:${userId}:inviter` },
     ]);
+    await markSignupSource(tx, userId, 'FRIEND_INVITE');
     return { creditCents: amount };
   });
 }

@@ -9,6 +9,7 @@ import { prisma } from '../../lib/prisma';
 import { FREE_PROFILE_STYLES } from './creatorProfile.constant';
 import { recordViolation } from '../Strike/violation.service';
 import { assertCreatorReady } from '../CreatorSetup/creatorSetup.readiness';
+import { GENRE_LINKS_SELECT, assertActiveGenres, replaceCreatorGenres, tagsOf } from '../Genre/genre.links';
 
 type TUpdate = {
   displayName?: string;
@@ -22,6 +23,7 @@ type TUpdate = {
   vacationUntil?: string | null;
   online?: boolean;
   profileStyle?: string;
+  genreIds?: string[];
 };
 
 /** The caller's own creator profile, or 404. Used by Offer and Portfolio for owner checks. */
@@ -29,6 +31,14 @@ export const getOwnCreator = async (userId: string) => {
   const creator = await prisma.creatorProfile.findUnique({ where: { userId } });
   if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'You do not have a creator profile yet');
   return creator;
+};
+
+/** The own profile with its genre tags (GET /creator/me). */
+const getOwnView = async (userId: string) => {
+  const creator = await prisma.creatorProfile.findUnique({ where: { userId }, include: { genres: GENRE_LINKS_SELECT } });
+  if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'You do not have a creator profile yet');
+  const { genres, ...rest } = creator;
+  return { ...rest, genres: tagsOf(genres) };
 };
 
 /** R8: no contact details in bios, names or specialties. */
@@ -57,8 +67,8 @@ const mergeAvailability = (current: unknown, input: TUpdate) =>
 
 // `online` is changed only through PATCH /me/online, which checks ID verification (VER-04).
 const columns = (input: TUpdate) => {
-  const { availability: _a, online: _o, vacationUntil, ...cols } = input;
-  void _a; void _o;
+  const { availability: _a, online: _o, genreIds: _g, vacationUntil, ...cols } = input;
+  void _a; void _o; void _g;
   return { ...cols, ...(vacationUntil !== undefined && { vacationUntil: vacationUntil === null ? null : new Date(vacationUntil) }) };
 };
 
@@ -69,22 +79,31 @@ const create = async (userId: string, input: TUpdate & { displayName: string }) 
   await checkStyle(userId, input.profileStyle);
   // The ID check may finish before the profile exists: start from the user's current ID status.
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true } });
-  return prisma.creatorProfile.create({
+  const ids = input.genreIds;
+  if (ids) await assertActiveGenres(prisma, ids);
+  // The links are created in the same statement as the profile.
+  const created = await prisma.creatorProfile.create({
     data: {
       ...columns(input),
       displayName: input.displayName,
       userId,
       idStatus: user?.idStatus ?? 'NONE',
       availability: mergeAvailability({}, input),
+      ...(ids && { genres: { create: ids.map((genreId) => ({ genreId })) } }),
     },
+    include: { genres: GENRE_LINKS_SELECT },
   });
+  const { genres, ...rest } = created;
+  return { ...rest, genres: tagsOf(genres) };
 };
 
 const update = async (userId: string, input: TUpdate) => {
   const creator = await getOwnCreator(userId);
   await checkText(userId, input);
   await checkStyle(userId, input.profileStyle);
-  return prisma.creatorProfile.update({
+  const ids = input.genreIds;
+  // Status is never touched here: approved creators stay approved.
+  const args = {
     where: { id: creator.id }, // owner-only: id comes from the caller's own profile, never from the URL
     data: {
       ...columns(input),
@@ -92,7 +111,16 @@ const update = async (userId: string, input: TUpdate) => {
         availability: mergeAvailability(creator.availability, input),
       }),
     },
-  });
+    include: { genres: GENRE_LINKS_SELECT },
+  };
+  const updated = ids
+    ? await prisma.$transaction(async (tx) => {
+        await replaceCreatorGenres(tx, creator.id, ids);
+        return tx.creatorProfile.update(args);
+      })
+    : await prisma.creatorProfile.update(args);
+  const { genres, ...rest } = updated;
+  return { ...rest, genres: tagsOf(genres) };
 };
 
 /** "Available now" switch. On: ends by itself after AVAILABLE_NOW_MAX_MIN, and the old off reason is cleared (ADR-0019). */
@@ -120,11 +148,11 @@ const submit = async (userId: string) => {
     throw codedError(httpStatus.CONFLICT, `You can submit again after ${reapplyAt.toISOString().slice(0, 10)}.`, REAPPLY_TOO_SOON);
   }
   // Photo, bio, portfolio, ID, payout and a saved place must be done first (ADR-0014): 422 CREATOR_NOT_READY.
-  await assertCreatorReady(userId, { needPosition: true });
+  await assertCreatorReady(userId, { needPosition: true, needGenres: true });
   // Only moves on from the status we read, so two taps cannot double-submit.
   const moved = await prisma.creatorProfile.updateMany({ where: { id: creator.id, status: creator.status }, data: { status: 'PENDING' } });
   if (moved.count === 0) throw new AppError(httpStatus.CONFLICT, 'Your profile changed. Please try again.');
   return { ...creator, status: 'PENDING' as const };
 };
 
-export const CreatorProfileService = { create, update, setOnline, submit, getOwn: getOwnCreator };
+export const CreatorProfileService = { create, update, setOnline, submit, getOwn: getOwnCreator, getOwnView };

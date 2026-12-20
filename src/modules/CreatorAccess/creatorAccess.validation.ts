@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CODE_PATTERN } from './creatorAccess.constant';
+import { BULK_CODES_MAX, CODE_PATTERN } from './creatorAccess.constant';
 
 const redeem = z.object({ body: z.object({ code: z.string().trim().min(1).max(64) }).strict() });
 
@@ -24,6 +24,11 @@ const codeField = z
   .transform((s) => s.toUpperCase())
   .refine((s) => CODE_PATTERN.test(s), { message: 'Use 4-32 letters, digits or dashes' });
 
+// Who a code is for (ADR-0021).
+const personName = z.string().trim().min(1).max(80).optional();
+const city = z.string().trim().min(1).max(80).optional();
+const email = z.string().trim().toLowerCase().email().max(200).optional();
+
 const createCode = z.object({
   body: z
     .object({
@@ -33,9 +38,26 @@ const createCode = z.object({
       note: z.string().trim().max(200).optional(),
       maxUses: z.number().int().min(1).max(100_000).optional(),
       expiresAt: z.coerce.date().optional(),
+      personName, city, email,
+      grantsPlus: z.boolean().optional(),
+    })
+    .strict()
+    .refine((b) => b.kind === 'PERSONAL' || (b.personName === undefined && b.email === undefined), {
+      message: 'personName and email are only for PERSONAL codes',
+    }),
+});
+
+const bulkCodes = z.object({
+  body: z
+    .object({
+      grantsPlus: z.boolean().optional(),
+      expiresAt: z.coerce.date().optional(),
+      people: z.array(z.object({ personName, city, email }).strict()).min(1).max(BULK_CODES_MAX),
     })
     .strict(),
 });
+
+const sendCode = z.object({ body: z.object({ email }).strict().default({}) });
 
 const updateCode = z.object({
   body: z
@@ -51,4 +73,4 @@ const updateCode = z.object({
 
 const decline = z.object({ body: z.object({ reason: z.string().trim().min(1).max(500) }).strict() });
 
-export const CreatorAccessValidation = { redeem, check: redeem, createRequest, createCode, updateCode, decline };
+export const CreatorAccessValidation = { redeem, check: redeem, createRequest, createCode, bulkCodes, sendCode, updateCode, decline };

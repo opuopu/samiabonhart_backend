@@ -22,6 +22,10 @@ router.post('/signup', strict, validateRequest(AuthValidation.signUp), AuthContr
 router.post('/verify-email', strict, validateRequest(AuthValidation.verifyEmail), AuthControllers.verifyEmail);
 router.post('/resend-code', strict, validateRequest(AuthValidation.resendCode), AuthControllers.resendCode);
 router.post('/login', strict, validateRequest(AuthValidation.login), AuthControllers.login);
+// ADR-0021: second step for admin accounts.
+router.post('/2fa/setup', strict, validateRequest(AuthValidation.twoFactorSetup), AuthControllers.twoFactorSetup);
+router.post('/2fa/enable', strict, validateRequest(AuthValidation.twoFactorEnable), AuthControllers.twoFactorEnable);
+router.post('/2fa/verify', strict, validateRequest(AuthValidation.twoFactorVerify), AuthControllers.twoFactorVerify);
 router.post('/forgot-password', strict, validateRequest(AuthValidation.forgotPassword), AuthControllers.forgotPassword);
 router.post('/reset-password', strict, validateRequest(AuthValidation.resetPassword), AuthControllers.resetPassword);
 router.post('/apple', strict, validateRequest(AuthValidation.apple), AuthControllers.apple);

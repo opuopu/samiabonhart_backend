@@ -12,12 +12,14 @@ import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
 import { recordViolation } from '../Strike/violation.service';
 import { accessFor } from '../CreatorAccess/creatorAccess.service';
 import { moderateUploads } from '../Moderation/moderation.service';
+import { GENRE_LINKS_SELECT, replaceUserGenres, tagsOf } from '../Genre/genre.links';
 
 type TUpdateMe = {
   displayName?: string;
   bio?: string;
   avatarUrl?: string | null;
   interests?: string[];
+  genreIds?: string[];
   placeName?: string;
   homeCity?: string;
   lat?: number;
@@ -27,11 +29,12 @@ type TUpdateMe = {
 const getMe = async (userId: string) => {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { ...PRIVATE_USER_SELECT, creator: true },
+    select: { ...PRIVATE_USER_SELECT, creator: true, genres: GENRE_LINKS_SELECT },
   });
   if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
   const [plus, creatorAccess] = await Promise.all([isPlus(userId), accessFor(userId)]);
-  return { ...user, isPlus: plus, creatorAccess };
+  const { genres, ...rest } = user;
+  return { ...rest, genres: tagsOf(genres), isPlus: plus, creatorAccess };
 };
 
 /** The signed-in user's own stats as a client, and what creators wrote about them. Nothing about anyone else except a reviewer's display name and avatar. */
@@ -73,13 +76,22 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
     throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   }
 
-  const { lat, lng, ...rest } = input;
+  const { lat, lng, genreIds, ...rest } = input;
   const data: Record<string, unknown> = { ...rest };
   if (lat !== undefined && lng !== undefined) {
     data.lat = roundCoord(lat);
     data.lng = roundCoord(lng);
   }
-  const updated = await prisma.user.update({ where: { id: userId }, data, select: PRIVATE_USER_SELECT });
+  const select = { ...PRIVATE_USER_SELECT, genres: GENRE_LINKS_SELECT };
+  const saved =
+    genreIds === undefined
+      ? await prisma.user.update({ where: { id: userId }, data, select })
+      : await prisma.$transaction(async (tx) => {
+          await replaceUserGenres(tx, userId, genreIds);
+          return tx.user.update({ where: { id: userId }, data, select });
+        });
+  const { genres, ...user } = saved;
+  const updated = { ...user, genres: tagsOf(genres) };
   if (input.avatarUrl) moderateUploads(userId, [input.avatarUrl], 'avatar');
   if (data.lat !== undefined) {
     // Discovery searches the geography column, so keep it in step with the rounded lat/lng.

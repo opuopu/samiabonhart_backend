@@ -23,7 +23,7 @@ vi.mock('../src/lib/businessRules', () => ({ getBusinessRule: vi.fn(async () => 
 import app from '../src/app';
 
 const unlock = (role = 'ADMIN') =>
-  request(app).post('/api/v1/admin/bookings/b1/unlock-checkin').set('Authorization', jwt.sign({ email: 's@x.test', role, id: `u-${role}` }, 'test-secret')).send({});
+  request(app).post('/api/v1/admin/bookings/b1/unlock-checkin').set('Authorization', jwt.sign({ email: 's@x.test', role, id: `u-${role}`, mfa: 1000 }, 'test-secret')).send({});
 const lockedAt = new Date('2026-01-01T10:00:00Z');
 const booking = (o: object = {}) => db.booking.findUnique.mockResolvedValue({ status: 'ON_THE_WAY', codeAttempts: 3, checkInLockedAt: lockedAt, ...o });
 const nothingWritten = () => {
@@ -35,14 +35,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(db));
   db.user.findUnique.mockImplementation(async ({ where }: any) => ({ id: where.id, email: 's@x.test', role: String(where.id).slice(2), deletedAt: null }));
-  db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+  db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
   db.booking.updateMany.mockResolvedValue({ count: 1 });
   booking();
 });
 
 describe('POST /admin/bookings/:id/unlock-checkin', () => {
   it('is 403 for SUPPORT staff and for app users', async () => {
-    db.adminUser.findUnique.mockResolvedValue({ id: 'a2', role: 'SUPPORT' });
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a2', role: 'SUPPORT', totpEnabledAt: new Date(1000) });
     expect((await unlock()).status).toBe(403);
     expect((await unlock('CLIENT')).status).toBe(403);
     expect((await unlock('CREATOR')).status).toBe(403);
@@ -88,7 +88,7 @@ describe('GET /admin/verifications', () => {
     const offers = [{ id: 'o1', title: 'Portrait', mode: 'FORME', durationMin: 60, priceCents: 5000, currency: 'usd' }];
     db.creatorProfile.findMany.mockResolvedValue([{ id: 'c1', bio: 'Hi', portfolio: [], offers, user: {} }]);
     db.creatorProfile.count.mockResolvedValue(1);
-    const r = await request(app).get('/api/v1/admin/verifications').set('Authorization', jwt.sign({ email: 's@x.test', role: 'ADMIN', id: 'u-ADMIN' }, 'test-secret'));
+    const r = await request(app).get('/api/v1/admin/verifications').set('Authorization', jwt.sign({ email: 's@x.test', role: 'ADMIN', id: 'u-ADMIN', mfa: 1000 }, 'test-secret'));
     expect(r.status).toBe(200);
     expect(r.body.data[0].offers).toEqual(offers);
     const { include } = db.creatorProfile.findMany.mock.calls[0][0];

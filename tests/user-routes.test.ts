@@ -7,6 +7,7 @@ vi.hoisted(() => {
 });
 
 const db = vi.hoisted(() => ({
+  adminUser: { findUnique: vi.fn() },
   user: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
 }));
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
@@ -21,7 +22,7 @@ const shape = (row: Record<string, unknown>, args: { select?: Record<string, boo
 
 let role = 'CLIENT';
 const call = (method: 'get' | 'post' | 'patch' | 'delete', path: string) =>
-  request(app)[method](`/api/v1${path}`).set('Authorization', jwt.sign({ id: 'me', role }, 'test-secret'));
+  request(app)[method](`/api/v1${path}`).set('Authorization', jwt.sign({ id: 'me', role, mfa: 1000 }, 'test-secret'));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -32,6 +33,7 @@ beforeEach(() => {
   db.user.delete.mockImplementation(one);
   db.user.findMany.mockImplementation(async (a: any) => [shape(ROW, a)]);
   db.user.count.mockResolvedValue(1);
+  db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
 });
 
 describe('/users is admin only', () => {
@@ -63,5 +65,26 @@ describe('/users is admin only', () => {
       expect(res.text).not.toMatch(/passwordHash|SECRET-HASH/);
     }
     expect(all[1].body.data.email).toBe('t@x.test');
+  });
+
+  it.each(['SUPPORT', 'DEVELOPER'])('%s staff cannot use these routes', async (staffRole) => {
+    role = 'ADMIN';
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: staffRole, totpEnabledAt: new Date(1000) });
+    expect((await call('patch', '/users/target').send({ displayName: 'Tee' })).status).toBe(403);
+    expect((await call('delete', '/users/target')).status).toBe(403);
+    expect(db.user.update).not.toHaveBeenCalled();
+    expect(db.user.delete).not.toHaveBeenCalled();
+  });
+
+  it('never makes, changes or deletes a staff account', async () => {
+    role = 'ADMIN';
+    expect((await call('post', '/users').send({ displayName: 'T', handle: 'tee', email: 't@x.test', password: 'Passw0rd!x', role: 'ADMIN' })).status).toBe(400);
+    expect((await call('patch', '/users/target').send({ role: 'ADMIN' })).status).toBe(400);
+    expect((await call('patch', '/users/me').send({ password: 'Passw0rd!x' })).status).toBe(400);
+    db.user.findUnique.mockImplementation(async () => ({ ...ROW, role: 'ADMIN' }));
+    expect((await call('delete', '/users/target')).status).toBe(400);
+    expect(db.user.create).not.toHaveBeenCalled();
+    expect(db.user.update).not.toHaveBeenCalled();
+    expect(db.user.delete).not.toHaveBeenCalled();
   });
 });

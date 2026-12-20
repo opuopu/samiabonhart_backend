@@ -18,6 +18,8 @@ const db = vi.hoisted(() => {
     emptyStateSeen: { deleteMany: fn() },
     idempotencyKey: { deleteMany: fn() },
     creatorAccessRequest: { deleteMany: fn() },
+    userGenre: { deleteMany: fn() },
+    creatorGenre: { deleteMany: fn() },
     offer: { updateMany: fn() },
     portfolioItem: { deleteMany: fn() },
     subscription: { findFirst: fn(), updateMany: fn() },
@@ -101,6 +103,8 @@ describe('DELETE /users/me (AUTH-11)', () => {
     expect(db.creatorProfile.update.mock.calls[0][0].data).toMatchObject({ status: 'LEFT', leftAt: NOW, online: false, featured: false, trusted: false, bio: '' });
     expect(db.offer.updateMany).toHaveBeenCalledWith({ where: { creatorId: 'c1' }, data: { active: false } });
     expect(db.portfolioItem.deleteMany).toHaveBeenCalled();
+    expect(db.userGenre.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u1' } });
+    expect(db.creatorGenre.deleteMany).toHaveBeenCalledWith({ where: { creatorId: 'c1' } });
   });
 
   it('removes stored media after the DB work; a storage failure does not block', async () => {

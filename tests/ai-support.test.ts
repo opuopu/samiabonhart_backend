@@ -43,7 +43,7 @@ import { redact } from '../src/lib/ai/redact';
 import { installAiProvider } from '../src/lib/ai/anthropicProvider';
 import { ReportService } from '../src/modules/Report/report.service';
 
-const token = (role: string, id = `u-${role}`) => jwt.sign({ id }, 'test-secret');
+const token = (role: string, id = `u-${role}`) => jwt.sign({ id, mfa: 1000 }, 'test-secret');
 const ME = 'u-CLIENT';
 const OTHER = 'u-OTHER';
 const CONV = '11111111-1111-4111-8111-111111111111';
@@ -69,7 +69,7 @@ beforeEach(() => {
   db.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
     id: where.id, email: `${where.id}@x.test`, role: where.id === 'u-ADMIN' ? 'ADMIN' : 'CLIENT', deletedAt: null,
   }));
-  db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+  db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
   db.aiLog.aggregate.mockResolvedValue({ _sum: { costMicros: 0 } });
   db.aiLog.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 'log1', ...data }));
   db.aiMessage.count.mockResolvedValue(0);
@@ -273,11 +273,11 @@ describe('admin AI tools', () => {
   });
 
   it('AI logs and usage are ADMIN only', async () => {
-    db.adminUser.findUnique.mockResolvedValue({ id: 'a2', role: 'SUPPORT' });
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a2', role: 'SUPPORT', totpEnabledAt: new Date(1000) });
     expect((await request(app).get('/api/v1/admin/ai/logs').set('Authorization', token('ADMIN'))).status).toBe(403);
     expect((await request(app).get('/api/v1/admin/ai/usage').set('Authorization', token('ADMIN'))).status).toBe(403);
 
-    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN' });
+    db.adminUser.findUnique.mockResolvedValue({ id: 'a1', role: 'ADMIN', totpEnabledAt: new Date(1000) });
     (db.aiLog.findMany as Fn).mockResolvedValue([]);
     (db.aiLog.count as Fn).mockResolvedValue(0);
     const res = await request(app).get('/api/v1/admin/ai/logs?kind=assistant').set('Authorization', token('ADMIN'));

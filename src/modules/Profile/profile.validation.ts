@@ -8,6 +8,8 @@ const updateMe = z.object({
       avatarUrl: z.string().url().max(500).nullable(),
       bio: z.string().trim().max(500),
       interests: z.array(z.string().trim().min(1).max(40)).max(20),
+      // 0 to 20 active genres (ADR-0022). Active is checked in the service: 400 INVALID_GENRES.
+      genreIds: z.array(z.string().min(1).max(64)).max(20).refine((a) => new Set(a).size === a.length, 'Genres must be different'),
       placeName: z.string().trim().max(120),
       homeCity: z.string().trim().max(80),
       lat: z.number().min(-90).max(90),

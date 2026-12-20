@@ -18,7 +18,7 @@ import { setPaymentProvider } from '../src/modules/Payment/payment.provider';
 
 const inH = (hrs: number) => new Date(Date.now() + hrs * 3_600_000);
 const PRICE = 2000;
-const token = (id: string) => jwt.sign({ id }, 'test-secret');
+const token = (id: string) => jwt.sign({ id, mfa: 1000 }, 'test-secret');
 const get = (path: string, as = 'admin') => request(app).get(`/api/v1/admin${path}`).set('Authorization', token(as));
 const cancel = (path: string, as = 'admin') => request(app).post(`/api/v1/admin${path}/cancel`).set('Authorization', token(as));
 
@@ -76,8 +76,8 @@ beforeEach(async () => {
   await db.user.create({ data: { id: 'support', email: 'support@x.test', role: 'ADMIN' } });
   await db.user.create({ data: { id: 'host', email: 'host@x.test', role: 'CREATOR', displayName: 'Maya Host', handle: 'maya' } });
   await db.user.create({ data: { id: 'u1', email: 'u1@x.test', role: 'CLIENT' } });
-  await db.adminUser.create({ data: { id: 'a1', email: 'admin@x.test', role: 'ADMIN' } });
-  await db.adminUser.create({ data: { id: 'a2', email: 'support@x.test', role: 'SUPPORT' } });
+  await db.adminUser.create({ data: { id: 'a1', email: 'admin@x.test', role: 'ADMIN', totpEnabledAt: new Date(1000) } });
+  await db.adminUser.create({ data: { id: 'a2', email: 'support@x.test', role: 'SUPPORT', totpEnabledAt: new Date(1000) } });
   await db.meetup.create({ data: { id: 'm1', hostId: 'host', title: 'Reel jam', approved: true, startsAt: inH(72), capacity: 9, priceCents: PRICE } });
   await db.workshop.create({ data: { id: 'w1', title: 'Edit basics', startsAt: inH(72) } });
   provider = makeProvider();

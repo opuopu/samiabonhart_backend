@@ -5,6 +5,7 @@ import requireVerifiedCreator from '../../middlewares/requireVerifiedCreator';
 import validateRequest from '../../middlewares/validateRequest';
 import { ConfirmPayment } from '../Payment/payment.confirm.route';
 import { USER_ROLE } from '../User/user.utils';
+import { CallController as Call } from './booking.call';
 import { BookingController as C } from './booking.controller';
 import { RescheduleController as R, RescheduleValidation as RV } from './booking.reschedule';
 import { ShareController as Sh } from './booking.share';
@@ -49,5 +50,7 @@ router.post('/:id/reschedule/decline', anyUser, R.decline);
 router.post('/:id/reschedule/withdraw', anyUser, R.withdraw);
 router.post('/:id/share', anyUser, Sh.create);
 router.delete('/:id/share', anyUser, Sh.revoke);
+// Either side: join the video or audio call (ADR-0023). No saved answers here: the token must not be stored.
+router.post('/:id/call/join', anyUser, Call.join);
 
 export const BookingRoutes = router;

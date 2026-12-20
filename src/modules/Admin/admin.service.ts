@@ -14,6 +14,7 @@ import { logger } from '../../lib/logger';
 import { tell } from '../../lib/tell';
 import { ensureReferralCode } from '../Referral/referral.code';
 import { TRANSITIONS } from '../Booking/booking.constant';
+import { isDailyConfigured } from '../Booking/booking.daily';
 import { GENRE_LINKS_SELECT, tagsOf } from '../Genre/genre.links';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
 import { assertCreatorReady, portfolioMin, readinessOf } from '../CreatorSetup/creatorSetup.readiness';
@@ -356,6 +357,8 @@ export const AdminService = {
   async setRule(adminId: string, key: string, value: unknown, note?: string) {
     if (isEarningsGoalRule(key)) await assertEarningsGoalRule(key, value);
     if (key === 'REMOTE_SESSIONS_ENABLED' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Remote sessions must be true or false');
+    // Nobody should pay for a call that cannot happen (ADR-0023).
+    if (key === 'REMOTE_SESSIONS_ENABLED' && value === true && !isDailyConfigured()) throw new AppError(httpStatus.CONFLICT, 'Add the Daily key on the server before switching this on');
     const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note }, (tx) =>
       tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note }, update: { value: value as never, ...(note !== undefined ? { note } : {}) } }));
     clearBusinessRuleCache();

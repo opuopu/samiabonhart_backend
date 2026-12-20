@@ -2,6 +2,8 @@ import { createHash } from 'crypto';
 import httpStatus from 'http-status';
 import type { Booking, BookingStatus, Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
+import { logger } from '../../lib/logger';
+import { notify } from '../../lib/notify';
 import { prisma } from '../../lib/prisma';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
@@ -52,11 +54,11 @@ async function loadForCall(bookingId: string, userId: string) {
   if (!creator) throw notFound();
   if (b.clientId === userId) {
     const me = await prisma.user.findUnique({ where: { id: userId }, select: { displayName: true } });
-    return { b, otherId: creator.userId, name: me?.displayName || 'Client' };
+    return { b, otherId: creator.userId, name: me?.displayName || 'Client', callerName: me?.displayName || 'Your client' };
   }
   if (creator.userId !== userId) throw notFound();
   if ((await prisma.booking.count({ where: { id: b.id, ...SEEN_BY_CREATOR } })) === 0) throw notFound();
-  return { b, otherId: b.clientId, name: creator.displayName || 'Creator' };
+  return { b, otherId: b.clientId, name: creator.displayName || 'Creator', callerName: creator.displayName || 'Your creator' };
 }
 
 /** Who asked to join the call at the current start time. A moved booking starts empty. */
@@ -66,10 +68,20 @@ export async function callJoiners(b: Pick<Booking, 'id' | 'startsAt'>) {
   return new Set(events.filter((e) => (e.meta as { callJoin?: string } | null)?.callJoin === start).map((e) => e.actorId));
 }
 
-async function recordJoin(b: Pick<Booking, 'id' | 'startsAt' | 'status'>, userId: string, now: Date) {
-  if ((await callJoiners(b)).has(userId)) return;
+/** Keeps the first join of this person, and then calls the other side in if they are not there yet. */
+async function recordJoin(b: Pick<Booking, 'id' | 'startsAt' | 'status'>, userId: string, now: Date, other: { id: string; callerName: string; until: Date }) {
+  const joined = await callJoiners(b);
+  if (joined.has(userId)) return;
   const meta: Prisma.InputJsonObject = { callJoin: b.startsAt.toISOString() };
   await prisma.bookingEvent.create({ data: { bookingId: b.id, from: b.status, to: b.status, actorId: userId, meta, at: now } });
+  if (joined.has(other.id)) return;
+  void notify(other.id, 'booking.call_joined', { bookingId: b.id }, {
+    title: `${other.callerName} is in the call`,
+    body: 'Join now from your booking.',
+    urgent: true,
+    email: false,
+    expiresAt: other.until,
+  }).catch((err) => logger.warn({ err, bookingId: b.id }, 'call notification failed'));
 }
 
 /** A client no-show on a call pays the creator in full, so the creator must have joined and the client must not have. */
@@ -80,7 +92,7 @@ export async function assertClientMissedCall(b: Pick<Booking, 'id' | 'startsAt' 
 }
 
 export async function joinCall(userId: string, bookingId: string, now = new Date()) {
-  const { b, otherId, name } = await loadForCall(bookingId, userId);
+  const { b, otherId, name, callerName } = await loadForCall(bookingId, userId);
   if (await isBlockedEitherWay(userId, otherId)) throw new AppError(httpStatus.FORBIDDEN, 'You cannot call this person');
   if (!isRemote(b.format)) throw new AppError(httpStatus.CONFLICT, 'This booking is in person, it has no call');
   const call = await callInfo(b);
@@ -100,7 +112,7 @@ export async function joinCall(userId: string, bookingId: string, now = new Date
   };
   const roomUrl = await DailyClient.ensureRoom(room, w);
   const token = await DailyClient.createToken(room, { id: userId, name }, w);
-  await recordJoin(b, userId, now);
+  await recordJoin(b, userId, now, { id: otherId, callerName, until: call.closesAt });
   return { roomUrl, token, audioOnly: call.audioOnly, endsAt: call.closesAt };
 }
 

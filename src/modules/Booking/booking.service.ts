@@ -20,7 +20,7 @@ import { getOrCreateCustomer, NO_SHEET_CUSTOMER, sheetCustomer, sheetCustomerFor
 import { getPaymentProvider, isDefiniteRejection, isPaymentConfigured } from '../Payment/payment.provider';
 import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
-import { callInfo } from './booking.call';
+import { assertClientMissedCall, callInfo } from './booking.call';
 import { assertTransition } from './booking.machine';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
@@ -1063,6 +1063,8 @@ export async function markClientNoShow(creatorUserId: string, bookingId: string,
   if (!info) throw new AppError(httpStatus.CONFLICT, 'Only an accepted booking can be marked as a client no-show');
   if (input.atPlace !== true) throw new AppError(httpStatus.BAD_REQUEST, 'Confirm that you are at the agreed place');
   if (now.getTime() < info.availableAt.getTime()) throw new AppError(httpStatus.BAD_REQUEST, 'Too early to mark a client no-show');
+  const remote = isRemote(l.b.format);
+  if (remote) await assertClientMissedCall(l.b, creatorUserId);
 
   await finish(l, 'CANCELLED_BY_CLIENT', creatorUserId, await releaseSettlement(l.b), {
     data: { cancelledAt: now, cancelledBy: creatorUserId, cancelTier: 'NO_SHOW' },
@@ -1076,7 +1078,7 @@ export async function markClientNoShow(creatorUserId: string, bookingId: string,
       announce: () => {
         const p = { bookingId };
         tell(l.b.clientId, 'payment.client_no_show', p, 'You were marked as a no-show',
-          'Your creator waited at the agreed place and did not get your code. This booking is not refunded. If this is wrong, contact support from Help in the app.');
+          `Your creator waited ${remote ? 'in the call' : 'at the agreed place'} and did not get your code. This booking is not refunded. If this is wrong, contact support from Help in the app.`);
         tell(creatorUserId, 'payment.client_no_show', p, 'Client no-show recorded',
           'You are paid in full for this booking, less the Makora fee. Your payout is scheduled.');
       },

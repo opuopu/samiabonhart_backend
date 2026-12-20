@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import httpStatus from 'http-status';
-import type { Booking, BookingStatus } from '../../../generated/prisma/client';
+import type { Booking, BookingStatus, Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
 import catchAsync from '../../utils/catchAsync';
@@ -13,6 +13,7 @@ import { DailyClient, isDailyConfigured } from './booking.daily';
 import { rule } from './booking.rules';
 
 // In-app video and audio calls (ADR-0023). Joining a call never changes the booking or moves money.
+// The first join of each side is kept in the booking history, as proof for the no-show rule.
 
 const MINUTE = 60_000;
 const CALL_STATUSES: BookingStatus[] = ['ACCEPTED', 'ON_THE_WAY', 'STARTED'];
@@ -58,6 +59,26 @@ async function loadForCall(bookingId: string, userId: string) {
   return { b, otherId: b.clientId, name: creator.displayName || 'Creator' };
 }
 
+/** Who asked to join the call at the current start time. A moved booking starts empty. */
+export async function callJoiners(b: Pick<Booking, 'id' | 'startsAt'>) {
+  const events = await prisma.bookingEvent.findMany({ where: { bookingId: b.id } });
+  const start = b.startsAt.toISOString();
+  return new Set(events.filter((e) => (e.meta as { callJoin?: string } | null)?.callJoin === start).map((e) => e.actorId));
+}
+
+async function recordJoin(b: Pick<Booking, 'id' | 'startsAt' | 'status'>, userId: string, now: Date) {
+  if ((await callJoiners(b)).has(userId)) return;
+  const meta: Prisma.InputJsonObject = { callJoin: b.startsAt.toISOString() };
+  await prisma.bookingEvent.create({ data: { bookingId: b.id, from: b.status, to: b.status, actorId: userId, meta, at: now } });
+}
+
+/** A client no-show on a call pays the creator in full, so the creator must have joined and the client must not have. */
+export async function assertClientMissedCall(b: Pick<Booking, 'id' | 'startsAt' | 'clientId'>, creatorUserId: string) {
+  const joined = await callJoiners(b);
+  if (!joined.has(creatorUserId)) throw new AppError(httpStatus.CONFLICT, 'Join the call first. You can only report a no-show after you waited in the call.');
+  if (joined.has(b.clientId)) throw new AppError(httpStatus.CONFLICT, 'Your client joined this call, so it is not a no-show. Contact support from Help if something went wrong.');
+}
+
 export async function joinCall(userId: string, bookingId: string, now = new Date()) {
   const { b, otherId, name } = await loadForCall(bookingId, userId);
   if (await isBlockedEitherWay(userId, otherId)) throw new AppError(httpStatus.FORBIDDEN, 'You cannot call this person');
@@ -79,6 +100,7 @@ export async function joinCall(userId: string, bookingId: string, now = new Date
   };
   const roomUrl = await DailyClient.ensureRoom(room, w);
   const token = await DailyClient.createToken(room, { id: userId, name }, w);
+  await recordJoin(b, userId, now);
   return { roomUrl, token, audioOnly: call.audioOnly, endsAt: call.closesAt };
 }
 

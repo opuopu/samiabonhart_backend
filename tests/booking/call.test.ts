@@ -18,7 +18,7 @@ import { clearBusinessRuleCache } from '../../src/lib/businessRules';
 import { logger } from '../../src/lib/logger';
 import { callWindow, joinCall, roomNameOf } from '../../src/modules/Booking/booking.call';
 import { BOOKING_RULE_DEFAULTS } from '../../src/modules/Booking/booking.constant';
-import { deliver, getBooking, listBookings } from '../../src/modules/Booking/booking.service';
+import { deliver, getBooking, listBookings, markClientNoShow } from '../../src/modules/Booking/booking.service';
 
 const CLIENT = 'client-1';
 const CREATOR = 'creator-user-1';
@@ -122,7 +122,16 @@ describe('joining', () => {
     await joinCall(CREATOR, 'b1', START);
     expect(h.db.booking.rows[0]).toEqual(before);
     expect(h.db.ledgerEntry.rows).toHaveLength(0);
-    expect(h.db.bookingEvent.rows).toHaveLength(0);
+  });
+
+  it('keeps the first join of each side in the history', async () => {
+    await add();
+    await joinCall(CREATOR, 'b1', START);
+    await joinCall(CREATOR, 'b1', at(5));
+    await joinCall(CLIENT, 'b1', at(6));
+    expect(h.db.bookingEvent.rows.map((e: any) => [e.actorId, e.from, e.to, e.meta])).toEqual(
+      [CREATOR, CLIENT].map((id) => [id, 'ACCEPTED', 'ACCEPTED', { callJoin: START.toISOString() }]),
+    );
   });
 });
 
@@ -248,6 +257,54 @@ describe('POST /bookings/:id/call/join', () => {
       expect(Object.keys(r.body.data).sort()).toEqual(['audioOnly', 'endsAt', 'roomUrl', 'token']);
       expect(JSON.stringify(r.body)).not.toContain(KEY);
     }
+  });
+});
+
+describe('client no-show on a call', () => {
+  const HERE = { atPlace: true };
+  const mark = () => markClientNoShow(CREATOR, 'b1', HERE, at(20));
+  const untouched = () => {
+    expect(h.db.booking.rows[0].status).toBe('ACCEPTED');
+    expect(h.db.ledgerEntry.rows).toHaveLength(0);
+  };
+
+  it.each(['VIDEO', 'AUDIO'])('%s: refused when the creator never joined', async (format) => {
+    await add({ format });
+    await expect(mark()).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('Join the call first') });
+    untouched();
+  });
+
+  it('refused when the client joined too', async () => {
+    await add();
+    await joinCall(CREATOR, 'b1', START);
+    await joinCall(CLIENT, 'b1', at(10));
+    await expect(mark()).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('client joined') });
+    untouched();
+  });
+
+  it('a join that failed is not proof', async () => {
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    await add();
+    override = () => reply(500, {});
+    expect(await code(joinCall(CREATOR, 'b1', START))).toBe(502);
+    expect(await code(mark())).toBe(409);
+    untouched();
+  });
+
+  it('a join before the booking was moved is not proof', async () => {
+    await add({ startsAt: at(-60) });
+    await joinCall(CREATOR, 'b1', at(-60));
+    h.db.booking.rows[0].startsAt = START;
+    expect(await code(mark())).toBe(409);
+    untouched();
+  });
+
+  it('accepted when only the creator joined', async () => {
+    await add({ platformFeeCents: 600, creatorCents: 5400 });
+    await h.db.ledgerEntry.create({ data: { bookingId: 'b1', kind: 'CHARGE', amountCents: 6000, idempotencyKey: 'b1:charge' } });
+    await joinCall(CREATOR, 'b1', START);
+    expect(await mark()).toEqual({ priceCents: 6000, feeCents: 600, payoutCents: 5400 });
+    expect(h.db.booking.rows[0]).toMatchObject({ status: 'CANCELLED_BY_CLIENT', cancelTier: 'NO_SHOW' });
   });
 });
 

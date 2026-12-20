@@ -16,6 +16,8 @@ import app from '../../src/app';
 import { BUSINESS_RULE_DEFAULTS } from '../../src/lib/businessRuleKeys';
 import { clearBusinessRuleCache } from '../../src/lib/businessRules';
 import { logger } from '../../src/lib/logger';
+import { notify } from '../../src/lib/notify';
+import { runCallReminders } from '../../src/jobs/callJobs';
 import { callWindow, joinCall, roomNameOf } from '../../src/modules/Booking/booking.call';
 import { BOOKING_RULE_DEFAULTS } from '../../src/modules/Booking/booking.constant';
 import { deliver, getBooking, listBookings, markClientNoShow } from '../../src/modules/Booking/booking.service';
@@ -35,6 +37,7 @@ let override: ((c: TCall) => Response | undefined) | null;
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 beforeEach(async () => {
+  vi.mocked(notify).mockClear();
   h.db = makeDb();
   h.db.block = table('block');
   clearBusinessRuleCache();
@@ -257,6 +260,62 @@ describe('POST /bookings/:id/call/join', () => {
       expect(Object.keys(r.body.data).sort()).toEqual(['audioOnly', 'endsAt', 'roomUrl', 'token']);
       expect(JSON.stringify(r.body)).not.toContain(KEY);
     }
+  });
+});
+
+describe('telling people about the call', () => {
+  const told = () => vi.mocked(notify).mock.calls.map(([id, type, , o]) => [id, type, o.title]);
+
+  it('the first one in calls the other side once, with no token or room in the message', async () => {
+    await add();
+    await joinCall(CREATOR, 'b1', START);
+    await joinCall(CREATOR, 'b1', at(2));
+    expect(told()).toEqual([[CLIENT, 'booking.call_joined', 'Kim Studio is in the call']]);
+    expect(vi.mocked(notify).mock.calls[0][3]).toMatchObject({ urgent: true, email: false, expiresAt: at(45) });
+    expect(JSON.stringify(vi.mocked(notify).mock.calls)).not.toMatch(/tok-|daily\.co/);
+    await joinCall(CLIENT, 'b1', at(3));
+    expect(told()).toHaveLength(1);
+  });
+
+  it('says "Your client" when the client has no name', async () => {
+    h.db.user.rows.find((u: any) => u.id === CLIENT).displayName = null;
+    await add();
+    await joinCall(CLIENT, 'b1', START);
+    expect(told()).toEqual([[CREATOR, 'booking.call_joined', 'Your client is in the call']]);
+  });
+
+  it('a failed message does not stop the call, and a refused join tells nobody', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    await add();
+    expect(await code(joinCall(CLIENT, 'b1', at(-11)))).toBe(409);
+    expect(await code(joinCall('stranger', 'b1', START))).toBe(404);
+    expect(told()).toHaveLength(0);
+    vi.mocked(notify).mockRejectedValueOnce(new Error('down'));
+    expect(await code(joinCall(CLIENT, 'b1', START))).toBe(200);
+  });
+
+  it('reminds both when the call opens, once, and again after a move', async () => {
+    await add({ format: 'AUDIO' });
+    expect(await runCallReminders(at(-11))).toBe(0);
+    expect(await runCallReminders(at(-10))).toBe(2);
+    expect(await runCallReminders(at(-9))).toBe(0);
+    expect(told()).toEqual([CLIENT, CREATOR].map((id) => [id, 'booking.call_opens', 'Your audio call is open']));
+    expect(vi.mocked(notify).mock.calls[0][3].body).toBe('It starts in 10 minutes. Join from your booking.');
+    h.db.booking.rows[0].startsAt = at(60);
+    expect(await runCallReminders(at(55))).toBe(2);
+  });
+
+  it('does not remind someone who is already in', async () => {
+    await add();
+    await joinCall(CREATOR, 'b1', at(-10));
+    vi.mocked(notify).mockClear();
+    expect(await runCallReminders(at(-9))).toBe(1);
+    expect(told()).toEqual([[CLIENT, 'booking.call_opens', 'Your video call is open']]);
+  });
+
+  it.each([{ format: 'IN_PERSON' }, { status: 'REQUESTED' }, { status: 'CANCELLED_BY_CLIENT' }, { startsAt: at(-30) }])('no reminder for %o', async (over) => {
+    await add(over);
+    expect(await runCallReminders(at(-5))).toBe(0);
   });
 });
 

@@ -3,6 +3,7 @@ import { purgeIdempotencyKeys } from '../middlewares/idempotency';
 import { runTrustedJob } from '../modules/Trusted/trusted.service';
 import { expireSeatHolds, settleSeats } from '../modules/SeatPayment/seatPayment.service';
 import { runCreditExpiry, runCreditExpiryReminders } from './creditJobs';
+import { runCallReminders } from './callJobs';
 import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
@@ -26,6 +27,7 @@ const JOBS: TJob[] = [
   { name: 'booking-expiry', run: () => runExpiry() },
   { name: 'booking-auto-release-reminder', run: () => runAutoReleaseReminders() },
   { name: 'booking-auto-release', run: () => runAutoRelease() },
+  { name: 'call-reminder', run: () => runCallReminders() },
   { name: 'seat-hold-expiry', run: () => expireSeatHolds() },
   { name: 'seat-settlement', everyMs: 15 * 60 * 1000, run: () => settleSeats() },
   { name: 'creator-payouts', run: () => runPayouts() },

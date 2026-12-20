@@ -113,7 +113,7 @@ export async function tellChatOfferAccepted(chatOfferId: string) {
 async function bodyOf(b: Booking, sheet: { clientSecret: string | null; customerId: string | null; customerEphemeralKeySecret: string | null }) {
   const cardCents = await cardPartOf(b);
   return {
-    booking: { ...viewFor(b, 'client'), paymentPending: !b.acceptedAt && cardCents > 0, cardCents },
+    booking: { ...(await viewFor(b, 'client')), paymentPending: !b.acceptedAt && cardCents > 0, cardCents },
     ...sheet,
     cardCents,
     creditCents: b.priceCents - b.referralDiscountCents - cardCents,

@@ -20,6 +20,7 @@ import { getOrCreateCustomer, NO_SHEET_CUSTOMER, sheetCustomer, sheetCustomerFor
 import { getPaymentProvider, isDefiniteRejection, isPaymentConfigured } from '../Payment/payment.provider';
 import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
+import { callInfo } from './booking.call';
 import { assertTransition } from './booking.machine';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
@@ -382,8 +383,9 @@ async function fullRefund(l: TLoaded, to: TBookingStatus, tier: TCancelTier, act
 }
 
 /** Booking as one party sees it: the creator never sees the check-in code, nor the exact place before accept. */
-export function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
-  const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, chatOfferId, referralDiscountCents, ...rest } = b;
+export async function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
+  const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, chatOfferId, referralDiscountCents, ...row } = b;
+  const rest = { ...row, call: await callInfo(b) };
   void chatOfferId; void paymentIntentId; void acceptClaimedAt; void voidPending;
   if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents };
   // The creator is not told that other creators were asked too, nor about the discount Makora pays.
@@ -597,7 +599,7 @@ export async function placeRequest(clientId: string, p: TPlacement) {
     return {
       row: booking,
       body: {
-        booking: { ...viewFor(booking, 'client'), paymentPending: cardCents > 0, cardCents },
+        booking: { ...(await viewFor(booking, 'client')), paymentPending: cardCents > 0, cardCents },
         clientSecret: pi?.clientSecret ?? null,
         ...(pi ? sheet : NO_SHEET_CUSTOMER),
         cardCents,
@@ -1101,7 +1103,8 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   assertTransition(l.b.status, 'DELIVERED');
   const offer = await prisma.offer.findUnique({ where: { id: l.b.offerId } });
   const files = input.files ?? [];
-  if (offer?.mode !== 'TEACH' && files.length === 0) throw new AppError(httpStatus.BAD_REQUEST, 'Upload at least one file');
+  // A lesson or a call may have nothing to hand over (ADR-0023).
+  if (offer?.mode !== 'TEACH' && !isRemote(l.b.format) && files.length === 0) throw new AppError(httpStatus.BAD_REQUEST, 'Upload at least one file');
   assertDeliveryFiles(creatorUserId, files);
   await prisma.$transaction(async (tx) => {
     await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now }, { files: files.length });
@@ -1313,7 +1316,7 @@ export async function getBooking(userId: string, bookingId: string) {
   const safePreview = (url: string | null) => (url && !full.has(bare(url)) ? url : null);
   const [extra] = await withCounterparts([l.b], viewer);
   return {
-    ...viewFor(l.b, viewer),
+    ...(await viewFor(l.b, viewer)),
     ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
     ...extra,
     deliveries: deliveries.map((d) => (unlocked ? d : { ...d, fileUrl: null, previewUrl: safePreview(d.previewUrl) })),
@@ -1335,8 +1338,9 @@ export async function listBookings(userId: string, as: 'client' | 'creator', pag
   const extras = await withCounterparts(rows, as);
   const pending = as === 'client' ? await pendingHoldIds(rows) : new Set<string>();
   const cards = as === 'client' ? await cardPartsOf(rows) : new Map<string, number>();
+  const views = await Promise.all(rows.map((b) => viewFor(b, as)));
   return {
-    data: rows.map((b, i) => ({ ...viewFor(b, as), ...(as === 'client' ? { paymentPending: pending.has(b.id), cardCents: cards.get(b.id) ?? b.priceCents } : {}), ...extras[i] })),
+    data: rows.map((b, i) => ({ ...views[i], ...(as === 'client' ? { paymentPending: pending.has(b.id), cardCents: cards.get(b.id) ?? b.priceCents } : {}), ...extras[i] })),
     total,
   };
 }

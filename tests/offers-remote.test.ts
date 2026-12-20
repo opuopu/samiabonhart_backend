@@ -326,9 +326,21 @@ describe('admin offers', () => {
   });
 
   it('the remote switch takes a real boolean only', async () => {
+    vi.stubEnv('DAILY_API_KEY', 'daily-test-key');
     h.db.businessRule.upsert = vi.fn(async ({ create }: any) => create);
     expect((await request(app).put(`${V1}/admin/business-rules/REMOTE_SESSIONS_ENABLED`).set(bearer(ADMIN)).send({ value: 'true' })).status).toBe(400);
     expect((await request(app).put(`${V1}/admin/business-rules/REMOTE_SESSIONS_ENABLED`).set(bearer(ADMIN)).send({ value: true })).status).toBe(200);
     expect(h.db.businessRule.upsert.mock.calls[0][0].create.value).toBe(true);
+    vi.unstubAllEnvs();
+  });
+
+  it('the remote switch cannot go on without the Daily key, but can always go off', async () => {
+    vi.stubEnv('DAILY_API_KEY', '');
+    h.db.businessRule.upsert = vi.fn(async ({ create }: any) => create);
+    const put = (value: boolean) => request(app).put(`${V1}/admin/business-rules/REMOTE_SESSIONS_ENABLED`).set(bearer(ADMIN)).send({ value });
+    expect((await put(true)).status).toBe(409);
+    expect(h.db.businessRule.upsert).not.toHaveBeenCalled();
+    expect((await put(false)).status).toBe(200);
+    vi.unstubAllEnvs();
   });
 });

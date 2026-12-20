@@ -45,18 +45,35 @@ async function reportReview(reporterId: string, input: { reviewId: string; reaso
   return report;
 }
 
+/** With only a booking, the report is about the other side of it. 404 for anyone who is not part of the booking. */
+async function otherSide(reporterId: string, bookingId: string): Promise<string> {
+  const b = await prisma.booking.findUnique({ where: { id: bookingId }, select: { clientId: true, creatorId: true } });
+  const creator = b && (await prisma.creatorProfile.findUnique({ where: { id: b.creatorId }, select: { userId: true } }));
+  if (b && creator && b.clientId === reporterId) return creator.userId;
+  if (b && creator && creator.userId === reporterId) return b.clientId;
+  throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
+}
+
 export const ReportService = {
   async create(reporterId: string, input: { targetUserId?: string; bookingId?: string; reviewId?: string; reason: string; details?: string }) {
     if (input.reviewId) return reportReview(reporterId, { reviewId: input.reviewId, reason: input.reason, details: input.details });
-    if (!input.targetUserId) throw new AppError(httpStatus.BAD_REQUEST, 'Give targetUserId or reviewId');
-    if (!(await canReport(reporterId, input.targetUserId, input.bookingId))) {
+    if (!input.targetUserId && !input.bookingId) throw new AppError(httpStatus.BAD_REQUEST, 'Give targetUserId, bookingId or reviewId');
+    const targetUserId = input.targetUserId ?? (await otherSide(reporterId, input.bookingId as string));
+    if (!(await canReport(reporterId, targetUserId, input.bookingId))) {
       throw new AppError(httpStatus.FORBIDDEN, 'You can only report people you booked or messaged');
     }
     if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    // The question after a call may be answered more than once for the same booking.
+    if (input.bookingId && !input.details) {
+      const same = await prisma.report.findFirst({
+        where: { reporterId, targetUserId, bookingId: input.bookingId, reason: input.reason, reviewId: null, status: { in: ['OPEN', 'REVIEWING'] } },
+      });
+      if (same) return same;
+    }
     const report = await prisma.report.create({
       data: {
         reporterId,
-        targetUserId: input.targetUserId,
+        targetUserId,
         bookingId: input.bookingId,
         reason: input.reason,
         details: input.details,

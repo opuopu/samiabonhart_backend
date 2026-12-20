@@ -3,6 +3,7 @@ import httpStatus from 'http-status';
 import { pageMeta, parsePage } from '../../lib/pagination';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
+import { listOffAppSigns } from './admin.offApp';
 import { AdminOffers } from './admin.offers';
 import { AdminSuspension } from './admin.suspension';
 import { AdminService } from './admin.service';
@@ -39,6 +40,7 @@ export const AdminController = {
   unlockCheckIn: act('Check-in unlocked', (req, res) => AdminService.unlockCheckIn(adminId(res), req.params.id)),
   listDisputes: list('Disputes', (p) => AdminService.listDisputes(p)),
   resolveDispute: act('Dispute resolved', (req, res) => AdminService.resolveDispute(adminId(res), req.params.id, req.body)),
+  listOffAppSigns: list('Off-app signs', (p) => listOffAppSigns(p)),
   listReports: list('Reports', (p, q) => AdminService.listReports(p, q)),
   updateReport: act('Report updated', (req, res) => AdminService.updateReport(adminId(res), req.params.id, req.body.status, req.body.strikeReason)),
   listStrikes: list('Strikes', (p, q) => AdminService.listStrikes(p, q)),

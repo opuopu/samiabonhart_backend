@@ -48,6 +48,8 @@ router.post('/bookings/:id/unlock-checkin', A, C.unlockCheckIn);
 router.get('/disputes', C.listDisputes);
 router.post('/disputes/:id/resolve', A, validateRequest(V.disputeSchema), C.resolveDispute);
 router.get('/reports', C.listReports);
+// ADR-0023: people who may be taking deals outside Makora. SUPPORT may read, as with reports.
+router.get('/off-app-signs', C.listOffAppSigns);
 router.patch('/reports/:id', requireAdminForReportAction, validateRequest(V.reportUpdateSchema), C.updateReport);
 router.get('/strikes', A, C.listStrikes);
 router.get('/meetups', A, C.listMeetups);

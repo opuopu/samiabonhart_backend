@@ -10,5 +10,5 @@ export const createReportSchema = z.object({
       reason: z.enum(REPORT_REASONS),
       details: z.string().max(1000).optional(),
     })
-    .refine((b) => b.targetUserId || b.reviewId, { message: 'Give targetUserId or reviewId' }),
+    .refine((b) => b.targetUserId || b.reviewId || b.bookingId, { message: 'Give targetUserId, bookingId or reviewId' }),
 });

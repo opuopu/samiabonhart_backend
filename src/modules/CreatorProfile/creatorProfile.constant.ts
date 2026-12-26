@@ -2,6 +2,13 @@
 export const FREE_PROFILE_STYLES = ['classic', 'sand'] as const;
 export const PROFILE_STYLES = ['classic', 'sand', 'dusk', 'sage', 'ink', 'rose'] as const;
 
+/** Extras a creator can list next to the main camera. */
+export const GEAR_EXTRAS = ['TRIPOD', 'GIMBAL', 'LIGHTS', 'MICROPHONE', 'DRONE', 'EDITING_SOFTWARE'] as const;
+
+/** A live creator with no main camera yet: the app asks them to add their gear. */
+export const needsGear = (c: { status?: string | null; gearCamera?: string | null } | null | undefined): boolean =>
+  c?.status === 'APPROVED' && !c.gearCamera;
+
 /** ADR-0015: a creator may leave Makora only when nothing is open and nothing is owed. */
 export const CREATOR_LEAVE_BLOCKED = 'CREATOR_LEAVE_BLOCKED';
 export const LEAVE_BLOCK_REASON = {

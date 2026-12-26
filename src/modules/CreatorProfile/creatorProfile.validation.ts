@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { PROFILE_STYLES } from './creatorProfile.constant';
+import { GearCamera } from '../../../generated/prisma/client';
+import { GEAR_EXTRAS, PROFILE_STYLES } from './creatorProfile.constant';
 
 export const WEEK_DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 
@@ -43,7 +44,9 @@ const fields = {
   city: z.string().trim().max(80),
   skills: z.array(z.string().trim().min(1).max(40)).max(15),
   languages: z.array(z.string().trim().min(1).max(40)).max(10),
-  gear: z.array(z.string().trim().min(1).max(60)).max(20),
+  gearCamera: z.nativeEnum(GearCamera),
+  gearModel: z.string().trim().min(1).max(80),
+  gear: z.array(z.enum(GEAR_EXTRAS)).max(20).transform((a) => [...new Set(a)]),
   travelRadiusMi: z.number().int().min(0).max(100),
   availability: availabilitySchema,
   // Vacation mode (CRTR-09): hidden from discovery and no new requests until this time. null = back from vacation.
@@ -53,8 +56,16 @@ const fields = {
   genreIds: z.array(z.string().min(1).max(64)).min(1).max(5).refine((a) => new Set(a).size === a.length, 'Genres must be different'),
 };
 
-const create = z.object({ body: z.object(fields).partial().required({ displayName: true }).strict() });
-const update = z.object({ body: z.object(fields).partial().strict() });
+/** Sending any gear field is the gear step: camera and model are then both required. */
+const gearStep = (b: { gear?: unknown; gearCamera?: unknown; gearModel?: unknown }, ctx: z.RefinementCtx) => {
+  if (b.gear === undefined && b.gearCamera === undefined && b.gearModel === undefined) return;
+  for (const key of ['gearCamera', 'gearModel'] as const) {
+    if (b[key] === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: 'Choose your main camera and enter its model' });
+  }
+};
+
+const create = z.object({ body: z.object(fields).partial().required({ displayName: true }).strict().superRefine(gearStep) });
+const update = z.object({ body: z.object(fields).partial().strict().superRefine(gearStep) });
 const online = z.object({ body: z.object({ online: z.boolean() }).strict() });
 
 export const CreatorProfileValidation = { create, update, online };

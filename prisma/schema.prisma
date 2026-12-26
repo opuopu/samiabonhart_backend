@@ -100,6 +100,14 @@ enum CreatorStatus {
   LEFT
 }
 
+enum GearCamera {
+  IPHONE
+  ANDROID
+  MIRRORLESS
+  DSLR
+  CINEMA
+}
+
 enum IdStatus {
   NONE
   PENDING
@@ -404,6 +412,10 @@ model CreatorProfile {
   city             String?
   skills           String[]
   languages        String[]
+  /// Main camera and its model (both null until the creator adds gear).
+  gearCamera       GearCamera?
+  gearModel        String?          @db.VarChar(80)
+  /// Extras (GEAR_EXTRAS). Older rows may hold free text.
   gear             String[]
   level            String?
   goals            Goal[]

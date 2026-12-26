@@ -337,6 +337,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
             select: {
               id: true, displayName: true, bio: true, city: true, skills: true, languages: true, profileStyle: true, level: true, online: true, availableUntil: true,
               genres: GENRE_LINKS_SELECT,
+              gearCamera: true, gearModel: true, gear: true,
               ratingSum: true, ratingCount: true, completedCount: true, trusted: true,
               offers: {
                 where: LISTED_OFFER,
@@ -375,6 +376,9 @@ async function getCreator(viewerId: string, creatorUserId: string) {
     skills: c.skills,
     genres: tagsOf(c.genres),
     level: c.level,
+    gearCamera: c.gearCamera,
+    gearModel: c.gearModel,
+    gear: c.gear,
     availableNow: isAvailableNow(c),
     rating: c.ratingCount > 0 ? Math.round((c.ratingSum / c.ratingCount) * 10) / 10 : null,
     ratingCount: c.ratingCount,

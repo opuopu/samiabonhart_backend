@@ -1,5 +1,6 @@
 import { prisma } from '../../lib/prisma';
 import { ruleNumber, ruleValue } from '../../lib/ruleNumber';
+import { needsGear } from '../CreatorProfile/creatorProfile.constant';
 import { activeGenreCountForUser } from '../Genre/genre.links';
 import { portfolioMin, readinessOf } from './creatorSetup.readiness';
 
@@ -12,7 +13,7 @@ const getChecklist = async (userId: string) => {
     prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true, blueCheck: true, avatarUrl: true, lat: true, lng: true } }),
     prisma.creatorProfile.findUnique({
       where: { userId },
-      select: { displayName: true, skills: true, city: true, bio: true, payoutReady: true, _count: { select: { portfolio: true } } },
+      select: { displayName: true, skills: true, city: true, bio: true, payoutReady: true, status: true, gearCamera: true, _count: { select: { portfolio: true } } },
     }),
     portfolioMin(),
     activeGenreCountForUser(userId),
@@ -46,6 +47,8 @@ const getChecklist = async (userId: string) => {
     ],
     // Creators approved before genres existed stay approved; the app asks them to add one.
     done: profileDone && r.ready && genreCount > 0,
+    // Not part of `done`: live creators without a main camera are asked to add it.
+    needsGear: needsGear(profile),
   };
 };
 

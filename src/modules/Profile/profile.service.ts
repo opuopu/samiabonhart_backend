@@ -5,6 +5,7 @@ import { isPlus } from '../../lib/plus';
 import { TNotificationPrefs } from '../../lib/notificationPrefs';
 import { prisma } from '../../lib/prisma';
 import { publicOnline } from '../CreatorProfile/availableNow';
+import { needsGear } from '../CreatorProfile/creatorProfile.constant';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
@@ -33,8 +34,8 @@ const getMe = async (userId: string) => {
   });
   if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
   const [plus, creatorAccess] = await Promise.all([isPlus(userId), accessFor(userId)]);
-  const { genres, ...rest } = user;
-  return { ...rest, genres: tagsOf(genres), isPlus: plus, creatorAccess };
+  const { genres, creator, ...rest } = user;
+  return { ...rest, creator: creator && { ...creator, needsGear: needsGear(creator) }, genres: tagsOf(genres), isPlus: plus, creatorAccess };
 };
 
 /** The signed-in user's own stats as a client, and what creators wrote about them. Nothing about anyone else except a reviewer's display name and avatar. */
@@ -133,6 +134,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
         select: {
           id: true, displayName: true, bio: true, city: true, skills: true, online: true, availableUntil: true, travelRadiusMi: true,
           availability: true, profileStyle: true, trusted: true, ratingSum: true, ratingCount: true,
+          gearCamera: true, gearModel: true, gear: true,
           completedCount: true, status: true,
           offers: { where: LISTED_OFFER, orderBy: { priceCents: 'asc' as const } },
           portfolio: { orderBy: [{ sort: 'asc' as const }] },

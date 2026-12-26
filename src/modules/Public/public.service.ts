@@ -28,6 +28,9 @@ type Row = {
     bio: string;
     city: string | null;
     skills: string[];
+    gearCamera: string | null;
+    gearModel: string | null;
+    gear: string[];
     ratingSum: number;
     ratingCount: number;
     completedCount: number;
@@ -43,7 +46,7 @@ const select = {
   homeCity: true,
   creator: {
     select: {
-      displayName: true, bio: true, city: true, skills: true, ratingSum: true, ratingCount: true, completedCount: true,
+      displayName: true, bio: true, city: true, skills: true, gearCamera: true, gearModel: true, gear: true, ratingSum: true, ratingCount: true, completedCount: true,
     },
   },
 } as const;
@@ -54,6 +57,9 @@ const toCard = (u: Row) => ({
   photo: u.avatarUrl,
   bio: u.creator?.bio || u.bio,
   tags: u.creator?.skills ?? [],
+  gearCamera: u.creator?.gearCamera ?? null,
+  gearModel: u.creator?.gearModel ?? null,
+  gear: u.creator?.gear ?? [],
   rating: u.creator && u.creator.ratingCount > 0 ? Math.round((u.creator.ratingSum / u.creator.ratingCount) * 10) / 10 : null,
   sessionCount: u.creator?.completedCount ?? 0,
   city: u.creator?.city ?? u.homeCity ?? null,

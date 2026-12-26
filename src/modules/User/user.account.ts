@@ -114,6 +114,8 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
           skills: [],
           languages: [],
           gear: [],
+          gearCamera: null,
+          gearModel: null,
           ...leftColumns(profile.leftAt ?? now),
           availability: {},
           vacationUntil: null,

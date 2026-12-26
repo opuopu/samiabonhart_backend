@@ -713,6 +713,8 @@ model BookingEvent {
   to        BookingStatus
   actorId   String?
   meta      Json?
+  /// The creator's note to the client, set on the DELIVERED event of a delivery round.
+  deliveryNote String?
   at        DateTime       @default(now())
 
   @@index([bookingId])

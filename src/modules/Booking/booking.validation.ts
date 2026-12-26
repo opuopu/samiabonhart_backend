@@ -42,6 +42,8 @@ const deliverBody = z.object({
     .array(z.object({ fileUrl: z.string().url(), previewUrl: z.string().url().optional() }))
     .max(DELIVERY_MAX_FILES, `You can deliver up to ${DELIVERY_MAX_FILES} files`)
     .optional(),
+  /** To the client, shown with this round of files. */
+  note: z.string().trim().max(1000).optional(),
 });
 
 export const CHANGE_REASONS = ['EDIT', 'LENGTH', 'MUSIC', 'CROP', 'OTHER'] as const;

@@ -158,6 +158,37 @@ describe('ask for a change', () => {
   });
 });
 
+describe('delivery note', () => {
+  const files = (n: number) => [{ fileUrl: deliveryUrl(n) }];
+
+  it('is stored per round and returned to both sides', async () => {
+    const id = await started();
+    await S.deliver(CREATOR, id, { files: files(1), note: '  Here are your clips  ' });
+    await S.requestChange(CLIENT, id, change);
+    await S.deliver(CREATOR, id, { files: files(3), note: 'Calmer track added' });
+    await S.requestChange(CLIENT, id, change);
+    await S.deliver(CREATOR, id, { files: files(4) });
+
+    const expected = [{ round: 1, note: 'Here are your clips' }, { round: 2, note: 'Calmer track added' }, { round: 3, note: null }];
+    for (const user of [CLIENT, CREATOR]) {
+      const b = await S.getBooking(user, id);
+      expect(b.deliveryNotes).toMatchObject(expected);
+      expect(b.deliveryNotes.every((n) => n.createdAt instanceof Date)).toBe(true);
+      expect(b.creatorUserId).toBe(CREATOR);
+    }
+  });
+
+  it('refuses contact details and more than 1000 characters', async () => {
+    const id = await started();
+    await expect(S.deliver(CREATOR, id, { files: files(1), note: 'Text me on WhatsApp 555 123 4567' })).rejects.toMatchObject({ statusCode: 400 });
+    expect(row(id).status).toBe('STARTED');
+    expect(h.db.delivery.rows).toHaveLength(0);
+    const ok = (note: string) => BookingValidation.deliver.safeParse({ body: { files: files(1), note } }).success;
+    expect(ok('x'.repeat(1000))).toBe(true);
+    expect(ok('x'.repeat(1001))).toBe(false);
+  });
+});
+
 describe('auto-release with change rounds', () => {
   it('never releases while a change is requested, however long it takes', async () => {
     const id = await delivered();

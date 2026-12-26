@@ -172,12 +172,13 @@ async function transition(
   data: Prisma.BookingUncheckedUpdateManyInput = {},
   meta?: Record<string, unknown>,
   guard: Prisma.BookingWhereInput = {},
+  event: { deliveryNote?: string | null; at?: Date } = {},
 ) {
   assertTransition(b.status, to);
   const res = await tx.booking.updateMany({ where: { ...guard, id: b.id, status: b.status }, data: { ...data, status: to } });
   if (res.count !== 1) throw new AppError(httpStatus.CONFLICT, 'Booking changed, reload and try again');
   await tx.bookingEvent.create({
-    data: { bookingId: b.id, from: b.status, to, actorId, meta: (meta ?? undefined) as Prisma.InputJsonValue | undefined },
+    data: { bookingId: b.id, from: b.status, to, actorId, meta: (meta ?? undefined) as Prisma.InputJsonValue | undefined, ...event },
   });
 }
 
@@ -404,6 +405,16 @@ export async function reviewInfo(b: Pick<TBookingRow, 'status' | 'deliveredAt' |
 export async function changeRequestsOf(bookingId: string) {
   const rows = await prisma.changeRequest.findMany({ where: { bookingId }, orderBy: { round: 'asc' } });
   return rows.map((c) => ({ id: c.id, round: c.round, reason: c.reason, details: c.details, createdAt: c.createdAt, answeredAt: c.answeredAt }));
+}
+
+/** One entry per delivery round, oldest first; `note` is null when the creator wrote none. */
+async function deliveryNotesOf(bookingId: string) {
+  const events = await prisma.bookingEvent.findMany({ where: { bookingId, to: 'DELIVERED' }, orderBy: { at: 'asc' } });
+  return events.flatMap((e) => {
+    // An admin decision can also set DELIVERED; only the creator's deliveries carry a round.
+    const round = (e.meta as { round?: number } | null)?.round;
+    return round ? [{ round, note: e.deliveryNote ?? null, createdAt: e.at }] : [];
+  });
 }
 
 /** Booking as one party sees it: the creator never sees the check-in code, nor the exact place before accept. */
@@ -1184,12 +1195,18 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   // A lesson or a call may have nothing to hand over (ADR-0023).
   if (offer?.mode !== 'TEACH' && !isRemote(l.b.format) && files.length === 0) throw new AppError(httpStatus.BAD_REQUEST, 'Upload at least one file');
   assertDeliveryFiles(creatorUserId, files);
+  const note = input.note?.trim() || null;
+  const contact = checkContact(note);
+  if (contact.blocked) {
+    await recordViolation(creatorUserId, 'NOTE', contact.reasons);
+    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  }
   // A delivery after a change request is a new round; `deliveredAt` moves, so the auto-release clock starts again.
   const redo = l.b.status === 'CHANGES_REQUESTED';
   const used = l.b.changeRounds ?? 0;
   const round = used + 1;
   await prisma.$transaction(async (tx) => {
-    await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now }, { files: files.length, round }, { changeRounds: used });
+    await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now }, { files: files.length, round }, { changeRounds: used }, { deliveryNote: note, at: now });
     for (const f of files) {
       await tx.delivery.create({ data: { bookingId, fileUrl: f.fileUrl, previewUrl: f.previewUrl ?? null, round } });
     }
@@ -1397,9 +1414,10 @@ export async function getBooking(userId: string, bookingId: string) {
   if (!viewer) throw new AppError(httpStatus.FORBIDDEN, 'Not your booking');
   const pending = (await pendingHoldIds([l.b])).size > 0;
   if (viewer === 'creator') await assertCreatorCanSee(l);
-  const [deliveries, changeRequests] = await Promise.all([
+  const [deliveries, changeRequests, deliveryNotes] = await Promise.all([
     prisma.delivery.findMany({ where: { bookingId }, orderBy: { createdAt: 'asc' } }),
     changeRequestsOf(bookingId),
+    deliveryNotesOf(bookingId),
   ]);
   // The full file (the download) opens for the client only once payment is released. The creator always sees their own files.
   const unlocked = viewer === 'creator' || l.b.status === 'RELEASED';
@@ -1415,6 +1433,9 @@ export async function getBooking(userId: string, bookingId: string) {
     deliveries: deliveries.map((d) => (unlocked ? d : { ...d, fileUrl: null, previewUrl: safePreview(d.previewUrl) })),
     downloadsUnlocked: unlocked,
     changeRequests,
+    deliveryNotes,
+    /** The creator's user id: the app's creator profile route takes it. */
+    creatorUserId: l.creator.userId,
   };
 }
 

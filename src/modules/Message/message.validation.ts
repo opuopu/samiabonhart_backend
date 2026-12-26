@@ -17,3 +17,10 @@ export const startConversationSchema = z.object({
 export const translateSchema = z.object({
   body: z.object({ target: z.string().trim().min(2).max(12).optional() }).optional().default({}),
 });
+
+export const messageAheadSchema = z.object({
+  body: z.object({
+    creatorId: z.string().uuid(),
+    text: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH),
+  }),
+});

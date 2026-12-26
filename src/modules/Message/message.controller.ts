@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
+import { upgradeGuard } from '../../lib/upgrade';
 import sendResponse from '../../utils/sendResponse';
 import { listMessagesQuery } from './message.validation';
 import * as MessageService from './message.service';
@@ -65,11 +66,25 @@ const readConversation = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
 });
 
+/** Plus: first message to a creator before booking. 402 { upgrade: true } for free clients. */
+const messageAhead = upgradeGuard(async (req, res) => {
+  const result = await MessageService.messageAhead(req.user.id, req.body.creatorId, req.body.text);
+  if (!result.sent) {
+    return sendResponse(res, {
+      statusCode: httpStatus.UNPROCESSABLE_ENTITY, success: false, message: result.notice, data: { reasons: result.reasons },
+    });
+  }
+  sendResponse(res, {
+    statusCode: httpStatus.CREATED, success: true, message: 'Message sent',
+    data: { conversationId: result.conversationId, message: result.message },
+  });
+});
+
 const translate = catchAsync(async (req, res) => {
   const data = await translateMessage(req.params.id, req.user.id, { target: req.body?.target, acceptLanguage: req.get('accept-language') });
   sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
 });
 
 export const MessageController = {
-  translate, send, list, read, inbox, startConversation, listConversations, listConversationMessages, sendConversationMessage, readConversation,
+  messageAhead, translate, send, list, read, inbox, startConversation, listConversations, listConversationMessages, sendConversationMessage, readConversation,
 };

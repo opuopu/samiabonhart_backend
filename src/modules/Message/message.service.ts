@@ -2,6 +2,7 @@ import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
+import { UpgradeRequiredError } from '../../lib/upgrade';
 import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 import { prisma } from '../../lib/prisma';
 import { notify } from '../../lib/notify';
@@ -9,7 +10,7 @@ import { emitToRoom, threadRoom, userRoom } from '../../realtime/io';
 import { screenMessageLater } from '../Moderation/moderation.ai';
 import { recordViolation } from '../Strike/violation.service';
 import {
-  CHAT_OPEN_STATUSES, PRE_TRIP_STATUSES, QUICK_REPLIES,
+  CHAT_OPEN_STATUSES, LINKABLE_BOOKING_STATUSES, MESSAGE_AHEAD_DAILY_LIMIT, PRE_TRIP_STATUSES, QUICK_REPLIES,
 } from './message.constant';
 
 const COUNTERPART_SELECT = {
@@ -188,7 +189,7 @@ export async function getConversation(id: string, userId: string) {
   const c = await prisma.conversation.findUnique({
     where: { id },
     select: {
-      id: true, clientId: true,
+      id: true, clientId: true, creatorId: true, bookingId: true,
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
     },
@@ -200,9 +201,26 @@ export async function getConversation(id: string, userId: string) {
   const isClient = userId === c.clientId;
   return {
     id: c.id,
+    clientId: c.clientId,
+    creatorId: c.creatorId,
+    storedBookingId: c.bookingId ?? null,
     otherId: isClient ? c.creator.userId : c.clientId,
     counterpart: toCounterpart(isClient ? c.creator.user : c.client),
   };
+}
+
+/**
+ * The booking a pre-booking conversation continues into: the stored link, or the newest live
+ * booking between the same client and creator. Null while nothing is booked ("Before booking").
+ */
+async function linkedBookingId(clientId: string, creatorId: string, stored: string | null) {
+  if (stored) return stored;
+  const b = await prisma.booking.findFirst({
+    where: { clientId, creatorId, status: { in: LINKABLE_BOOKING_STATUSES } },
+    orderBy: { createdAt: 'desc' },
+    select: { id: true },
+  });
+  return b?.id ?? null;
 }
 
 export const conversationRoom = (id: string) => threadRoom(`c:${id}`);
@@ -250,8 +268,12 @@ export async function sendConversationMessage(conversationId: string, senderId: 
 export async function listConversationMessages(
   conversationId: string, userId: string, opts: { cursor?: string; limit: number },
 ) {
-  const { counterpart } = await getConversation(conversationId, userId);
-  return { ...(await pageMessages({ conversationId }, userId, opts)), counterpart };
+  const c = await getConversation(conversationId, userId);
+  const bookingId = await linkedBookingId(c.clientId, c.creatorId, c.storedBookingId);
+  return {
+    ...(await pageMessages({ conversationId }, userId, opts)),
+    counterpart: c.counterpart, bookingId, beforeBooking: bookingId === null,
+  };
 }
 
 export async function markConversationRead(conversationId: string, userId: string) {
@@ -269,7 +291,7 @@ export async function listConversations(userId: string) {
   const rows = await prisma.conversation.findMany({
     where: { OR: [{ clientId: userId }, { creator: { userId } }] },
     select: {
-      id: true, clientId: true, creatorId: true,
+      id: true, clientId: true, creatorId: true, bookingId: true,
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
       messages: { orderBy: { createdAt: 'desc' }, take: 1 },
@@ -282,11 +304,74 @@ export async function listConversations(userId: string) {
       const unread = await prisma.message.count({
         where: { conversationId: c.id, blocked: false, senderId: { not: userId }, readAt: null },
       });
+      const bookingId = await linkedBookingId(c.clientId, c.creatorId, c.bookingId ?? null);
       return {
         kind: 'conversation' as const, conversationId: c.id, clientId: c.clientId, creatorId: c.creatorId,
         counterpart: toCounterpart(userId === c.clientId ? c.creator.user : c.client),
         lastMessage: c.messages[0] ?? null, unread,
+        // Inbox tag "Before booking" while no booking links this chat.
+        bookingId, beforeBooking: bookingId === null,
       };
     }),
   );
+}
+
+/**
+ * Message ahead (Makora Plus): a client writes to a creator before booking. Server-checked Plus,
+ * creator must be live, block rules both ways, R8 contact blocker, and at most
+ * MESSAGE_AHEAD_DAILY_LIMIT new creators per rolling 24 hours. Reuses the pair's conversation;
+ * the creator replies in it through POST /messages/conversations/:id.
+ */
+export async function messageAhead(clientId: string, creatorProfileId: string, text: string, now: Date = new Date()) {
+  if (!(await isPlus(clientId, now))) {
+    throw new UpgradeRequiredError('Messaging a creator before booking is part of Makora Plus');
+  }
+  const creator = await prisma.creatorProfile.findUnique({
+    where: { id: creatorProfileId },
+    select: { id: true, userId: true, status: true, user: { select: { suspendedAt: true, deletedAt: true } } },
+  });
+  if (!creator || creator.status !== 'APPROVED' || creator.user?.suspendedAt || creator.user?.deletedAt) {
+    throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+  }
+  if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot message yourself');
+  if (await isBlockedEitherWay(clientId, creator.userId)) {
+    throw new AppError(httpStatus.FORBIDDEN, 'You cannot message this user');
+  }
+
+  const check = checkContact(text);
+  if (check.blocked) {
+    await recordViolation(clientId, 'CHAT', check.reasons);
+    emitToRoom(userRoom(clientId), 'message:blocked', { creatorId: creator.id, reasons: check.reasons });
+    return { sent: false as const, reasons: check.reasons, notice: CONTACT_BLOCKED_MESSAGE };
+  }
+
+  let conversation = await prisma.conversation.findUnique({
+    where: { clientId_creatorId: { clientId, creatorId: creator.id } },
+    select: { id: true },
+  });
+  if (!conversation) {
+    const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const opened = await prisma.conversation.count({ where: { clientId, createdAt: { gte: since } } });
+    if (opened >= MESSAGE_AHEAD_DAILY_LIMIT) {
+      throw new AppError(
+        httpStatus.TOO_MANY_REQUESTS,
+        `You can message up to ${MESSAGE_AHEAD_DAILY_LIMIT} new creators a day. Try again tomorrow.`,
+      );
+    }
+    conversation = await prisma.conversation.upsert({
+      where: { clientId_creatorId: { clientId, creatorId: creator.id } },
+      create: { clientId, creatorId: creator.id },
+      update: {},
+      select: { id: true },
+    });
+  }
+
+  const message = await prisma.message.create({ data: { conversationId: conversation.id, senderId: clientId, body: text } });
+  emitToRoom(conversationRoom(conversation.id), 'message:new', message);
+  screenMessageLater(message.id);
+  void notify(creator.userId, 'chat.message', { conversationId: conversation.id, messageId: message.id }, {
+    title: 'New message before booking',
+    body: text.length > 80 ? `${text.slice(0, 77)}...` : text,
+  }).catch(() => undefined);
+  return { sent: true as const, conversationId: conversation.id, message };
 }

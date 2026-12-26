@@ -712,8 +712,6 @@ model Booking {
   deliveredAt           DateTime?
   /// Change rounds the client has used (CHANGE_ROUNDS_MAX at most).
   changeRounds          Int            @default(0)
-  releasedAt            DateTime?
-  cancelledAt           DateTime?
   /// When the first delivery is due: session end + DELIVERY_DUE_DAYS. Null when nothing has to be delivered.
   deliveryDueAt         DateTime?
   /// Times the creator asked for more time (DELIVERY_EXTENSION_MAX at most).
@@ -722,6 +720,8 @@ model Booking {
   moreTimeGrants        Int            @default(0)
   /// The creator's request the client has not answered yet. One at a time.
   pendingExtensionId    String?
+  releasedAt            DateTime?
+  cancelledAt           DateTime?
   cancelledBy           String?
   cancelTier            CancelTier?
   shareToken            String?        @unique
@@ -732,9 +732,9 @@ model Booking {
   messages       Message[]
   deliveries     Delivery[]
   changeRequests ChangeRequest[]
+  extensions     DeliveryExtension[]
   ledger         LedgerEntry[]
   reviews        Review[]
-  extensions     DeliveryExtension[]
   reports        Report[]
   conversations  Conversation[]
   reschedules    RescheduleRequest[]
@@ -801,9 +801,6 @@ model Delivery {
   @@map("deliveries")
 }
 
-/// One "ask for a change" round on a delivered booking.
-model ChangeRequest {
-  id            String       @id @default(uuid())
 enum DeliveryExtensionStatus {
   PENDING
   ACCEPTED
@@ -837,6 +834,9 @@ model DeliveryExtension {
   @@map("delivery_extensions")
 }
 
+/// One "ask for a change" round on a delivered booking.
+model ChangeRequest {
+  id            String       @id @default(uuid())
   bookingId     String
   booking       Booking      @relation(fields: [bookingId], references: [id])
   /// 1 or 2. Unique per booking, so two requests at once cannot both count.

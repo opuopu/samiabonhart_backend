@@ -23,6 +23,7 @@ import { getPaymentProvider, isDefiniteRejection, isPaymentConfigured } from '..
 import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
 import { assertClientMissedCall, callInfo } from './booking.call';
+import { deliveryDueFrom, deliveryInfo, isOverdue, needsDelivery } from './booking.delivery';
 import { assertTransition } from './booking.machine';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
@@ -420,7 +421,7 @@ async function deliveryNotesOf(bookingId: string) {
 /** Booking as one party sees it: the creator never sees the check-in code, nor the exact place before accept. */
 export async function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
   const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, chatOfferId, referralDiscountCents, ...row } = b;
-  const rest = { ...row, call: await callInfo(b), ...(await reviewInfo(b)) };
+  const rest = { ...row, call: await callInfo(b), ...(await reviewInfo(b)), ...(await deliveryInfo(b)) };
   void chatOfferId; void paymentIntentId; void acceptClaimedAt; void voidPending;
   if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents };
   // The creator is not told that other creators were asked too, nor about the discount Makora pays.
@@ -1122,7 +1123,10 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
     }
     throw new AppError(httpStatus.BAD_REQUEST, `Wrong code. ${left} tries left.`);
   }
-  await prisma.$transaction((tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now }));
+  // The delivery clock starts when the session ends. Lessons and calls have nothing to deliver, so no date.
+  const offer = await prisma.offer.findUnique({ where: { id: l.b.offerId } });
+  const deliveryDueAt = needsDelivery(offer?.mode, l.b.format) ? await deliveryDueFrom(now, l.b.durationMin) : null;
+  await prisma.$transaction((tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now, deliveryDueAt }));
   announce(l, 'STARTED', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.checkedIn, SYSTEM_TEXT.started);
 }
@@ -1193,7 +1197,7 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   const offer = await prisma.offer.findUnique({ where: { id: l.b.offerId } });
   const files = input.files ?? [];
   // A lesson or a call may have nothing to hand over (ADR-0023).
-  if (offer?.mode !== 'TEACH' && !isRemote(l.b.format) && files.length === 0) throw new AppError(httpStatus.BAD_REQUEST, 'Upload at least one file');
+  if (needsDelivery(offer?.mode, l.b.format) && files.length === 0) throw new AppError(httpStatus.BAD_REQUEST, 'Upload at least one file');
   assertDeliveryFiles(creatorUserId, files);
   const note = input.note?.trim() || null;
   const contact = checkContact(note);
@@ -1206,7 +1210,9 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   const used = l.b.changeRounds ?? 0;
   const round = used + 1;
   await prisma.$transaction(async (tx) => {
-    await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now }, { files: files.length, round }, { changeRounds: used }, { deliveryNote: note, at: now });
+    // Delivering late is fine until the booking is refunded. A request for more time that was never answered is closed.
+    await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now, pendingExtensionId: null }, { files: files.length, round }, { changeRounds: used }, { deliveryNote: note, at: now });
+    if (l.b.pendingExtensionId) await tx.deliveryExtension.updateMany({ where: { bookingId, status: 'PENDING' }, data: { status: 'CLOSED', answeredAt: now } });
     for (const f of files) {
       await tx.delivery.create({ data: { bookingId, fileUrl: f.fileUrl, previewUrl: f.previewUrl ?? null, round } });
     }
@@ -1257,6 +1263,8 @@ export async function refundBooking(bookingId: string, opts: { actorId: string |
   const l = await load(bookingId);
   assertTransition(l.b.status, 'REFUNDED');
   const paid = await paidOf(prisma, bookingId);
+  // A session that only started is refunded by refundUndelivered, with its own checks.
+  if (l.b.status !== 'DISPUTED') throw new AppError(httpStatus.CONFLICT, 'Booking is not disputed');
   const total = totalPaid(paid);
   const s = settle(paid, opts.refundCents ?? total, await feeRate(), opts.asCredit ?? false);
   await finish(l, 'REFUNDED', opts.actorId, s, { meta: { refundCents: opts.refundCents ?? total, asCredit: !!opts.asCredit } });
@@ -1264,6 +1272,70 @@ export async function refundBooking(bookingId: string, opts: { actorId: string |
 }
 
 /**
+/** The no-delivery refund is the only way from STARTED to REFUNDED, so its event marks a booking refunded this way. */
+const undeliveredRefundEvent = (bookingId: string) => prisma.bookingEvent.findFirst({ where: { bookingId, from: 'STARTED', to: 'REFUNDED' } });
+
+/**
+ * No delivery: the due date passed and nothing was delivered, so the client gets everything back and the creator
+ * gets nothing. Asked by the client, or by the job (`auto`) DELIVERY_REFUND_GRACE_DAYS after the due date.
+ * The status change locks the row and is guarded by STARTED and the due date, so a delivery, more time given or
+ * a second refund at the same moment cannot also move money. Asking again after the refund answers the same, once paid.
+ */
+export async function refundUndelivered(bookingId: string, opts: { clientId?: string; auto?: boolean; now?: Date } = {}) {
+  const now = opts.now ?? new Date();
+  const l = await load(bookingId);
+  if (opts.clientId) asClient(l, opts.clientId);
+  const repeat = async () => {
+    const e = await undeliveredRefundEvent(bookingId);
+    const s = (e?.meta as { settlement?: TSettlement } | null)?.settlement;
+    return e ? { status: 'REFUNDED' as const, toCardCents: s?.toCardCents ?? 0, toCreditCents: s?.toCreditCents ?? 0, alreadyRefunded: true } : null;
+  };
+  if (l.b.status === 'REFUNDED') {
+    const done = await repeat();
+    if (done) return done;
+  }
+  if (l.b.status !== 'STARTED' || !l.b.deliveryDueAt) {
+    throw codedError(httpStatus.CONFLICT, 'A refund for no delivery is possible only while the delivery is overdue', 'NOT_OVERDUE');
+  }
+  if (!isOverdue(l.b, now)) throw codedError(httpStatus.CONFLICT, 'The delivery is not overdue yet', 'NOT_OVERDUE');
+  if (opts.auto) {
+    const graceEnd = l.b.deliveryDueAt.getTime() + (await rule('DELIVERY_REFUND_GRACE_DAYS')) * 24 * HOUR;
+    if (now.getTime() < graceEnd) throw codedError(httpStatus.CONFLICT, 'The automatic refund is not due yet', 'NOT_OVERDUE');
+  }
+  const paid = await paidOf(prisma, bookingId);
+  const s = settle(paid, totalPaid(paid), await feeRate());
+  if (s.toCreatorCents !== 0 || s.platformFeeCents !== 0) throw new Error(`Booking ${bookingId}: a no-delivery refund must return everything`);
+  const actorId = opts.clientId ?? null;
+  const p = { bookingId };
+  try {
+    await finish(l, 'REFUNDED', actorId, s, {
+      data: { pendingExtensionId: null },
+      meta: { noDelivery: true, auto: !!opts.auto, deliveryDueAt: l.b.deliveryDueAt.toISOString() },
+      // A new due date (extension accepted, more time given) means it is not overdue any more.
+      guard: { deliveryDueAt: l.b.deliveryDueAt, deliveredAt: null },
+      inTx: async (tx) => {
+        await tx.deliveryExtension.updateMany({ where: { bookingId, status: 'PENDING' }, data: { status: 'CLOSED', answeredAt: now } });
+      },
+      tellAs: {
+        note: SYSTEM_TEXT.noDeliveryRefund,
+        announce: () => {
+          tell(l.b.clientId, 'payment.no_delivery_refund', p, 'Refund on its way',
+            opts.auto ? 'Your creator did not deliver in time, so we refunded this booking in full.' : 'This booking is refunded in full because nothing was delivered in time.');
+          tell(l.creator.userId, 'payment.no_delivery_refund', p, 'Booking refunded',
+            'Nothing was delivered by the due date, so the client was refunded in full. There is no payout for this booking.');
+        },
+      },
+    });
+  } catch (err) {
+    // Lost a race against the same refund: answer like a repeat. Anything else (delivered, new date) stays an error.
+    const done = err instanceof AppError && err.statusCode === httpStatus.CONFLICT ? await repeat() : null;
+    if (done) return done;
+    throw err;
+  }
+  await systemNote(bookingId, SYSTEM_TEXT.noDeliveryRefund);
+  return { status: 'REFUNDED' as const, toCardCents: s.toCardCents, toCreditCents: s.toCreditCents, alreadyRefunded: false };
+}
+
  * Webhook: Stripe confirmed the card authorisation. Records a HOLD memo line (once per booking)
  * and only then tells the creator. Returns false if nothing changed.
  */

@@ -7,6 +7,7 @@ import { ConfirmPayment } from '../Payment/payment.confirm.route';
 import { USER_ROLE } from '../User/user.utils';
 import { CallController as Call } from './booking.call';
 import { BookingController as C } from './booking.controller';
+import { ExtensionController as E, ExtensionValidation as EV } from './booking.extension';
 import { RescheduleController as R, RescheduleValidation as RV } from './booking.reschedule';
 import { ShareController as Sh } from './booking.share';
 import { BookingValidation as V } from './booking.validation';
@@ -42,6 +43,13 @@ router.post('/:id/on-the-way', creator, C.onTheWay);
 router.post('/:id/check-in', creator, validateRequest(V.checkIn), C.checkIn);
 router.post('/:id/client-no-show', creator, idem, validateRequest(V.clientNoShow), C.clientNoShow);
 router.post('/:id/deliver', creator, validateRequest(V.deliver), C.deliver);
+// Delivery due date: the creator asks for more time before it, the client answers.
+router.post('/:id/extension', creator, validateRequest(EV.request), E.request);
+router.post('/:id/extension/:extId/accept', anyUser, E.accept);
+router.post('/:id/extension/:extId/decline', anyUser, E.decline);
+// Delivery overdue and nothing delivered: the client gives more time or takes a full refund.
+router.post('/:id/give-more-time', anyUser, validateRequest(EV.moreTime), E.moreTime);
+router.post('/:id/refund-no-delivery', anyUser, idem, E.refund);
 
 // Either side: reschedule (BOOK-10) and share link (BOOK-12)
 router.get('/:id/reschedule', anyUser, R.get);

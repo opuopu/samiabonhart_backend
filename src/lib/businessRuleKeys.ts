@@ -50,6 +50,13 @@ BUSINESS_RULE_DEFAULTS.CANCEL_CREDIT_SERVICE_RATE = { value: 0.1, note: 'Share k
 // 72 since the client notes of 2026-12-24 (was 48); the clock restarts on every new delivery.
 BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_HOURS = { value: 72, note: 'Hours after the latest delivery before payment releases to the creator on its own (also the report window)' };
 BUSINESS_RULE_DEFAULTS.CHANGE_ROUNDS_MAX = { value: 2, note: 'Times a client can ask for a change on one booking' };
+// Delivery due date and no-delivery refund (owner decision 2026-12-26); defaults match BOOKING_RULE_DEFAULTS.
+BUSINESS_RULE_DEFAULTS.DELIVERY_DUE_DAYS = { value: 7, note: 'Days after the session ends before the first delivery is due' };
+BUSINESS_RULE_DEFAULTS.DELIVERY_REFUND_GRACE_DAYS = { value: 7, note: 'Days after the delivery due date before an undelivered booking is refunded in full on its own' };
+BUSINESS_RULE_DEFAULTS.DELIVERY_EXTENSION_MAX = { value: 2, note: 'Times a creator can ask for more time to deliver on one booking' };
+BUSINESS_RULE_DEFAULTS.DELIVERY_EXTENSION_MAX_DAYS = { value: 7, note: 'Most days one extension can add to the delivery due date' };
+BUSINESS_RULE_DEFAULTS.DELIVERY_MORE_TIME_MAX = { value: 2, note: 'Times a client can give more time after the delivery due date passed' };
+BUSINESS_RULE_DEFAULTS.DELIVERY_DUE_REMINDER_HOURS = { value: 24, note: 'Hours before the delivery due date when the creator gets a reminder' };
 BUSINESS_RULE_DEFAULTS.PAYOUT_DELAY_HOURS = { value: 24, note: 'Hours after release before the creator transfer is sent' };
 BUSINESS_RULE_DEFAULTS.CHECKIN_MAX_ATTEMPTS = { value: 3, note: 'Wrong check-in code tries before check-in locks' };
 BUSINESS_RULE_DEFAULTS.NO_SHOW_GRACE_MINUTES = { value: 30, note: 'Minutes after start before a client can report a creator no-show' };

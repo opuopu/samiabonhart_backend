@@ -15,6 +15,7 @@ import { tell } from '../../lib/tell';
 import { ensureReferralCode } from '../Referral/referral.code';
 import { TRANSITIONS } from '../Booking/booking.constant';
 import { isDailyConfigured } from '../Booking/booking.daily';
+import { deliveryInfo } from '../Booking/booking.delivery';
 import { changeRequestsOf, reviewInfo } from '../Booking/booking.service';
 import { GENRE_LINKS_SELECT, tagsOf } from '../Genre/genre.links';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
@@ -240,7 +241,7 @@ export const AdminService = {
     };
     // Card and credit the client paid. The part Makora paid is referralDiscountCents (ADR-0021).
     const paidByClientCents = b.ledger.filter((e) => e.kind === 'CHARGE' || e.kind === 'CREDIT_SPEND').reduce((n, e) => n + e.amountCents, 0);
-    return { ...b, ...(await reviewInfo(b)), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents };
+    return { ...b, ...(await reviewInfo(b)), ...(await deliveryInfo(b)), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents };
   },
 
   /** Clears a check-in lock so the creator can try the same code again. Only while the session can still start. */

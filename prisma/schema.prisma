@@ -712,6 +712,14 @@ model Booking {
   changeRounds          Int            @default(0)
   releasedAt            DateTime?
   cancelledAt           DateTime?
+  /// When the first delivery is due: session end + DELIVERY_DUE_DAYS. Null when nothing has to be delivered.
+  deliveryDueAt         DateTime?
+  /// Times the creator asked for more time (DELIVERY_EXTENSION_MAX at most).
+  extensionRequests     Int            @default(0)
+  /// Times the client gave more time after the due date (DELIVERY_MORE_TIME_MAX at most).
+  moreTimeGrants        Int            @default(0)
+  /// The creator's request the client has not answered yet. One at a time.
+  pendingExtensionId    String?
   cancelledBy           String?
   cancelTier            CancelTier?
   shareToken            String?        @unique
@@ -724,6 +732,7 @@ model Booking {
   changeRequests ChangeRequest[]
   ledger         LedgerEntry[]
   reviews        Review[]
+  extensions     DeliveryExtension[]
   reports        Report[]
   conversations  Conversation[]
   reschedules    RescheduleRequest[]
@@ -793,6 +802,39 @@ model Delivery {
 /// One "ask for a change" round on a delivered booking.
 model ChangeRequest {
   id            String       @id @default(uuid())
+enum DeliveryExtensionStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  /// Not answered before the booking was delivered, refunded or given a new date.
+  CLOSED
+}
+
+enum DeliveryExtensionBy {
+  /// The creator asked before the due date; the client answers.
+  CREATOR
+  /// The client gave more time after the due date; needs no answer.
+  CLIENT
+}
+
+/// A change of the delivery due date: asked by the creator, or given by the client once the date passed.
+model DeliveryExtension {
+  id            String                  @id @default(uuid())
+  bookingId     String
+  booking       Booking                 @relation(fields: [bookingId], references: [id])
+  by            DeliveryExtensionBy
+  requestedById String
+  previousDueAt DateTime
+  newDueAt      DateTime
+  reason        String?
+  status        DeliveryExtensionStatus @default(PENDING)
+  createdAt     DateTime                @default(now())
+  answeredAt    DateTime?
+
+  @@index([bookingId])
+  @@map("delivery_extensions")
+}
+
   bookingId     String
   booking       Booking      @relation(fields: [bookingId], references: [id])
   /// 1 or 2. Unique per booking, so two requests at once cannot both count.

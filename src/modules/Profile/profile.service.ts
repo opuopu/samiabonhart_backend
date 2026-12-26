@@ -1,10 +1,13 @@
 import httpStatus from 'http-status';
+import type { DistanceUnit, MapVisibility } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
 import { TNotificationPrefs } from '../../lib/notificationPrefs';
+import { areaVisible } from '../../lib/mapVisibility';
 import { prisma } from '../../lib/prisma';
 import { publicOnline } from '../CreatorProfile/availableNow';
+import { needsGear } from '../CreatorProfile/creatorProfile.constant';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
@@ -18,6 +21,7 @@ type TUpdateMe = {
   displayName?: string;
   bio?: string;
   avatarUrl?: string | null;
+  coverUrl?: string | null;
   interests?: string[];
   genreIds?: string[];
   placeName?: string;
@@ -33,8 +37,8 @@ const getMe = async (userId: string) => {
   });
   if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
   const [plus, creatorAccess] = await Promise.all([isPlus(userId), accessFor(userId)]);
-  const { genres, ...rest } = user;
-  return { ...rest, genres: tagsOf(genres), isPlus: plus, creatorAccess };
+  const { genres, creator, ...rest } = user;
+  return { ...rest, creator: creator && { ...creator, needsGear: needsGear(creator) }, genres: tagsOf(genres), isPlus: plus, creatorAccess };
 };
 
 /** The signed-in user's own stats as a client, and what creators wrote about them. Nothing about anyone else except a reviewer's display name and avatar. */
@@ -63,6 +67,9 @@ const getMyStats = async (userId: string) => {
 const updateMe = async (userId: string, input: TUpdateMe) => {
   if (input.avatarUrl && !isOwnMediaUrl(userId, input.avatarUrl)) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Avatar must be uploaded through Makora first');
+  }
+  if (input.coverUrl && !isOwnMediaUrl(userId, input.coverUrl, 'cover')) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Cover must be uploaded through Makora first');
   }
   const bad = firstBlockedField({
     displayName: input.displayName,
@@ -93,6 +100,7 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
   const { genres, ...user } = saved;
   const updated = { ...user, genres: tagsOf(genres) };
   if (input.avatarUrl) moderateUploads(userId, [input.avatarUrl], 'avatar');
+  if (input.coverUrl) moderateUploads(userId, [input.coverUrl], 'avatar');
   if (data.lat !== undefined) {
     // Discovery searches the geography column, so keep it in step with the rounded lat/lng.
     await prisma.$executeRaw`UPDATE "users" SET "location" = ST_SetSRID(ST_MakePoint(${data.lng as number}, ${data.lat as number}), 4326)::geography WHERE "id" = ${userId}`;
@@ -102,7 +110,14 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
 
 const updateSettings = async (
   userId: string,
-  input: { privateBrowsing?: boolean; publicProfile?: boolean; notificationPrefs?: TNotificationPrefs },
+  input: {
+    privateBrowsing?: boolean;
+    publicProfile?: boolean;
+    notificationPrefs?: TNotificationPrefs;
+    mapVisibility?: MapVisibility;
+    distanceUnit?: DistanceUnit;
+    language?: string;
+  },
 ) => {
   const data: Record<string, unknown> = {};
   if (input.privateBrowsing !== undefined) {
@@ -112,6 +127,9 @@ const updateSettings = async (
     data.privateBrowsing = input.privateBrowsing;
   }
   if (input.publicProfile !== undefined) data.publicProfile = input.publicProfile;
+  if (input.mapVisibility !== undefined) data.mapVisibility = input.mapVisibility;
+  if (input.distanceUnit !== undefined) data.distanceUnit = input.distanceUnit;
+  if (input.language !== undefined) data.language = input.language;
   if (input.notificationPrefs) {
     const cur = await prisma.user.findUnique({ where: { id: userId }, select: { notificationPrefs: true } });
     data.notificationPrefs = { ...((cur?.notificationPrefs as object) ?? {}), ...input.notificationPrefs };
@@ -119,7 +137,7 @@ const updateSettings = async (
   return prisma.user.update({
     where: { id: userId },
     data,
-    select: { privateBrowsing: true, publicProfile: true, notificationPrefs: true },
+    select: { privateBrowsing: true, publicProfile: true, notificationPrefs: true, mapVisibility: true, distanceUnit: true, language: true },
   });
 };
 
@@ -128,11 +146,13 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
   const user = await prisma.user.findUnique({
     where: { handle: handle.toLowerCase() },
     select: {
-      id: true, handle: true, displayName: true, avatarUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true, suspendedAt: true,
+      id: true, handle: true, displayName: true, avatarUrl: true, coverUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true, suspendedAt: true,
+      mapVisibility: true,
       creator: {
         select: {
           id: true, displayName: true, bio: true, city: true, skills: true, online: true, availableUntil: true, travelRadiusMi: true,
           availability: true, profileStyle: true, trusted: true, ratingSum: true, ratingCount: true,
+          gearCamera: true, gearModel: true, gear: true,
           completedCount: true, status: true,
           offers: { where: LISTED_OFFER, orderBy: { priceCents: 'asc' as const } },
           portfolio: { orderBy: [{ sort: 'asc' as const }] },
@@ -144,9 +164,11 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
 
   await ProfileViewService.record(viewerId, user.id); // skips self views and Plus private browsing
 
-  const { deletedAt: _deleted, suspendedAt: _suspended, ...pub } = user;
+  const { deletedAt: _deleted, suspendedAt: _suspended, mapVisibility, ...rest } = user;
   void _deleted;
   void _suspended;
+  // Settings "Who can see your area": the city is the approximate area.
+  const pub = (await areaVisible(viewerId, user.id, mapVisibility)) ? rest : { ...rest, homeCity: null };
   if (!pub.creator) return { ...pub, creator: null };
   return { ...pub, creator: { ...publicOnline(pub.creator), offers: await offersFor(viewerId, user.id, pub.creator.offers) } };
 };

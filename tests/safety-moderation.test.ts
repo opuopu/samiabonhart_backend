@@ -19,7 +19,10 @@ const db = vi.hoisted(() => {
     report: model('findFirst', 'create'),
     city: model('findFirst'),
     booking: model('findUnique'),
+    bookingEvent: model('findMany', 'findFirst'),
   };
+  // Booking detail lists change requests; none in these tests.
+  m.changeRequest = { findMany: vi.fn().mockResolvedValue([]) };
   const root: Record<string, unknown> = { ...m, $transaction: vi.fn() };
   return root as Record<string, Record<string, ReturnType<typeof vi.fn>>> & { $transaction: ReturnType<typeof vi.fn> };
 });

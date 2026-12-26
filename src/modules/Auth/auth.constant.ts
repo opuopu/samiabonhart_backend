@@ -34,3 +34,21 @@ export const RESERVED_HANDLES = [
 export const RESERVED_SUBSTRINGS = ['makora', 'admin', 'official', 'support'];
 
 export const SELF_ROLES = ['CLIENT', 'CREATOR', 'BOTH'] as const;
+
+// ---- Password reset link (AUTH-2) ----
+export const RESET_TOKEN_BYTES = 32;
+export const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+// ---- Text codes (Twilio Verify, AUTH-2) ----
+export const SMS_PURPOSE = { login: 'LOGIN', verifyPhone: 'VERIFY_PHONE' } as const;
+export type TSmsPurpose = (typeof SMS_PURPOSE)[keyof typeof SMS_PURPOSE];
+export const SMS_CODE_TTL_MS = 10 * 60 * 1000; // same as Twilio Verify's default
+export const SMS_MAX_ATTEMPTS = 5;
+export const SMS_RESEND_COOLDOWN_MS = 60 * 1000;
+export const SMS_WINDOW_MS = 60 * 60 * 1000;
+/** Texts one number can ask for inside the window. */
+export const SMS_MAX_PER_PHONE = 5;
+/** Texts one address can ask for inside the window, over all numbers. */
+export const SMS_MAX_PER_IP = 10;
+/** E.164: a plus sign and 8 to 15 digits. */
+export const PHONE_REGEX = /^\+[1-9]\d{7,14}$/;

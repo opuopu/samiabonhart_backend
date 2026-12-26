@@ -42,6 +42,15 @@ const deliverBody = z.object({
     .array(z.object({ fileUrl: z.string().url(), previewUrl: z.string().url().optional() }))
     .max(DELIVERY_MAX_FILES, `You can deliver up to ${DELIVERY_MAX_FILES} files`)
     .optional(),
+  /** To the client, shown with this round of files. */
+  note: z.string().trim().max(1000).optional(),
+});
+
+export const CHANGE_REASONS = ['EDIT', 'LENGTH', 'MUSIC', 'CROP', 'OTHER'] as const;
+
+const changeBody = z.object({
+  reason: z.enum(CHANGE_REASONS),
+  details: z.string().trim().min(1).max(1000),
 });
 
 export const BookingValidation = {
@@ -51,7 +60,9 @@ export const BookingValidation = {
   clientNoShow: z.object({ body: z.object({ atPlace: z.literal(true, { errorMap: () => ({ message: 'Confirm that you are at the agreed place' }) }) }) }),
   deliver: z.object({ body: deliverBody }),
   report: z.object({ body: z.object({ reason: z.string().min(3).max(1000) }) }),
+  requestChange: z.object({ body: changeBody }),
 };
 
 export type TRequestInput = z.infer<typeof requestBody>;
 export type TDeliverInput = z.infer<typeof deliverBody>;
+export type TChangeInput = z.infer<typeof changeBody>;

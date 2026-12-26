@@ -100,6 +100,14 @@ enum CreatorStatus {
   LEFT
 }
 
+enum GearCamera {
+  IPHONE
+  ANDROID
+  MIRRORLESS
+  DSLR
+  CINEMA
+}
+
 enum IdStatus {
   NONE
   PENDING
@@ -152,6 +160,17 @@ enum BookingStatus {
   REFUNDED
   /// Another creator in the same request group accepted first (ADR-0019).
   TAKEN
+  /// The client asked for a change after a delivery. Money stays held; no auto-release until the creator delivers again.
+  CHANGES_REQUESTED
+}
+
+/// What the client wants changed in a delivery.
+enum ChangeReason {
+  EDIT
+  LENGTH
+  MUSIC
+  CROP
+  OTHER
 }
 
 /// NOW: no start time until accept. SCHEDULED: the client picked a start time (ADR-0019).
@@ -302,6 +321,18 @@ enum SeatPaymentStatus {
   REFUNDED
 }
 
+enum MapVisibility {
+  EVERYONE
+  /// Only people with an accepted booking together.
+  BOOKED
+  NOBODY
+}
+
+enum DistanceUnit {
+  MI
+  KM
+}
+
 // ==================== ACCOUNTS ====================
 
 model User {
@@ -316,6 +347,8 @@ model User {
   handleSetAt         DateTime?
   displayName         String?
   avatarUrl           String?
+  /// Cover photo on the client's profile (uploaded with purpose "cover").
+  coverUrl            String?
   bio                 String                                @default("")
   role                UserRole                              @default(CLIENT)
   interests           String[]
@@ -332,6 +365,12 @@ model User {
   blueCheck           Boolean                               @default(false)
   privateBrowsing     Boolean                               @default(false)
   publicProfile       Boolean                               @default(false)
+  /// Who may see the user's approximate area: on Discover and the map (creators) or on their profile (clients).
+  mapVisibility       MapVisibility                         @default(EVERYONE)
+  /// Units for distances in the app. Distances are sent in miles; the app converts.
+  distanceUnit        DistanceUnit                          @default(MI)
+  /// App language. English is the only one offered for now.
+  language            String                                @default("en")
   /// Set when the user may become a creator (code redeemed or request approved, ADR-0012).
   creatorAccessAt     DateTime?
   /// Stripe customer for saved cards (T-060). Metadata on Stripe holds only the user id.
@@ -339,6 +378,12 @@ model User {
   /// Set while an admin has suspended the account. No sign-in and no sessions until it is restored.
   suspendedAt         DateTime?
   suspendedReason     String?
+  /// Mobile number in E.164 form. Set only after it was proven with a text code (AUTH-2).
+  phone               String?                               @unique
+  phoneVerifiedAt     DateTime?
+  /// "Send me launch news" box on sign up. The time is kept as proof of consent.
+  marketingOptIn      Boolean                               @default(false)
+  marketingOptInAt    DateTime?
   signupSource        SignupSource                          @default(NONE)
   /// Creator whose referral code this client used. Set once (ADR-0021).
   referredByCreatorId String?
@@ -404,6 +449,10 @@ model CreatorProfile {
   city             String?
   skills           String[]
   languages        String[]
+  /// Main camera and its model (both null until the creator adds gear).
+  gearCamera       GearCamera?
+  gearModel        String?          @db.VarChar(80)
+  /// Extras (GEAR_EXTRAS). Older rows may hold free text.
   gear             String[]
   level            String?
   goals            Goal[]
@@ -519,6 +568,37 @@ model AuthCode {
   @@map("auth_codes")
 }
 
+/// Password reset link token. Only the SHA-256 hash is stored. Single use, 30 minutes,
+/// and a newer request closes the older ones.
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+/// One request for a text code (LOGIN or VERIFY_PHONE). The code itself lives at Twilio Verify;
+/// this row carries the rate limits and the attempt count.
+model SmsChallenge {
+  id        String    @id @default(uuid())
+  phone     String
+  purpose   String
+  ip        String?
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([phone, createdAt])
+  @@index([ip, createdAt])
+  @@map("sms_challenges")
+}
+
 /// Refresh token rotation. id = JWT jti; a reused token revokes its whole family.
 model RefreshToken {
   id        String    @id
@@ -628,7 +708,18 @@ model Booking {
   expiresAt             DateTime
   acceptedAt            DateTime?
   startedAt             DateTime?
+  /// Time of the latest delivery. The auto-release clock counts from here.
   deliveredAt           DateTime?
+  /// Change rounds the client has used (CHANGE_ROUNDS_MAX at most).
+  changeRounds          Int            @default(0)
+  /// When the first delivery is due: session end + DELIVERY_DUE_DAYS. Null when nothing has to be delivered.
+  deliveryDueAt         DateTime?
+  /// Times the creator asked for more time (DELIVERY_EXTENSION_MAX at most).
+  extensionRequests     Int            @default(0)
+  /// Times the client gave more time after the due date (DELIVERY_MORE_TIME_MAX at most).
+  moreTimeGrants        Int            @default(0)
+  /// The creator's request the client has not answered yet. One at a time.
+  pendingExtensionId    String?
   releasedAt            DateTime?
   cancelledAt           DateTime?
   cancelledBy           String?
@@ -637,16 +728,18 @@ model Booking {
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
-  events        BookingEvent[]
-  messages      Message[]
-  deliveries    Delivery[]
-  ledger        LedgerEntry[]
-  reviews       Review[]
-  reports       Report[]
-  conversations Conversation[]
-  reschedules   RescheduleRequest[]
-  chatOffers    ChatOffer[]         @relation("ChatOfferThread")
-  fromChatOffer ChatOffer?          @relation("ChatOfferAccepted")
+  events         BookingEvent[]
+  messages       Message[]
+  deliveries     Delivery[]
+  changeRequests ChangeRequest[]
+  extensions     DeliveryExtension[]
+  ledger         LedgerEntry[]
+  reviews        Review[]
+  reports        Report[]
+  conversations  Conversation[]
+  reschedules    RescheduleRequest[]
+  chatOffers     ChatOffer[]         @relation("ChatOfferThread")
+  fromChatOffer  ChatOffer?          @relation("ChatOfferAccepted")
 
   @@index([status])
   @@index([clientId])
@@ -686,6 +779,8 @@ model BookingEvent {
   to        BookingStatus
   actorId   String?
   meta      Json?
+  /// The creator's note to the client, set on the DELIVERED event of a delivery round.
+  deliveryNote String?
   at        DateTime       @default(now())
 
   @@index([bookingId])
@@ -698,10 +793,63 @@ model Delivery {
   booking    Booking  @relation(fields: [bookingId], references: [id])
   fileUrl    String
   previewUrl String?
+  /// 1 = first delivery; 2 and 3 answer a change request.
+  round      Int      @default(1)
   createdAt  DateTime @default(now())
 
   @@index([bookingId])
   @@map("deliveries")
+}
+
+enum DeliveryExtensionStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  /// Not answered before the booking was delivered, refunded or given a new date.
+  CLOSED
+}
+
+enum DeliveryExtensionBy {
+  /// The creator asked before the due date; the client answers.
+  CREATOR
+  /// The client gave more time after the due date; needs no answer.
+  CLIENT
+}
+
+/// A change of the delivery due date: asked by the creator, or given by the client once the date passed.
+model DeliveryExtension {
+  id            String                  @id @default(uuid())
+  bookingId     String
+  booking       Booking                 @relation(fields: [bookingId], references: [id])
+  by            DeliveryExtensionBy
+  requestedById String
+  previousDueAt DateTime
+  newDueAt      DateTime
+  reason        String?
+  status        DeliveryExtensionStatus @default(PENDING)
+  createdAt     DateTime                @default(now())
+  answeredAt    DateTime?
+
+  @@index([bookingId])
+  @@map("delivery_extensions")
+}
+
+/// One "ask for a change" round on a delivered booking.
+model ChangeRequest {
+  id            String       @id @default(uuid())
+  bookingId     String
+  booking       Booking      @relation(fields: [bookingId], references: [id])
+  /// 1 or 2. Unique per booking, so two requests at once cannot both count.
+  round         Int
+  reason        ChangeReason
+  details       String
+  requestedById String
+  createdAt     DateTime     @default(now())
+  /// When the creator delivered the new version.
+  answeredAt    DateTime?
+
+  @@unique([bookingId, round])
+  @@map("change_requests")
 }
 
 /// A new start time proposed by one side of a booking; the other side accepts or declines.

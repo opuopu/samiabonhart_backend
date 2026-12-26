@@ -4,9 +4,10 @@ import { tell } from '../lib/tell';
 import { onceForEvent } from '../lib/webhookEvent';
 import { prisma } from '../lib/prisma';
 import { LEDGER_STATUS } from '../modules/Booking/booking.constant';
+import { AWAITING_DELIVERY } from '../modules/Booking/booking.delivery';
 import { rule } from '../modules/Booking/booking.rules';
 import { ACCEPT_CLAIM_STALE_MS } from '../modules/Booking/booking.constant';
-import { closeSiblings, expireBooking, recoverClaim, releaseBooking, retryVoid } from '../modules/Booking/booking.service';
+import { closeSiblings, expireBooking, recoverClaim, refundUndelivered, releaseBooking, retryVoid } from '../modules/Booking/booking.service';
 import { getPaymentProvider } from '../modules/Payment/payment.provider';
 import { seatTransferInfo } from '../modules/SeatPayment/seatPayment.service';
 
@@ -83,7 +84,10 @@ export async function runVoidRetries(now = new Date()): Promise<number> {
   return done;
 }
 
-/** Delivered with no issue for AUTO_RELEASE_HOURS → RELEASED (BOOK-08). */
+/**
+ * No client action for AUTO_RELEASE_HOURS after the latest delivery → RELEASED (BOOK-08).
+ * A booking waiting for a new version (CHANGES_REQUESTED) is never released here.
+ */
 export async function runAutoRelease(now = new Date()): Promise<number> {
   const hours = await rule('AUTO_RELEASE_HOURS');
   const cutoff = new Date(now.getTime() - hours * 3_600_000);
@@ -95,7 +99,7 @@ export async function runAutoRelease(now = new Date()): Promise<number> {
   let done = 0;
   for (const { id } of due) {
     try {
-      await releaseBooking(id, null);
+      await releaseBooking(id, null, { deliveredBy: cutoff });
       done++;
     } catch (err) {
       logger.warn({ err, bookingId: id }, 'auto-release skipped');
@@ -115,26 +119,95 @@ export async function runAutoReleaseReminders(now = new Date()): Promise<number>
   const releaseCutoff = new Date(now.getTime() - releaseAfter * 3_600_000); // already due for release: no reminder
   const due = await prisma.booking.findMany({
     where: { status: 'DELIVERED', deliveredAt: { lte: from, gt: releaseCutoff } },
-    select: { id: true, clientId: true, deliveredAt: true },
+    select: { id: true, clientId: true, deliveredAt: true, changeRounds: true },
     take: BATCH,
   });
   let done = 0;
   for (const b of due) {
     try {
-      const out = await onceForEvent('job', `auto_release_reminder:${b.id}`, () =>
+      // Once per delivery: a new version after a change request gets its own reminder.
+      const key = b.changeRounds > 0 ? `auto_release_reminder:${b.id}:${b.changeRounds + 1}` : `auto_release_reminder:${b.id}`;
+      const out = await onceForEvent('job', key, () =>
         notify(
           b.clientId,
           'payment.auto_release_reminder',
           { bookingId: b.id, releasesAt: new Date((b.deliveredAt as Date).getTime() + releaseAfter * 3_600_000).toISOString() },
           {
             title: 'Payment releases soon',
-            body: 'Payment will release to your creator automatically soon. Approve it now, or report a problem before then.',
+            body: 'Payment will release to your creator automatically soon. Approve it now, or ask for a change or report a problem before then.',
           },
         ),
       );
       if (!out.duplicate) done++;
     } catch (err) {
       logger.warn({ err, bookingId: b.id }, 'auto-release reminder skipped');
+    }
+  }
+  return done;
+}
+
+const DAY = 86_400_000;
+
+/**
+ * Delivery due date reminders, once per due date (a new date after more time gets its own):
+ * the creator DELIVERY_DUE_REMINDER_HOURS before it, and both sides when it passes with nothing delivered.
+ */
+export async function runDeliveryReminders(now = new Date()): Promise<number> {
+  const [hours, graceDays] = await Promise.all([rule('DELIVERY_DUE_REMINDER_HOURS'), rule('DELIVERY_REFUND_GRACE_DAYS')]);
+  const soon = new Date(now.getTime() + hours * 3_600_000);
+  const due = await prisma.booking.findMany({
+    // Only dates that passed within the last day: older ones were told already, and the window stays small.
+    where: { status: { in: AWAITING_DELIVERY }, deliveryDueAt: { lte: soon, gt: new Date(now.getTime() - DAY) } },
+    select: { id: true, clientId: true, creatorId: true, deliveryDueAt: true },
+    take: BATCH * 10,
+  });
+  let done = 0;
+  for (const b of due) {
+    try {
+      const dueAt = b.deliveryDueAt as Date;
+      const overdue = dueAt.getTime() <= now.getTime();
+      const creator = await prisma.creatorProfile.findUnique({ where: { id: b.creatorId } });
+      if (!creator) continue;
+      const stamp = dueAt.getTime();
+      const p = { bookingId: b.id, deliveryDueAt: dueAt.toISOString() };
+      const out = await onceForEvent('job', `${overdue ? 'delivery_overdue' : 'delivery_due_reminder'}:${b.id}:${stamp}`, async () => {
+        if (!overdue) {
+          await notify(creator.userId, 'booking.delivery_due_soon', p, { title: 'Delivery due soon', body: 'Your delivery is due soon. Deliver in the booking, or ask your client for more time.' });
+          return;
+        }
+        const autoRefundAt = new Date(stamp + graceDays * DAY).toISOString();
+        await notify(b.clientId, 'booking.delivery_overdue', { ...p, autoRefundAt }, {
+          title: 'Your delivery is late',
+          body: 'Your creator has not delivered yet. You can get a full refund or give more time in the booking.',
+        });
+        await notify(creator.userId, 'booking.delivery_overdue', { ...p, autoRefundAt }, {
+          title: 'Your delivery is late',
+          body: 'The due date has passed. Deliver now: your client can get a full refund at any time.',
+        });
+      });
+      if (!out.duplicate) done++;
+    } catch (err) {
+      logger.warn({ err, bookingId: b.id }, 'delivery reminder skipped');
+    }
+  }
+  return done;
+}
+
+/** Nothing delivered and no client action for DELIVERY_REFUND_GRACE_DAYS after the due date → full refund. */
+export async function runNoDeliveryRefunds(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - (await rule('DELIVERY_REFUND_GRACE_DAYS')) * DAY);
+  const due = await prisma.booking.findMany({
+    where: { status: { in: AWAITING_DELIVERY }, deliveryDueAt: { lte: cutoff } },
+    select: { id: true },
+    take: BATCH,
+  });
+  let done = 0;
+  for (const { id } of due) {
+    try {
+      const out = await refundUndelivered(id, { auto: true, now });
+      if (!out.alreadyRefunded) done++;
+    } catch (err) {
+      logger.warn({ err, bookingId: id }, 'no-delivery refund skipped');
     }
   }
   return done;

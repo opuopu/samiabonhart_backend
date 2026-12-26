@@ -41,7 +41,7 @@ const readRefresh = (req: Request): string | undefined =>
 export const AuthControllers = {
   signUp: catchAsync(async (req, res) => {
     const data = await AuthServices.signUp(req.body);
-    ok(res, 'We sent a 6-digit code to your email.', data, httpStatus.CREATED);
+    ok(res, data.emailSent ? 'We sent a 6-digit code to your email.' : "We couldn't send the code. Tap Resend.", data, httpStatus.CREATED);
   }),
   verifyEmail: catchAsync(async (req, res) => {
     sendSession(req, res, await AuthServices.verifyEmail(req.body), 'Email verified.');
@@ -69,7 +69,31 @@ export const AuthControllers = {
   }),
   forgotPassword: catchAsync(async (req, res) => {
     await AuthServices.forgotPassword(req.body);
-    ok(res, 'If an account exists, we sent a reset code.');
+    ok(res, 'If an account exists, we sent a reset link.');
+  }),
+  resetPasswordWithToken: catchAsync(async (req, res) => {
+    await AuthServices.resetPasswordWithToken(req.body);
+    ok(res, 'Password changed. Please log in.');
+  }),
+  config: catchAsync(async (_req, res) => {
+    ok(res, 'Sign-in options.', AuthServices.authConfig());
+  }),
+  smsStart: catchAsync(async (req, res) => {
+    await AuthServices.smsLoginStart(req.body, req.ip);
+    ok(res, 'If this number can log in, we sent a 6-digit code.');
+  }),
+  smsVerify: catchAsync(async (req, res) => {
+    sendSession(req, res, await AuthServices.smsLoginVerify(req.body), 'Logged in.');
+  }),
+  phoneStart: catchAsync(async (req, res) => {
+    await AuthServices.phoneStart(req.user.id, req.body, req.ip);
+    ok(res, 'We sent a 6-digit code to this number.');
+  }),
+  phoneVerify: catchAsync(async (req, res) => {
+    ok(res, 'Mobile number saved.', await AuthServices.phoneVerify(req.user.id, req.body));
+  }),
+  removePhone: catchAsync(async (req, res) => {
+    ok(res, 'Mobile number removed.', await AuthServices.removePhone(req.user.id));
   }),
   resetPassword: catchAsync(async (req, res) => {
     await AuthServices.resetPassword(req.body);

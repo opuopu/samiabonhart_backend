@@ -67,6 +67,10 @@ export const BookingController = {
     await BookingService.openDispute(userId, req.params.id, req.body.reason, { asClientId: userId });
     ok(res, 'Problem reported, payment paused', null);
   }),
+  requestChange: catchAsync(async (req, res) => {
+    const data = await BookingService.requestChange(await currentUserId(req), req.params.id, req.body);
+    ok(res, 'Change requested, payment stays on hold', data);
+  }),
   accept: catchAsync(async (req, res) => {
     await BookingService.accept(await currentUserId(req), req.params.id, new Date(), { arrivalMinutes: req.body?.arrivalMinutes });
     ok(res, 'Booking accepted', null);
@@ -92,7 +96,6 @@ export const BookingController = {
     ok(res, 'Client no-show recorded, your payout is scheduled', data);
   }),
   deliver: catchAsync(async (req, res) => {
-    await BookingService.deliver(await currentUserId(req), req.params.id, req.body);
-    ok(res, 'Delivered', null);
+    ok(res, 'Delivered', await BookingService.deliver(await currentUserId(req), req.params.id, req.body));
   }),
 };

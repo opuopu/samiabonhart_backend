@@ -11,6 +11,8 @@ export default {
   sentry_dsn: process.env.SENTRY_DSN,
   database_url: process.env.DATABASE_URL,
   /** Public website base for links people share (BOOK-12). */
+  /** Where booking problem reports are copied to (client notes 2026-12-24). */
+  support_email: (process.env.SUPPORT_EMAIL || 'hello@getmakora.app').trim(),
   site_url: (process.env.SITE_URL || 'http://localhost:3000').replace(/\/+$/, ''),
   jwt_access_secret: process.env.JWT_ACCESS_SECRET,
   jwt_access_expires_in: process.env.JWT_ACCESS_EXPIRES_IN,

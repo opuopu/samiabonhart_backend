@@ -11,6 +11,7 @@ import { clearBusinessRuleCache } from '../src/lib/businessRules';
 import { BUSINESS_RULE_DEFAULTS } from '../src/lib/businessRuleKeys';
 import { AdminService } from '../src/modules/Admin/admin.service';
 import { CreatorProfileService } from '../src/modules/CreatorProfile/creatorProfile.service';
+import { CreatorProfileValidation } from '../src/modules/CreatorProfile/creatorProfile.validation';
 import { CreatorSetupService } from '../src/modules/CreatorSetup/creatorSetup.service';
 
 const USER = 'creator-user-1';
@@ -76,6 +77,30 @@ describe('setup checklist', () => {
     const c = await CreatorSetupService.getChecklist(USER);
     expect(c.items.find((i) => i.key === 'portfolio')).toEqual({ key: 'portfolio', done: true, count: 2, min: 2 });
     expect(c.done).toBe(true);
+  });
+});
+
+describe('setup steps (profile, specialties, gear, work, prices)', () => {
+  it('profile item is done with name and place only: skills and availability are not needed', async () => {
+    await seedCreator();
+    h.db.creatorProfile.rows[0].skills = [];
+    h.db.creatorProfile.rows[0].availability = {};
+    const c = await CreatorSetupService.getChecklist(USER);
+    expect(c.items.find((i) => i.key === 'profile')?.done).toBe(true);
+    expect(c.done).toBe(true);
+  });
+
+  it('submit works without skills', async () => {
+    await seedCreator();
+    h.db.creatorProfile.rows[0].skills = [];
+    await CreatorProfileService.submit(USER);
+    expect(h.db.creatorProfile.rows[0].status).toBe('PENDING');
+  });
+
+  it('level accepts STARTING, SOME, PRO or null and rejects anything else', () => {
+    const ok = (level: unknown) => CreatorProfileValidation.update.safeParse({ body: { level } }).success;
+    expect(['STARTING', 'SOME', 'PRO', null].every(ok)).toBe(true);
+    expect(ok('EXPERT')).toBe(false);
   });
 });
 

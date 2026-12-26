@@ -65,6 +65,22 @@ export function bucketWeeks(transfers: TTransfer[], ratings: TRating[], weeks: n
   return out;
 }
 
+export type TNextPayout = { date: string; amountCents: number } | null;
+
+/**
+ * Pure: the next payout from pending transfers. Date = the earliest scheduled day (a transfer with no
+ * date, or one already due, counts as today); amount = every pending transfer due by the end of that day (UTC).
+ */
+export function nextPayout(rows: { amountCents: number; scheduledFor: Date | null }[], now: Date): TNextPayout {
+  if (rows.length === 0) return null;
+  const due = (r: { scheduledFor: Date | null }) => Math.max(now.getTime(), r.scheduledFor?.getTime() ?? now.getTime());
+  const first = Math.min(...rows.map(due));
+  const d = new Date(first);
+  const endOfDay = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) + DAY;
+  const amountCents = rows.filter((r) => due(r) < endOfDay).reduce((n, r) => n + r.amountCents, 0);
+  return amountCents > 0 ? { date: d.toISOString(), amountCents } : null;
+}
+
 async function creatorOf(userId: string) {
   const creator = await prisma.creatorProfile.findUnique({ where: { userId } });
   if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'Create your creator profile first');
@@ -76,7 +92,7 @@ export async function getEarnings(userId: string, weeks: number, now = new Date(
   const creator = await creatorOf(userId);
   const n = Math.min(MAX_WEEKS, Math.max(1, Math.floor(weeks) || 8));
   const since = new Date(weekStart(now).getTime() - (n - 1) * 7 * DAY);
-  const [transfers, ratings, byStatus] = await Promise.all([
+  const [transfers, ratings, byStatus, upcoming] = await Promise.all([
     prisma.ledgerEntry.findMany({
       where: { userId, kind: 'TRANSFER', createdAt: { gte: since } },
       select: { bookingId: true, amountCents: true, status: true, idempotencyKey: true, createdAt: true },
@@ -86,6 +102,10 @@ export async function getEarnings(userId: string, weeks: number, now = new Date(
       select: { rating: true, createdAt: true },
     }),
     prisma.ledgerEntry.groupBy({ by: ['status'], where: { userId, kind: 'TRANSFER' }, _sum: { amountCents: true } }),
+    prisma.ledgerEntry.findMany({
+      where: { userId, kind: 'TRANSFER', status: { in: [LEDGER_STATUS.scheduled, LEDGER_STATUS.processing] } },
+      select: { amountCents: true, scheduledFor: true },
+    }),
   ]);
   const total = (pick: (s: string) => boolean) => byStatus.filter((g) => pick(g.status)).reduce((s, g) => s + (g._sum.amountCents ?? 0), 0);
   return {
@@ -99,6 +119,7 @@ export async function getEarnings(userId: string, weeks: number, now = new Date(
       ratingCount: creator.ratingCount,
     },
     payoutReady: creator.payoutReady,
+    nextPayout: nextPayout(upcoming, now),
   };
 }
 

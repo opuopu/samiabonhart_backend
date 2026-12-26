@@ -9,8 +9,12 @@ export const TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {
   // Video calls have no "on the way" step, so check-in may start straight from ACCEPTED.
   ACCEPTED: ['ON_THE_WAY', 'STARTED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR'],
   ON_THE_WAY: ['STARTED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR'],
-  STARTED: ['DELIVERED', 'DISPUTED'],
-  DELIVERED: ['RELEASED', 'DISPUTED'],
+  // REFUNDED from here is only the no-delivery refund (delivery overdue, nothing delivered).
+  STARTED: ['DELIVERED', 'DISPUTED', 'REFUNDED'],
+  DELIVERED: ['RELEASED', 'DISPUTED', 'CHANGES_REQUESTED'],
+  // The client asked for a change: the creator delivers again, or a problem is reported. No release from here.
+  // REFUNDED from here too: the new version did not come by the due date.
+  CHANGES_REQUESTED: ['DELIVERED', 'DISPUTED', 'REFUNDED'],
   DISPUTED: ['RELEASED', 'REFUNDED'],
   RELEASED: [],
   DECLINED: [],
@@ -40,8 +44,15 @@ export const BOOKING_RULE_DEFAULTS = {
   CANCEL_FREE_WINDOW_HOURS: 48,
   CANCEL_LATE_REFUND_RATE: 0.5,
   CANCEL_CREDIT_SERVICE_RATE: 0.1,
-  AUTO_RELEASE_HOURS: 48,
+  AUTO_RELEASE_HOURS: 72,
+  CHANGE_ROUNDS_MAX: 2,
   AUTO_RELEASE_REMINDER_HOURS: 24,
+  DELIVERY_DUE_DAYS: 7,
+  DELIVERY_REFUND_GRACE_DAYS: 7,
+  DELIVERY_EXTENSION_MAX: 2,
+  DELIVERY_EXTENSION_MAX_DAYS: 7,
+  DELIVERY_MORE_TIME_MAX: 2,
+  DELIVERY_DUE_REMINDER_HOURS: 24,
   PAYOUT_DELAY_HOURS: 24,
   CHECKIN_MAX_ATTEMPTS: 3,
   NO_SHOW_GRACE_MINUTES: 30,

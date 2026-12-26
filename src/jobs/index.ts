@@ -10,7 +10,7 @@ import { runPlusTrialReminders } from './plusTrialJobs';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff } from '../modules/CreatorProfile/availableNow';
 import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
-import { runAcceptRecovery, runAutoRelease, runAutoReleaseReminders, runExpiry, runPayouts, runTakenCleanup, runVoidRetries } from './bookingJobs';
+import { runAcceptRecovery, runAutoRelease, runAutoReleaseReminders, runDeliveryReminders, runExpiry, runNoDeliveryRefunds, runPayouts, runTakenCleanup, runVoidRetries } from './bookingJobs';
 
 type TJob = { name: string; run: () => Promise<number>; everyMs?: number };
 
@@ -27,6 +27,8 @@ const JOBS: TJob[] = [
   { name: 'booking-expiry', run: () => runExpiry() },
   { name: 'booking-auto-release-reminder', run: () => runAutoReleaseReminders() },
   { name: 'booking-auto-release', run: () => runAutoRelease() },
+  { name: 'booking-delivery-reminder', everyMs: 5 * 60 * 1000, run: () => runDeliveryReminders() },
+  { name: 'booking-no-delivery-refund', everyMs: 5 * 60 * 1000, run: () => runNoDeliveryRefunds() },
   { name: 'call-reminder', run: () => runCallReminders() },
   { name: 'seat-hold-expiry', run: () => expireSeatHolds() },
   { name: 'seat-settlement', everyMs: 15 * 60 * 1000, run: () => settleSeats() },

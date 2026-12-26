@@ -5,7 +5,7 @@ import sendResponse from '../../utils/sendResponse';
 import { pageMeta, parsePage } from '../../lib/pagination';
 import { currentUserId } from '../Booking/booking.controller';
 import { getEarnings, getPayouts } from './payment.earnings';
-import { listSavedCards, removeSavedCard } from './payment.customer';
+import { getDefaultCard, listSavedCards, removeSavedCard } from './payment.customer';
 import { getReceipt, listReceipts } from './payment.receipts';
 import * as PaymentService from './payment.service';
 import { startTipPayment } from './payment.tips';
@@ -44,6 +44,10 @@ export const PaymentController = {
   methods: catchAsync(async (req, res) => {
     const data = await listSavedCards(await currentUserId(req));
     sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Saved cards', data });
+  }),
+  defaultMethod: catchAsync(async (req, res) => {
+    const data = await getDefaultCard(await currentUserId(req));
+    sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Default card', data });
   }),
   removeMethod: catchAsync(async (req, res) => {
     const data = await removeSavedCard(await currentUserId(req), req.params.id);

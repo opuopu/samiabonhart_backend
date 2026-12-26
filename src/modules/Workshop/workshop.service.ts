@@ -8,6 +8,8 @@ import {
   assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, refundEvent, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
 import { TAKEN_STATUSES, workshopCancelled } from '../SeatPayment/seatPayment.store';
+import { MILES_TO_METERS } from '../Discovery/discovery.constant';
+import { haversineMi, roundMi } from '../Discovery/discovery.service';
 
 // COMM-02: workshops with seats and payment. Same card, fee and refund pattern as paid meetups.
 
@@ -31,14 +33,34 @@ const takenSeats = (db: Tx | typeof prisma, workshopId: string) =>
 
 const notFound = () => new AppError(httpStatus.NOT_FOUND, 'Workshop not found');
 
-export async function listWorkshops(now = new Date()) {
-  const rows = await prisma.workshop.findMany({
-    where: { startsAt: { gt: now }, cancelledAt: null },
-    orderBy: { startsAt: 'asc' },
-    take: 100,
-    select: { ...SELECT, _count: { select: { enrolments: { where: { paymentStatus: { in: TAKEN_STATUSES } } } } } },
+/** "Near you": workshops whose host lives within this many miles of the viewer's saved area. */
+export const WORKSHOP_NEAR_MI = 25;
+
+/**
+ * Upcoming workshops. With `near`, only those whose host is within WORKSHOP_NEAR_MI of the viewer's
+ * saved area (all of them while the viewer has no area). Each gets whole-mile `distanceMi` or null;
+ * the host's point itself never leaves the server, and a host who hides their area gets no distance.
+ */
+export async function listWorkshops(viewerId?: string, opts: { near?: boolean } = {}, now = new Date()) {
+  const [me, rows] = await Promise.all([
+    viewerId ? prisma.user.findUnique({ where: { id: viewerId }, select: { lat: true, lng: true } }) : null,
+    prisma.workshop.findMany({
+      where: { startsAt: { gt: now }, cancelledAt: null },
+      orderBy: { startsAt: 'asc' },
+      take: 100,
+      select: {
+        ...SELECT,
+        host: { select: { ...SELECT.host.select, lat: true, lng: true, mapVisibility: true } },
+        _count: { select: { enrolments: { where: { paymentStatus: { in: TAKEN_STATUSES } } } } },
+      },
+    }),
+  ]);
+  const out = rows.map(({ _count, host: { lat, lng, mapVisibility, ...host }, ...w }) => {
+    const miles = me?.lat == null || me.lng == null || lat == null || lng == null ? null : haversineMi(me.lat, me.lng, lat, lng);
+    return { w: { ...view({ ...w, host }, _count.enrolments), distanceMi: miles == null || mapVisibility !== 'EVERYONE' ? null : roundMi(miles * MILES_TO_METERS) }, miles };
   });
-  return rows.map(({ _count, ...w }) => view(w, _count.enrolments));
+  const hasArea = me?.lat != null && me.lng != null;
+  return out.filter(({ miles }) => !opts.near || !hasArea || (miles != null && miles <= WORKSHOP_NEAR_MI)).map(({ w }) => w);
 }
 
 /** Detail with seats left and the viewer's own enrolment (if any). */

@@ -1,4 +1,5 @@
 import httpStatus from 'http-status';
+import type { GearCamera } from '../../../generated/prisma/client';
 import AppError, { codedError } from '../../errors/AppError';
 import { canReapplyAt } from '../CreatorAccess/creatorAccess.service';
 import { REAPPLY_TOO_SOON } from '../CreatorAccess/creatorAccess.constant';
@@ -6,7 +7,7 @@ import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlo
 import { isPlus } from '../../lib/plus';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { prisma } from '../../lib/prisma';
-import { FREE_PROFILE_STYLES } from './creatorProfile.constant';
+import { FREE_PROFILE_STYLES, needsGear } from './creatorProfile.constant';
 import { recordViolation } from '../Strike/violation.service';
 import { assertCreatorReady } from '../CreatorSetup/creatorSetup.readiness';
 import { GENRE_LINKS_SELECT, assertActiveGenres, replaceCreatorGenres, tagsOf } from '../Genre/genre.links';
@@ -17,6 +18,9 @@ type TUpdate = {
   city?: string;
   skills?: string[];
   languages?: string[];
+  level?: string | null;
+  gearCamera?: GearCamera;
+  gearModel?: string;
   gear?: string[];
   travelRadiusMi?: number;
   availability?: Record<string, unknown>;
@@ -38,7 +42,7 @@ const getOwnView = async (userId: string) => {
   const creator = await prisma.creatorProfile.findUnique({ where: { userId }, include: { genres: GENRE_LINKS_SELECT } });
   if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'You do not have a creator profile yet');
   const { genres, ...rest } = creator;
-  return { ...rest, genres: tagsOf(genres) };
+  return { ...rest, genres: tagsOf(genres), needsGear: needsGear(rest) };
 };
 
 /** R8: no contact details in bios, names or specialties. */
@@ -48,7 +52,7 @@ const checkText = async (userId: string, input: TUpdate) => {
     bio: input.bio,
     city: input.city,
     skills: input.skills?.join(' '),
-    gear: input.gear?.join(' '),
+    gearModel: input.gearModel,
   });
   if (bad) {
     await recordViolation(userId, bad === 'displayName' ? 'NAME' : 'BIO', bad);
@@ -94,7 +98,7 @@ const create = async (userId: string, input: TUpdate & { displayName: string }) 
     include: { genres: GENRE_LINKS_SELECT },
   });
   const { genres, ...rest } = created;
-  return { ...rest, genres: tagsOf(genres) };
+  return { ...rest, genres: tagsOf(genres), needsGear: needsGear(rest) };
 };
 
 const update = async (userId: string, input: TUpdate) => {
@@ -120,7 +124,7 @@ const update = async (userId: string, input: TUpdate) => {
       })
     : await prisma.creatorProfile.update(args);
   const { genres, ...rest } = updated;
-  return { ...rest, genres: tagsOf(genres) };
+  return { ...rest, genres: tagsOf(genres), needsGear: needsGear(rest) };
 };
 
 /** "Available now" switch. On: ends by itself after AVAILABLE_NOW_MAX_MIN, and the old off reason is cleared (ADR-0019). */

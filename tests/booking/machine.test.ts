@@ -18,8 +18,13 @@ const ALLOWED = new Set([
   'ON_THE_WAY>CANCELLED_BY_CREATOR',
   'STARTED>DELIVERED',
   'STARTED>DISPUTED',
+  'STARTED>REFUNDED', // no-delivery refund only
   'DELIVERED>RELEASED',
   'DELIVERED>DISPUTED',
+  'DELIVERED>CHANGES_REQUESTED',
+  'CHANGES_REQUESTED>DELIVERED',
+  'CHANGES_REQUESTED>DISPUTED',
+  'CHANGES_REQUESTED>REFUNDED', // no new version by the due date
   'DISPUTED>RELEASED',
   'DISPUTED>REFUNDED',
 ]);
@@ -27,8 +32,8 @@ const ALLOWED = new Set([
 const STATUSES = Object.keys(TRANSITIONS) as (keyof typeof TRANSITIONS)[];
 
 describe('booking status machine', () => {
-  it('covers all 13 statuses', () => {
-    expect(STATUSES).toHaveLength(13);
+  it('covers all 14 statuses', () => {
+    expect(STATUSES).toHaveLength(14);
   });
 
   for (const from of STATUSES) {

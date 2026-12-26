@@ -11,6 +11,7 @@ type Row = {
   displayName: string;
   handle: string;
   avatarUrl: string | null;
+  blueCheck: boolean;
   skills: string[];
   city: string | null;
   distanceM: number | null;
@@ -26,7 +27,7 @@ export async function remoteCreators(viewerId: string, q: RemoteQuery) {
   const plus = await isPlus(viewerId);
   const asked = q.format ? Prisma.sql`o."format" = ${q.format}::"OfferFormat"` : Prisma.sql`TRUE`;
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
-    SELECT u."id", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl", cp."skills", cp."city",
+    SELECT u."id", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl", u."blueCheck", cp."skills", cp."city",
       ST_Distance(u."location", (SELECT v."location" FROM "users" v WHERE v."id" = ${viewerId})) AS "distanceM",
       CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
       r."formats", r."fromPriceCents",
@@ -48,6 +49,7 @@ export async function remoteCreators(viewerId: string, q: RemoteQuery) {
       displayName: r.displayName,
       handle: r.handle,
       avatarUrl: r.avatarUrl && !hidden.has(r.avatarUrl) ? r.avatarUrl : null,
+      verified: r.blueCheck === true,
       headline: r.skills?.slice(0, 3).join(', ') || null,
       city: r.city,
       distanceMi: r.distanceM == null ? null : roundMi(r.distanceM),

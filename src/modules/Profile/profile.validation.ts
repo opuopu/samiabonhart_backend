@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { notificationPrefsSchema } from '../../lib/notificationPrefs';
+import { SUPPORTED_LANGUAGES } from './profile.constant';
 
 const updateMe = z.object({
   body: z
     .object({
       displayName: z.string().trim().min(1).max(60),
       avatarUrl: z.string().url().max(500).nullable(),
+      coverUrl: z.string().url().max(500).nullable(),
       bio: z.string().trim().max(500),
       interests: z.array(z.string().trim().min(1).max(40)).max(20),
       // 0 to 20 active genres (ADR-0022). Active is checked in the service: 400 INVALID_GENRES.
@@ -28,7 +30,15 @@ const addInspiration = z.object({
 
 const settings = z.object({
   body: z
-    .object({ privateBrowsing: z.boolean().optional(), publicProfile: z.boolean().optional(), notificationPrefs: notificationPrefsSchema.optional() })
+    .object({
+      privateBrowsing: z.boolean().optional(),
+      publicProfile: z.boolean().optional(),
+      notificationPrefs: notificationPrefsSchema.optional(),
+      mapVisibility: z.enum(['EVERYONE', 'BOOKED', 'NOBODY']).optional(),
+      distanceUnit: z.enum(['MI', 'KM']).optional(),
+      /** Only English is offered for now. */
+      language: z.enum(SUPPORTED_LANGUAGES).optional(),
+    })
     .strict(),
 });
 

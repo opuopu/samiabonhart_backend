@@ -4,7 +4,9 @@ import { respond } from '../../utils/respond';
 import { auditCancel } from '../Admin/admin.audit';
 import { WorkshopService as S } from './workshop.service';
 
-const list = catchAsync(async (_req, res) => respond(res, await S.listWorkshops(), 'Workshops'));
+const list = catchAsync(async (req, res) =>
+  respond(res, await S.listWorkshops(req.user.id, { near: req.query.near === '1' || req.query.near === 'true' }), 'Workshops'),
+);
 const get = catchAsync(async (req, res) => respond(res, await S.getWorkshop(req.user.id, req.params.id), 'Workshop'));
 const mine = catchAsync(async (req, res) => respond(res, await S.myEnrolments(req.user.id), 'My enrolments'));
 const hosting = catchAsync(async (req, res) => respond(res, await S.hostedWorkshops(req.user.id), 'Workshops you host'));

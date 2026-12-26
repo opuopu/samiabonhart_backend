@@ -60,6 +60,29 @@ export async function listSavedCards(userId: string): Promise<SavedCard[]> {
   return cards.map(({ id, brand, last4, expMonth, expYear }) => ({ id, brand, last4, expMonth, expYear }));
 }
 
+/** Card brand and last 4 change rarely; a short cache keeps Review and pay and You from calling Stripe on every view. */
+const DEFAULT_CARD_TTL_MS = 60_000;
+const defaultCardCache = new Map<string, { at: number; card: SavedCard | null }>();
+export const clearDefaultCardCache = (userId?: string) => (userId ? defaultCardCache.delete(userId) : defaultCardCache.clear());
+
+/**
+ * GET /payments/methods/default: the signed-in user's default card (Stripe's default, else the newest),
+ * safe fields only. Null when the user has no customer or no card. Read-only: nothing is changed in Stripe.
+ */
+export async function getDefaultCard(userId: string, now = Date.now()): Promise<SavedCard | null> {
+  const hit = defaultCardCache.get(userId);
+  if (hit && now - hit.at < DEFAULT_CARD_TTL_MS) return hit.card;
+  const customerId = await storedCustomer(userId);
+  if (!customerId) return null;
+  if (!isPaymentConfigured()) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
+  const provider = getPaymentProvider();
+  const [cards, defaultId] = await Promise.all([provider.listCards(customerId), provider.defaultCardId?.(customerId) ?? null]);
+  const pick = cards.find((c) => c.id === defaultId) ?? cards[0];
+  const card = pick ? { id: pick.id, brand: pick.brand, last4: pick.last4, expMonth: pick.expMonth, expYear: pick.expYear } : null;
+  defaultCardCache.set(userId, { at: now, card });
+  return card;
+}
+
 /** DELETE /payments/methods/:id. 404 unless the card belongs to this user's customer. */
 export async function removeSavedCard(userId: string, paymentMethodId: string) {
   // Stripe ids only (pm_...); anything else is never sent on to Stripe.
@@ -69,6 +92,7 @@ export async function removeSavedCard(userId: string, paymentMethodId: string) {
   if (!isPaymentConfigured()) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
   const removed = await getPaymentProvider().detachCard(customerId, paymentMethodId);
   if (!removed) throw cardNotFound();
+  clearDefaultCardCache(userId);
   return { removed: true };
 }
 

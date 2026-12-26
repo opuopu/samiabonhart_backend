@@ -44,7 +44,7 @@ describe('public creator', () => {
   it('returns only the allowed fields', async () => {
     db.user.findFirst.mockResolvedValue(row);
     const res = await PublicService.getCreator('mia');
-    expect(Object.keys(res).sort()).toEqual(['bio', 'city', 'handle', 'name', 'photo', 'rating', 'sessionCount', 'tags']);
+    expect(Object.keys(res).sort()).toEqual(['bio', 'city', 'gear', 'gearCamera', 'gearModel', 'handle', 'name', 'photo', 'rating', 'sessionCount', 'tags']);
     expect(res.rating).toBe(4.8);
     expect(res.sessionCount).toBe(12);
     expect(JSON.stringify(res)).not.toContain('mia@example.com');

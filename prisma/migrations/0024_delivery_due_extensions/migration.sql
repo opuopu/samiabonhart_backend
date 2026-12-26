@@ -55,3 +55,9 @@ WHERE o."id" = b."offerId"
   AND b."deliveredAt" IS NULL
   AND b."format" = 'IN_PERSON'
   AND o."mode" IS DISTINCT FROM 'TEACH';
+
+-- Bookings waiting for a new version after a change request get the full time from today too.
+UPDATE "bookings"
+SET "deliveryDueAt" = CURRENT_TIMESTAMP + INTERVAL '7 days'
+WHERE "status" = 'CHANGES_REQUESTED'
+  AND "deliveryDueAt" IS NULL;

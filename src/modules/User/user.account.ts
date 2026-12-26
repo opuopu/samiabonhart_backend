@@ -89,6 +89,10 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
         privateBrowsing: false,
         publicProfile: false,
         stripeCustomerId: null,
+        phone: null,
+        phoneVerifiedAt: null,
+        marketingOptIn: false,
+        marketingOptInAt: null,
         deletedAt: now,
       },
     });

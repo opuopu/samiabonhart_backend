@@ -86,6 +86,11 @@ vi.mock('../../lib/prisma', () => {
         return { count: rows.length };
       },
     },
+    // Reset links are covered in auth.resetSms.test.ts; here they only need to exist.
+    passwordResetToken: {
+      create: async ({ data }: Row) => data,
+      updateMany: async () => ({ count: 0 }),
+    },
     refreshToken: {
       create: async ({ data }: Row) => {
         const row = { revokedAt: null, createdAt: new Date(), ...data };
@@ -118,7 +123,8 @@ app.use(globalErrorHandler);
 
 const lastCode = (email: string) => {
   const mail = [...db.sent].reverse().find((m) => m.to === email);
-  return /(\d{6})/.exec(mail?.text ?? '')?.[1] as string;
+  // The reset email also carries a link, so the code is read from its own sentence.
+  return /code\D*(\d{6})\b/i.exec(mail?.text ?? '')?.[1] as string;
 };
 
 const signUpAndVerify = async (email = 'ana@example.com', password = 'secret123') => {

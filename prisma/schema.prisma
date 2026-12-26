@@ -376,6 +376,12 @@ model User {
   /// Set while an admin has suspended the account. No sign-in and no sessions until it is restored.
   suspendedAt         DateTime?
   suspendedReason     String?
+  /// Mobile number in E.164 form. Set only after it was proven with a text code (AUTH-2).
+  phone               String?                               @unique
+  phoneVerifiedAt     DateTime?
+  /// "Send me launch news" box on sign up. The time is kept as proof of consent.
+  marketingOptIn      Boolean                               @default(false)
+  marketingOptInAt    DateTime?
   signupSource        SignupSource                          @default(NONE)
   /// Creator whose referral code this client used. Set once (ADR-0021).
   referredByCreatorId String?
@@ -558,6 +564,37 @@ model AuthCode {
 
   @@index([email, purpose])
   @@map("auth_codes")
+}
+
+/// Password reset link token. Only the SHA-256 hash is stored. Single use, 30 minutes,
+/// and a newer request closes the older ones.
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+/// One request for a text code (LOGIN or VERIFY_PHONE). The code itself lives at Twilio Verify;
+/// this row carries the rate limits and the attempt count.
+model SmsChallenge {
+  id        String    @id @default(uuid())
+  phone     String
+  purpose   String
+  ip        String?
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([phone, createdAt])
+  @@index([ip, createdAt])
+  @@map("sms_challenges")
 }
 
 /// Refresh token rotation. id = JWT jti; a reused token revokes its whole family.

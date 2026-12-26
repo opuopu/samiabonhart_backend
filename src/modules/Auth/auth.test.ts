@@ -4,6 +4,7 @@ import express from 'express';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sendEmail } from '../../lib/email';
 
 vi.hoisted(() => {
   process.env.JWT_ACCESS_SECRET = 'test-access-secret';
@@ -172,6 +173,17 @@ describe('email codes', () => {
       await request(app).post('/api/v1/auth/verify-email').send({ email: 'c@example.com', code: bad }).expect(400);
     }
     await request(app).post('/api/v1/auth/verify-email').send({ email: 'c@example.com', code: good }).expect(429);
+  });
+
+  it('keeps the sign up when the code email fails, and lets Resend send it at once', async () => {
+    vi.mocked(sendEmail).mockRejectedValueOnce(new Error('Email send failed'));
+    const res = await request(app)
+      .post('/api/v1/auth/signup')
+      .send({ email: 'z@example.com', password: 'secret123' })
+      .expect(201);
+    expect(res.body.data.emailSent).toBe(false);
+    await request(app).post('/api/v1/auth/resend-code').send({ email: 'z@example.com' }).expect(200);
+    expect(db.sent[db.sent.length - 1]?.to).toBe('z@example.com');
   });
 
   it('blocks a resend inside the cooldown', async () => {

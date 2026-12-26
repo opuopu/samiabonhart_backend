@@ -114,7 +114,7 @@ const resetEmail = (link: string, code: string) => {
 };
 
 /** `resetUserId` is given for RESET_PASSWORD: the same email then also carries a reset link. */
-const issueCode = async (email: string, purpose: TCodePurpose, resetUserId?: string) => {
+const issueCode = async (email: string, purpose: TCodePurpose, resetUserId?: string): Promise<boolean> => {
   const latest = await prisma.authCode.findFirst({
     where: { email, purpose, usedAt: null },
     orderBy: { createdAt: 'desc' },
@@ -128,7 +128,7 @@ const issueCode = async (email: string, purpose: TCodePurpose, resetUserId?: str
     data: { usedAt: new Date() },
   });
   const code = generateCode();
-  await prisma.authCode.create({
+  const row = await prisma.authCode.create({
     data: {
       email,
       purpose,
@@ -136,17 +136,20 @@ const issueCode = async (email: string, purpose: TCodePurpose, resetUserId?: str
       expiresAt: new Date(Date.now() + CODE_TTL_MS),
     },
   });
-  if (purpose === CODE_PURPOSE.resetPassword && resetUserId) {
-    // A newer request closes the older links, like it closes the older codes above.
-    const link = resetLink(await createResetToken(resetUserId));
-    await sendEmail({ to: email, subject: CODE_SUBJECT[purpose], ...resetEmail(link, code) });
-    return;
+  // A newer request closes the older links, like it closes the older codes above.
+  const body =
+    purpose === CODE_PURPOSE.resetPassword && resetUserId
+      ? resetEmail(resetLink(await createResetToken(resetUserId)), code)
+      : { text: `Your code is ${code}. It expires in ${CODE_TTL_MS / 60000} minutes. If you did not ask for it, ignore this email.` };
+  let sent = false;
+  try {
+    sent = (await sendEmail({ to: email, subject: CODE_SUBJECT[purpose], ...body })) !== false;
+  } catch {
+    // sendEmail has already logged why.
   }
-  await sendEmail({
-    to: email,
-    subject: CODE_SUBJECT[purpose],
-    text: `Your code is ${code}. It expires in ${CODE_TTL_MS / 60000} minutes. If you did not ask for it, ignore this email.`,
-  });
+  // Nothing arrived, so this code must not hold back the next try with the resend wait.
+  if (!sent) await prisma.authCode.update({ where: { id: row.id }, data: { usedAt: new Date() } });
+  return sent;
 };
 
 /** Checks a code and marks it used. Wrong guesses count toward the limit. */
@@ -312,8 +315,9 @@ const signUp = async ({
       data: { email: normalized, passwordHash, handle: placeholderHandle(), ...news },
     });
   }
-  await issueCode(normalized, CODE_PURPOSE.verifyEmail);
-  return { email: normalized };
+  // The account is saved by now, so a failed email must not fail the sign up: the app offers Resend.
+  const emailSent = await issueCode(normalized, CODE_PURPOSE.verifyEmail);
+  return { email: normalized, emailSent };
 };
 
 const verifyEmail = async ({ email, code }: { email: string; code: string }) => {
@@ -334,7 +338,7 @@ const resendCode = async ({ email, purpose }: { email: string; purpose: TCodePur
   // Same answer either way so the endpoint does not reveal who has an account.
   if (!user || user.deletedAt) return;
   if (purpose === CODE_PURPOSE.verifyEmail && user.emailVerifiedAt) return;
-  await issueCode(normalized, purpose, user.id);
+  if (!(await issueCode(normalized, purpose, user.id))) throw new Error('Email send failed');
 };
 
 const login = async ({ email, password }: { email: string; password: string }) => {

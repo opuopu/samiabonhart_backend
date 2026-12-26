@@ -41,7 +41,7 @@ const readRefresh = (req: Request): string | undefined =>
 export const AuthControllers = {
   signUp: catchAsync(async (req, res) => {
     const data = await AuthServices.signUp(req.body);
-    ok(res, 'We sent a 6-digit code to your email.', data, httpStatus.CREATED);
+    ok(res, data.emailSent ? 'We sent a 6-digit code to your email.' : "We couldn't send the code. Tap Resend.", data, httpStatus.CREATED);
   }),
   verifyEmail: catchAsync(async (req, res) => {
     sendSession(req, res, await AuthServices.verifyEmail(req.body), 'Email verified.');

@@ -66,6 +66,8 @@ export interface PaymentProvider {
   /** Short-lived key the mobile payment sheet uses to read and save this customer's cards. */
   createEphemeralKey(customerId: string): Promise<{ secret: string }>;
   listCards(customerId: string): Promise<SavedCard[]>;
+  /** The customer's default card id (invoice settings), or null. Optional: without it the newest card counts. */
+  defaultCardId?(customerId: string): Promise<string | null>;
   /** Detaches only when the card belongs to this customer. False when it does not or does not exist. */
   detachCard(customerId: string, paymentMethodId: string): Promise<boolean>;
   deleteCustomer(customerId: string): Promise<void>;
@@ -249,6 +251,13 @@ export class StripeProvider implements PaymentProvider {
         expMonth: pm.card!.exp_month,
         expYear: pm.card!.exp_year,
       }));
+  }
+
+  async defaultCardId(customerId: string): Promise<string | null> {
+    const c = await this.stripe.customers.retrieve(customerId, {}, READ_REQUEST);
+    if ((c as Stripe.DeletedCustomer).deleted) return null;
+    const pm = (c as Stripe.Customer).invoice_settings?.default_payment_method ?? null;
+    return typeof pm === 'string' ? pm : (pm?.id ?? null);
   }
 
   async detachCard(customerId: string, paymentMethodId: string) {

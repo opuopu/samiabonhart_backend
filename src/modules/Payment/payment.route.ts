@@ -28,6 +28,8 @@ router.post('/tips', anyUser, idempotency, validateRequest(tipSchema), C.tip);
 router.post('/tips/confirm', anyUser, validateRequest(tipSchema), ...ConfirmPayment.tip);
 // T-060 saved cards (the payment sheet saves them; here the client lists and removes them).
 router.get('/methods', anyUser, C.methods);
+// Brand and last 4 of the default card, for Review and pay and the You screen.
+router.get('/methods/default', anyUser, C.defaultMethod);
 router.delete('/methods/:id', anyUser, C.removeMethod);
 // Stripe calls this. No auth: the Stripe-Signature header is checked against the raw body.
 router.post('/webhook', C.webhook);

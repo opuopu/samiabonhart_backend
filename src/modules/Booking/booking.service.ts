@@ -35,6 +35,7 @@ import { recordViolation } from '../Strike/violation.service';
 import { moderateUploads } from '../Moderation/moderation.service';
 import { DELIVERY_MAX_FILES } from '../Upload/upload.constant';
 import { isOwnMediaUrl } from '../Upload/upload.service';
+import { creatorDistances } from './booking.distance';
 
 type Tx = Prisma.TransactionClient;
 const HOUR = 3_600_000;
@@ -1441,6 +1442,7 @@ async function withCounterparts(rows: TBookingRow[], viewer: 'client' | 'creator
   const users = await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, handle: true, displayName: true, avatarUrl: true } });
   const userById = new Map(users.map((u) => [u.id, u]));
   const creatorById = new Map(creators.map((c) => [c.id, c]));
+  const miles = viewer === 'creator' && creators[0] ? await creatorDistances(creators[0].userId, rows) : new Map<string, number | null>();
   return rows.map((b) => {
     const c = creatorById.get(b.creatorId);
     const u = userById.get(viewer === 'client' ? (c?.userId ?? '') : b.clientId);
@@ -1453,6 +1455,7 @@ async function withCounterparts(rows: TBookingRow[], viewer: 'client' | 'creator
         handle: u?.handle ?? null,
         avatarUrl: u?.avatarUrl ?? null,
       },
+      ...(viewer === 'creator' ? { distanceMi: miles.get(b.id) ?? null } : {}),
     };
   });
 }

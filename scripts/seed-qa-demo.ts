@@ -280,6 +280,7 @@ async function seedBookings(clientId: string, creator: { id: string; userId: str
         await tx.bookingEvent.create({
           data: {
             bookingId: b.id, from, to, actorId, at: new Date(t),
+            ...(to === 'DELIVERED' ? { meta: { round: 1 } } : {}),
             deliveryNote: to === 'DELIVERED' ? 'Here are your edits. Two picks attached, the reel follows the same grade. Enjoy!' : null,
           },
         });

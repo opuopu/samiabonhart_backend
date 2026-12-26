@@ -72,6 +72,9 @@ const createPresignedUpload = async (
   if (input.purpose === 'avatar' && type.kind !== 'image') {
     throw new AppError(httpStatus.BAD_REQUEST, 'Avatar must be an image');
   }
+  if (input.purpose === 'cover' && type.kind !== 'image') {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Cover must be an image');
+  }
   const max = input.purpose === 'avatar' ? AVATAR_MAX_BYTES : MAX_SIZE_BYTES[type.kind];
   if (!Number.isInteger(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > max) {
     throw new AppError(httpStatus.BAD_REQUEST, `File is too large (max ${Math.floor(max / 1024 / 1024)} MB)`);

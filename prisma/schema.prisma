@@ -347,6 +347,8 @@ model User {
   handleSetAt         DateTime?
   displayName         String?
   avatarUrl           String?
+  /// Cover photo on the client's profile (uploaded with purpose "cover").
+  coverUrl            String?
   bio                 String                                @default("")
   role                UserRole                              @default(CLIENT)
   interests           String[]

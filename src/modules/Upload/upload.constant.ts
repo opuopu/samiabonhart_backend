@@ -1,6 +1,6 @@
 const MB = 1024 * 1024;
 
-export const UPLOAD_PURPOSE = ['avatar', 'portfolio', 'delivery', 'inspiration'] as const;
+export const UPLOAD_PURPOSE = ['avatar', 'cover', 'portfolio', 'delivery', 'inspiration'] as const;
 export type TUploadPurpose = (typeof UPLOAD_PURPOSE)[number];
 
 /** Allowed content types and the file extension used in the object key. */

@@ -7,6 +7,7 @@ const updateMe = z.object({
     .object({
       displayName: z.string().trim().min(1).max(60),
       avatarUrl: z.string().url().max(500).nullable(),
+      coverUrl: z.string().url().max(500).nullable(),
       bio: z.string().trim().max(500),
       interests: z.array(z.string().trim().min(1).max(40)).max(20),
       // 0 to 20 active genres (ADR-0022). Active is checked in the service: 400 INVALID_GENRES.

@@ -21,6 +21,7 @@ type TUpdateMe = {
   displayName?: string;
   bio?: string;
   avatarUrl?: string | null;
+  coverUrl?: string | null;
   interests?: string[];
   genreIds?: string[];
   placeName?: string;
@@ -67,6 +68,9 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
   if (input.avatarUrl && !isOwnMediaUrl(userId, input.avatarUrl)) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Avatar must be uploaded through Makora first');
   }
+  if (input.coverUrl && !isOwnMediaUrl(userId, input.coverUrl, 'cover')) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'Cover must be uploaded through Makora first');
+  }
   const bad = firstBlockedField({
     displayName: input.displayName,
     bio: input.bio,
@@ -96,6 +100,7 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
   const { genres, ...user } = saved;
   const updated = { ...user, genres: tagsOf(genres) };
   if (input.avatarUrl) moderateUploads(userId, [input.avatarUrl], 'avatar');
+  if (input.coverUrl) moderateUploads(userId, [input.coverUrl], 'avatar');
   if (data.lat !== undefined) {
     // Discovery searches the geography column, so keep it in step with the rounded lat/lng.
     await prisma.$executeRaw`UPDATE "users" SET "location" = ST_SetSRID(ST_MakePoint(${data.lng as number}, ${data.lat as number}), 4326)::geography WHERE "id" = ${userId}`;
@@ -141,7 +146,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
   const user = await prisma.user.findUnique({
     where: { handle: handle.toLowerCase() },
     select: {
-      id: true, handle: true, displayName: true, avatarUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true, suspendedAt: true,
+      id: true, handle: true, displayName: true, avatarUrl: true, coverUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true, suspendedAt: true,
       mapVisibility: true,
       creator: {
         select: {

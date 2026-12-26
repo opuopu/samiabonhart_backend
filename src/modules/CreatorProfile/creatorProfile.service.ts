@@ -18,6 +18,7 @@ type TUpdate = {
   city?: string;
   skills?: string[];
   languages?: string[];
+  level?: string | null;
   gearCamera?: GearCamera;
   gearModel?: string;
   gear?: string[];

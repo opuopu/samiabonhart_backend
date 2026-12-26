@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { GearCamera } from '../../../generated/prisma/client';
-import { GEAR_EXTRAS, PROFILE_STYLES } from './creatorProfile.constant';
+import { CREATOR_LEVELS, GEAR_EXTRAS, PROFILE_STYLES } from './creatorProfile.constant';
 
 export const WEEK_DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 
@@ -44,6 +44,8 @@ const fields = {
   city: z.string().trim().max(80),
   skills: z.array(z.string().trim().min(1).max(40)).max(15),
   languages: z.array(z.string().trim().min(1).max(40)).max(10),
+  // "What do you make?" level (setup step 2).
+  level: z.enum(CREATOR_LEVELS).nullable(),
   gearCamera: z.nativeEnum(GearCamera),
   gearModel: z.string().trim().min(1).max(80),
   gear: z.array(z.enum(GEAR_EXTRAS)).max(20).transform((a) => [...new Set(a)]),

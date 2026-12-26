@@ -13,16 +13,15 @@ const getChecklist = async (userId: string) => {
     prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true, blueCheck: true, avatarUrl: true, lat: true, lng: true } }),
     prisma.creatorProfile.findUnique({
       where: { userId },
-      select: { displayName: true, skills: true, city: true, bio: true, payoutReady: true, status: true, gearCamera: true, _count: { select: { portfolio: true } } },
+      select: { displayName: true, city: true, bio: true, payoutReady: true, status: true, gearCamera: true, _count: { select: { portfolio: true } } },
     }),
     portfolioMin(),
     activeGenreCountForUser(userId),
   ]);
 
+  // Setup step 1 (name and city). Skills and availability are edited later, so they are not needed here.
   // The place needs coordinates, not only a city name: search works on the saved point.
-  const profileDone = Boolean(
-    profile && profile.displayName.trim() && profile.skills.length > 0 && profile.city && user?.lat != null && user?.lng != null,
-  );
+  const profileDone = Boolean(profile && profile.displayName.trim() && profile.city && user?.lat != null && user?.lng != null);
   const r = readinessOf(
     {
       avatarUrl: user?.avatarUrl,

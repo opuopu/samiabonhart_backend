@@ -4,6 +4,8 @@ export const PROFILE_STYLES = ['classic', 'sand', 'dusk', 'sage', 'ink', 'rose']
 
 /** Extras a creator can list next to the main camera. */
 export const GEAR_EXTRAS = ['TRIPOD', 'GIMBAL', 'LIGHTS', 'MICROPHONE', 'DRONE', 'EDITING_SOFTWARE'] as const;
+/** Creator level picked in setup ("What do you make?"). */
+export const CREATOR_LEVELS = ['STARTING', 'SOME', 'PRO'] as const;
 
 /** A live creator with no main camera yet: the app asks them to add their gear. */
 export const needsGear = (c: { status?: string | null; gearCamera?: string | null } | null | undefined): boolean =>

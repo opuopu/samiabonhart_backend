@@ -8,7 +8,7 @@ import { tell } from '../../lib/tell';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import { currentUserId } from './booking.controller';
-import { deliveryInfo, isOverdue } from './booking.delivery';
+import { awaitsDelivery, deliveryInfo, isOverdue } from './booking.delivery';
 import { rule } from './booking.rules';
 import { refundUndelivered } from './booking.service';
 import { SYSTEM_TEXT, systemNote } from './booking.system';
@@ -48,7 +48,7 @@ export async function requestExtension(creatorUserId: string, bookingId: string,
   if (checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   const { b, clientId } = await loadParty(bookingId, creatorUserId, 'creator');
   const due = b.deliveryDueAt;
-  if (b.status !== 'STARTED' || !due) throw new AppError(httpStatus.CONFLICT, 'You can ask for more time only while a delivery is due');
+  if (!awaitsDelivery(b) || !due) throw new AppError(httpStatus.CONFLICT, 'You can ask for more time only while a delivery is due');
   if (isOverdue(b, now)) throw codedError(httpStatus.CONFLICT, 'The due date has passed. Deliver now, or the client can give you more time.', 'DELIVERY_OVERDUE');
   if (b.pendingExtensionId) throw codedError(httpStatus.CONFLICT, 'Your client has not answered your last request yet', 'EXTENSION_PENDING');
   const [max, maxDays] = await Promise.all([rule('DELIVERY_EXTENSION_MAX'), rule('DELIVERY_EXTENSION_MAX_DAYS')]);
@@ -61,7 +61,7 @@ export async function requestExtension(creatorUserId: string, bookingId: string,
   const id = randomUUID();
   await prisma.$transaction(async (tx) => {
     const res = await tx.booking.updateMany({
-      where: { id: bookingId, status: 'STARTED', deliveryDueAt: due, extensionRequests: used, pendingExtensionId: null },
+      where: { id: bookingId, status: b.status, deliveryDueAt: due, extensionRequests: used, pendingExtensionId: null },
       data: { extensionRequests: used + 1, pendingExtensionId: id },
     });
     if (res.count !== 1) throw new AppError(httpStatus.CONFLICT, CHANGED);
@@ -80,7 +80,7 @@ export async function answerExtension(clientId: string, bookingId: string, exten
   const { b, creatorUserId } = await loadParty(bookingId, clientId, 'client');
   const ext = await prisma.deliveryExtension.findUnique({ where: { id: extensionId } });
   if (!ext || ext.bookingId !== bookingId) throw new AppError(httpStatus.NOT_FOUND, 'Request not found');
-  if (ext.status !== 'PENDING' || b.pendingExtensionId !== extensionId || b.status !== 'STARTED') {
+  if (ext.status !== 'PENDING' || b.pendingExtensionId !== extensionId || !awaitsDelivery(b)) {
     throw codedError(httpStatus.CONFLICT, 'This request is no longer open', 'EXTENSION_CLOSED');
   }
   if (accept && ext.newDueAt.getTime() <= now.getTime()) {
@@ -88,7 +88,7 @@ export async function answerExtension(clientId: string, bookingId: string, exten
   }
   await prisma.$transaction(async (tx) => {
     const res = await tx.booking.updateMany({
-      where: { id: bookingId, status: 'STARTED', pendingExtensionId: extensionId },
+      where: { id: bookingId, status: b.status, pendingExtensionId: extensionId },
       data: { pendingExtensionId: null, ...(accept ? { deliveryDueAt: ext.newDueAt } : {}) },
     });
     if (res.count !== 1) throw new AppError(httpStatus.CONFLICT, CHANGED);
@@ -112,7 +112,7 @@ export async function answerExtension(clientId: string, bookingId: string, exten
 export async function giveMoreTime(clientId: string, bookingId: string, input: TMoreTimeInput, now = new Date()) {
   const { b, creatorUserId } = await loadParty(bookingId, clientId, 'client');
   const due = b.deliveryDueAt;
-  if (b.status !== 'STARTED' || !due) throw new AppError(httpStatus.CONFLICT, 'You can give more time only while a delivery is overdue');
+  if (!awaitsDelivery(b) || !due) throw new AppError(httpStatus.CONFLICT, 'You can give more time only while a delivery is overdue');
   if (!isOverdue(b, now)) throw codedError(httpStatus.CONFLICT, 'The delivery is not overdue yet', 'NOT_OVERDUE');
   const [max, maxDays] = await Promise.all([rule('DELIVERY_MORE_TIME_MAX'), rule('DELIVERY_EXTENSION_MAX_DAYS')]);
   const given = b.moreTimeGrants ?? 0;
@@ -124,7 +124,7 @@ export async function giveMoreTime(clientId: string, bookingId: string, input: T
   const id = randomUUID();
   await prisma.$transaction(async (tx) => {
     const res = await tx.booking.updateMany({
-      where: { id: bookingId, status: 'STARTED', deliveryDueAt: due, moreTimeGrants: given },
+      where: { id: bookingId, status: b.status, deliveryDueAt: due, moreTimeGrants: given },
       data: { deliveryDueAt: newDueAt, moreTimeGrants: given + 1, pendingExtensionId: null },
     });
     if (res.count !== 1) throw new AppError(httpStatus.CONFLICT, CHANGED);

@@ -440,6 +440,122 @@ describe('jobs', () => {
   });
 });
 
+describe('new version after a change request', () => {
+  const change = { reason: 'MUSIC' as const, details: 'Please use a calmer track' };
+  /** Delivered on day 1, change asked on day 2: the new version is due day 9. */
+  async function changeAsked() {
+    const id = await started();
+    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(1), previewUrl: deliveryUrl(2) }] }, at(DAY));
+    await S.requestChange(CLIENT, id, change, at(2 * DAY));
+    return id;
+  }
+  const NEW_DUE = at(9 * DAY);
+
+  it('each change request sets a new due date 7 days later; a delivered booking has no refund date', async () => {
+    const id = await started();
+    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(1) }] }, at(DAY));
+    expect(await S.getBooking(CLIENT, id)).toMatchObject({ overdue: false, autoRefundAt: null });
+    await S.requestChange(CLIENT, id, change, at(2 * DAY));
+    expect(row(id)).toMatchObject({ status: 'CHANGES_REQUESTED', deliveryDueAt: NEW_DUE });
+    expect((await S.getBooking(CREATOR, id)).autoRefundAt).toEqual(at(16 * DAY));
+    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] }, at(3 * DAY));
+    await S.requestChange(CLIENT, id, change, at(4 * DAY));
+    expect(row(id).deliveryDueAt).toEqual(at(11 * DAY));
+  });
+
+  it('the creator can ask for more time and the client answers', async () => {
+    const id = await changeAsked();
+    await ask(id, 3, at(3 * DAY));
+    expect(exts()[0]).toMatchObject({ previousDueAt: NEW_DUE, newDueAt: at(12 * DAY), status: 'PENDING' });
+    await X.answerExtension(CLIENT, id, exts()[0].id, true, at(4 * DAY));
+    expect(row(id)).toMatchObject({ status: 'CHANGES_REQUESTED', deliveryDueAt: at(12 * DAY), pendingExtensionId: null });
+    await expect(ask(id, 1, at(12 * DAY))).rejects.toMatchObject({ statusCode: 409, code: 'DELIVERY_OVERDUE' });
+  });
+
+  it('overdue: the client gives more time or gets everything back; the creator gets nothing', async () => {
+    const id = await changeAsked();
+    await expect(S.refundUndelivered(id, { clientId: CLIENT, now: at(8 * DAY) })).rejects.toMatchObject({ statusCode: 409, code: 'NOT_OVERDUE' });
+    await expect(X.giveMoreTime(CLIENT, id, { newDueAt: at(10 * DAY).toISOString() }, at(8 * DAY))).rejects.toMatchObject({ statusCode: 409, code: 'NOT_OVERDUE' });
+    expect((await S.getBooking(CLIENT, id)).overdue).toBe(false);
+    await X.giveMoreTime(CLIENT, id, { newDueAt: at(12 * DAY).toISOString() }, at(10 * DAY));
+    expect(row(id).deliveryDueAt).toEqual(at(12 * DAY));
+    await expect(S.refundUndelivered(id, { clientId: CREATOR, now: at(13 * DAY) })).rejects.toMatchObject({ statusCode: 403 });
+
+    const out = await S.refundUndelivered(id, { clientId: CLIENT, now: at(13 * DAY) });
+    expect(out).toEqual({ status: 'REFUNDED', toCardCents: 6000, toCreditCents: 0, alreadyRefunded: false });
+    expect((await S.refundUndelivered(id, { clientId: CLIENT, now: at(14 * DAY) })).alreadyRefunded).toBe(true);
+    expect(refunds()).toHaveLength(1);
+    expect(kinds(id, 'TRANSFER')).toHaveLength(0);
+    expect(kinds(id, 'RELEASE')).toHaveLength(0);
+    expect(bookingBalance(ledger(id)).balanced).toBe(true);
+    expect(h.db.bookingEvent.rows.find((e: any) => e.bookingId === id && e.to === 'REFUNDED')).toMatchObject({ from: 'CHANGES_REQUESTED', meta: { noDelivery: true } });
+    // The files stay locked for the client.
+    const b = await S.getBooking(CLIENT, id);
+    expect(b.downloadsUnlocked).toBe(false);
+    expect(b.deliveries[0].fileUrl).toBeNull();
+    await expect(S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('the job refunds 7 days after the new due date, and a new version in time stops it', async () => {
+    const id = await changeAsked();
+    expect(await runDeliveryReminders(at(8 * DAY + 1))).toBe(1);
+    expect(await runDeliveryReminders(at(9 * DAY + 1))).toBe(1);
+    expect(sent(CLIENT, 'booking.delivery_overdue')).toHaveLength(1);
+    expect(await runNoDeliveryRefunds(at(16 * DAY - 1))).toBe(0);
+    expect(await runNoDeliveryRefunds(at(16 * DAY))).toBe(1);
+    expect(row(id).status).toBe('REFUNDED');
+
+    const other = await changeAsked();
+    await S.deliver(CREATOR, other, { files: [{ fileUrl: deliveryUrl(3) }] }, at(10 * DAY)); // late, still allowed
+    expect(await runNoDeliveryRefunds(at(40 * DAY))).toBe(0);
+    await expect(S.refundUndelivered(other, { clientId: CLIENT, now: at(11 * DAY) })).rejects.toMatchObject({ statusCode: 409 });
+    expect(row(other).status).toBe('DELIVERED');
+  });
+});
+
+describe('report a problem', () => {
+  it('closes a request for more time that was not answered', async () => {
+    const id = await started();
+    await ask(id, 3);
+    await S.openDispute(CLIENT, id, 'The creator stopped answering', { asClientId: CLIENT, now: at(2 * DAY) });
+    expect(row(id)).toMatchObject({ status: 'DISPUTED', pendingExtensionId: null });
+    expect(exts()[0]).toMatchObject({ status: 'CLOSED', answeredAt: at(2 * DAY) });
+    await expect(X.answerExtension(CLIENT, id, exts()[0].id, true, at(3 * DAY))).rejects.toMatchObject({ statusCode: 409, code: 'EXTENSION_CLOSED' });
+    expect(row(id).deliveryDueAt).toEqual(DUE);
+    // A disputed booking is never refunded for no delivery, by the client or the job.
+    await expect(S.refundUndelivered(id, { clientId: CLIENT, now: at(30 * DAY) })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await runNoDeliveryRefunds(at(30 * DAY))).toBe(0);
+    expect((await S.getBooking(CLIENT, id)).pendingExtension).toBeNull();
+  });
+
+  it('answered requests stay as they were', async () => {
+    const id = await started();
+    await ask(id, 3);
+    await X.answerExtension(CLIENT, id, exts()[0].id, false, at(DAY));
+    await S.openDispute(CLIENT, id, 'Not what we agreed', { asClientId: CLIENT });
+    expect(exts()[0].status).toBe('DECLINED');
+  });
+});
+
+describe('why a booking was refunded', () => {
+  it('both sides get the reason, the due date and the amount; other bookings get null', async () => {
+    const id = await started();
+    expect((await S.getBooking(CLIENT, id)).noDeliveryRefund).toBeNull();
+    await S.refundUndelivered(id, { clientId: CLIENT, now: at(8 * DAY) });
+    for (const user of [CLIENT, CREATOR]) {
+      expect((await S.getBooking(user, id)).noDeliveryRefund).toMatchObject({ deliveryDueAt: DUE.toISOString(), auto: false, toCardCents: 6000, toCreditCents: 0, refundCents: 6000 });
+    }
+  });
+
+  it('a refund decided by an admin after a report is not a no-delivery refund', async () => {
+    const id = await started();
+    await S.openDispute(CLIENT, id, 'The creator never came back', { asClientId: CLIENT });
+    await S.refundBooking(id, { actorId: 'admin' });
+    expect(row(id).status).toBe('REFUNDED');
+    expect((await S.getBooking(CLIENT, id)).noDeliveryRefund).toBeNull();
+  });
+});
+
 describe('admin booking detail', () => {
   it('shows the due date, the requests and the automatic refund date', async () => {
     const id = await started();

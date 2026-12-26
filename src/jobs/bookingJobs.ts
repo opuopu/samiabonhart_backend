@@ -4,6 +4,7 @@ import { tell } from '../lib/tell';
 import { onceForEvent } from '../lib/webhookEvent';
 import { prisma } from '../lib/prisma';
 import { LEDGER_STATUS } from '../modules/Booking/booking.constant';
+import { AWAITING_DELIVERY } from '../modules/Booking/booking.delivery';
 import { rule } from '../modules/Booking/booking.rules';
 import { ACCEPT_CLAIM_STALE_MS } from '../modules/Booking/booking.constant';
 import { closeSiblings, expireBooking, recoverClaim, refundUndelivered, releaseBooking, retryVoid } from '../modules/Booking/booking.service';
@@ -156,7 +157,7 @@ export async function runDeliveryReminders(now = new Date()): Promise<number> {
   const soon = new Date(now.getTime() + hours * 3_600_000);
   const due = await prisma.booking.findMany({
     // Only dates that passed within the last day: older ones were told already, and the window stays small.
-    where: { status: 'STARTED', deliveryDueAt: { lte: soon, gt: new Date(now.getTime() - DAY) } },
+    where: { status: { in: AWAITING_DELIVERY }, deliveryDueAt: { lte: soon, gt: new Date(now.getTime() - DAY) } },
     select: { id: true, clientId: true, creatorId: true, deliveryDueAt: true },
     take: BATCH * 10,
   });
@@ -196,7 +197,7 @@ export async function runDeliveryReminders(now = new Date()): Promise<number> {
 export async function runNoDeliveryRefunds(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - (await rule('DELIVERY_REFUND_GRACE_DAYS')) * DAY);
   const due = await prisma.booking.findMany({
-    where: { status: 'STARTED', deliveryDueAt: { lte: cutoff } },
+    where: { status: { in: AWAITING_DELIVERY }, deliveryDueAt: { lte: cutoff } },
     select: { id: true },
     take: BATCH,
   });

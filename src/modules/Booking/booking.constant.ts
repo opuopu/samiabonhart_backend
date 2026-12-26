@@ -13,7 +13,8 @@ export const TRANSITIONS: Record<BookingStatus, readonly BookingStatus[]> = {
   STARTED: ['DELIVERED', 'DISPUTED', 'REFUNDED'],
   DELIVERED: ['RELEASED', 'DISPUTED', 'CHANGES_REQUESTED'],
   // The client asked for a change: the creator delivers again, or a problem is reported. No release from here.
-  CHANGES_REQUESTED: ['DELIVERED', 'DISPUTED'],
+  // REFUNDED from here too: the new version did not come by the due date.
+  CHANGES_REQUESTED: ['DELIVERED', 'DISPUTED', 'REFUNDED'],
   DISPUTED: ['RELEASED', 'REFUNDED'],
   RELEASED: [],
   DECLINED: [],

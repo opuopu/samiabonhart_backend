@@ -23,7 +23,7 @@ import { getPaymentProvider, isDefiniteRejection, isPaymentConfigured } from '..
 import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
 import { assertClientMissedCall, callInfo } from './booking.call';
-import { deliveryDueFrom, deliveryInfo, isOverdue, needsDelivery } from './booking.delivery';
+import { AWAITING_DELIVERY, awaitsDelivery, deliveryDueAfter, deliveryDueFrom, deliveryInfo, isOverdue, needsDelivery } from './booking.delivery';
 import { assertTransition } from './booking.machine';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
@@ -739,9 +739,11 @@ export async function requestChange(clientId: string, bookingId: string, input: 
     throw new AppError(httpStatus.BAD_REQUEST, 'The review window has closed');
   }
   const round = used + 1;
+  // The new version has its own due date, with the same more-time and refund rules as the first delivery.
+  const newVersionDueAt = await deliveryDueAfter(now);
   await prisma.$transaction(async (tx) => {
     // Guarded by the status and the round count, so two requests at once use one round.
-    await transition(tx, l.b, 'CHANGES_REQUESTED', clientId, { changeRounds: round }, { round, reason: input.reason }, { changeRounds: used });
+    await transition(tx, l.b, 'CHANGES_REQUESTED', clientId, { changeRounds: round, deliveryDueAt: newVersionDueAt, pendingExtensionId: null }, { round, reason: input.reason }, { changeRounds: used });
     await tx.changeRequest.create({ data: { bookingId, round, reason: input.reason, details: input.details, requestedById: clientId, createdAt: now } });
   });
   tell(l.creator.userId, 'booking.change_requested', { bookingId, round, reason: input.reason }, 'Change requested',
@@ -781,7 +783,12 @@ export async function openDispute(actorId: string | null, bookingId: string, rea
     const windowEnd = l.b.deliveredAt.getTime() + (await rule('AUTO_RELEASE_HOURS')) * HOUR;
     if ((opts.now ?? new Date()).getTime() > windowEnd) throw new AppError(httpStatus.BAD_REQUEST, 'The report window has closed');
   }
-  await prisma.$transaction((tx) => transition(tx, l.b, 'DISPUTED', actorId, {}, { reason }));
+  const at = opts.now ?? new Date();
+  await prisma.$transaction(async (tx) => {
+    // Makora decides from here: a request for more time that was not answered is closed.
+    await transition(tx, l.b, 'DISPUTED', actorId, { pendingExtensionId: null }, { reason });
+    if (l.b.pendingExtensionId) await tx.deliveryExtension.updateMany({ where: { bookingId, status: 'PENDING' }, data: { status: 'CLOSED', answeredAt: at } });
+  });
   announce(l, 'DISPUTED', opts.asClientId ?? actorId);
   emailSupportOfReport(l, opts.asClientId ?? actorId, reason);
 }
@@ -1263,18 +1270,28 @@ export async function releaseBooking(bookingId: string, actorId: string | null, 
 export async function refundBooking(bookingId: string, opts: { actorId: string | null; refundCents?: number; asCredit?: boolean }) {
   const l = await load(bookingId);
   assertTransition(l.b.status, 'REFUNDED');
-  const paid = await paidOf(prisma, bookingId);
-  // A session that only started is refunded by refundUndelivered, with its own checks.
+  // As before the no-delivery refund existed: only a disputed booking. An awaited delivery is refunded by refundUndelivered.
   if (l.b.status !== 'DISPUTED') throw new AppError(httpStatus.CONFLICT, 'Booking is not disputed');
+  const paid = await paidOf(prisma, bookingId);
   const total = totalPaid(paid);
   const s = settle(paid, opts.refundCents ?? total, await feeRate(), opts.asCredit ?? false);
   await finish(l, 'REFUNDED', opts.actorId, s, { meta: { refundCents: opts.refundCents ?? total, asCredit: !!opts.asCredit } });
   return s;
 }
 
-/**
-/** The no-delivery refund is the only way from STARTED to REFUNDED, so its event marks a booking refunded this way. */
-const undeliveredRefundEvent = (bookingId: string) => prisma.bookingEvent.findFirst({ where: { bookingId, from: 'STARTED', to: 'REFUNDED' } });
+/** The no-delivery refund is the only way to REFUNDED while a delivery is awaited, so its event marks a booking refunded this way. */
+const undeliveredRefundEvent = (bookingId: string) => prisma.bookingEvent.findFirst({ where: { bookingId, from: { in: AWAITING_DELIVERY }, to: 'REFUNDED' } });
+
+/** Why and how much, for a booking refunded because nothing was delivered in time. Null for every other booking. */
+export async function noDeliveryRefundOf(b: Pick<TBookingRow, 'id' | 'status'>) {
+  if (b.status !== 'REFUNDED') return null;
+  const e = await undeliveredRefundEvent(b.id);
+  if (!e) return null;
+  const m = (e.meta ?? {}) as { settlement?: TSettlement; deliveryDueAt?: string; auto?: boolean };
+  const toCardCents = m.settlement?.toCardCents ?? 0;
+  const toCreditCents = m.settlement?.toCreditCents ?? 0;
+  return { refundedAt: e.at ?? null, deliveryDueAt: m.deliveryDueAt ?? null, auto: !!m.auto, toCardCents, toCreditCents, refundCents: toCardCents + toCreditCents };
+}
 
 /**
  * No delivery: the due date passed and nothing was delivered, so the client gets everything back and the creator
@@ -1295,7 +1312,7 @@ export async function refundUndelivered(bookingId: string, opts: { clientId?: st
     const done = await repeat();
     if (done) return done;
   }
-  if (l.b.status !== 'STARTED' || !l.b.deliveryDueAt) {
+  if (!awaitsDelivery(l.b) || !l.b.deliveryDueAt) {
     throw codedError(httpStatus.CONFLICT, 'A refund for no delivery is possible only while the delivery is overdue', 'NOT_OVERDUE');
   }
   if (!isOverdue(l.b, now)) throw codedError(httpStatus.CONFLICT, 'The delivery is not overdue yet', 'NOT_OVERDUE');
@@ -1313,7 +1330,7 @@ export async function refundUndelivered(bookingId: string, opts: { clientId?: st
       data: { pendingExtensionId: null },
       meta: { noDelivery: true, auto: !!opts.auto, deliveryDueAt: l.b.deliveryDueAt.toISOString() },
       // A new due date (extension accepted, more time given) means it is not overdue any more.
-      guard: { deliveryDueAt: l.b.deliveryDueAt, deliveredAt: null },
+      guard: { deliveryDueAt: l.b.deliveryDueAt },
       inTx: async (tx) => {
         await tx.deliveryExtension.updateMany({ where: { bookingId, status: 'PENDING' }, data: { status: 'CLOSED', answeredAt: now } });
       },
@@ -1337,6 +1354,7 @@ export async function refundUndelivered(bookingId: string, opts: { clientId?: st
   return { status: 'REFUNDED' as const, toCardCents: s.toCardCents, toCreditCents: s.toCreditCents, alreadyRefunded: false };
 }
 
+/**
  * Webhook: Stripe confirmed the card authorisation. Records a HOLD memo line (once per booking)
  * and only then tells the creator. Returns false if nothing changed.
  */
@@ -1509,6 +1527,8 @@ export async function getBooking(userId: string, bookingId: string) {
     downloadsUnlocked: unlocked,
     changeRequests,
     deliveryNotes,
+    /** Set only when the booking was refunded because nothing was delivered by the due date. */
+    noDeliveryRefund: await noDeliveryRefundOf(l.b),
     /** The creator's user id: the app's creator profile route takes it. */
     creatorUserId: l.creator.userId,
   };

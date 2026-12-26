@@ -1,6 +1,6 @@
 /** Chat is open in these statuses (CHAT-01). Other statuses are read-only (CHAT-03). */
 export const CHAT_OPEN_STATUSES: string[] = [
-  'ACCEPTED', 'ON_THE_WAY', 'STARTED', 'DELIVERED', 'DISPUTED',
+  'ACCEPTED', 'ON_THE_WAY', 'STARTED', 'DELIVERED', 'CHANGES_REQUESTED', 'DISPUTED',
 ];
 /** Plus members may message the creator before the request is answered. */
 export const PRE_TRIP_STATUSES: string[] = ['REQUESTED'];

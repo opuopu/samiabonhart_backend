@@ -56,6 +56,7 @@ const UNIQUE: Record<string, (string | string[])[]> = {
   ledgerEntry: ['id', 'idempotencyKey'],
   promoCode: ['id', 'code'],
   creatorReferralCode: ['id', 'creatorId', 'code'],
+  changeRequest: ['id', ['bookingId', 'round']],
 };
 
 // Prisma returns fresh objects, never live rows.
@@ -131,13 +132,14 @@ export function makeDb() {
     creatorReferralCode: table('creatorReferralCode', () => ({ active: true })),
     creatorProfile: table('creatorProfile', () => ({ cancelCount: 0, completedCount: 0, payoutReady: false, online: false, availableUntil: null, onlineOffReason: null, nowIgnoredCount: 0 })),
     offer: table('offer'),
-    booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, shareToken: null, kind: 'SCHEDULED', groupId: null, acceptClaimedAt: null, acceptedAt: null, paymentIntentId: null, promoCodeId: null, referralDiscountCents: 0, voidPending: false, updatedAt: new Date() }), {
+    booking: table('booking', () => ({ status: 'REQUESTED', codeAttempts: 0, shareToken: null, kind: 'SCHEDULED', groupId: null, acceptClaimedAt: null, acceptedAt: null, paymentIntentId: null, promoCodeId: null, referralDiscountCents: 0, voidPending: false, changeRounds: 0, updatedAt: new Date() }), {
       ledger: (b) => db.ledgerEntry.rows.filter((e: Row) => e.bookingId === b.id),
     }),
     chatOffer: table('chatOffer', () => ({ status: 'OPEN', conversationId: null, bookingId: null, sourceOfferId: null, acceptedBookingId: null })),
     bookingGroup: table('bookingGroup', () => ({ claimedBookingId: null, claimedAt: null, wonBookingId: null, closedAt: null })),
     bookingEvent: table('bookingEvent'),
-    delivery: table('delivery'),
+    delivery: table('delivery', () => ({ round: 1 })),
+    changeRequest: table('changeRequest', () => ({ answeredAt: null })),
     ledgerEntry: table('ledgerEntry'),
     creditEntry: table('creditEntry', () => ({ bookingId: null, expiresAt: null, remainingCents: null, reminderAt: null })),
     promoCode: table('promoCode', () => ({ usedCount: 0 })),

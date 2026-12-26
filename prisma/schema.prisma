@@ -160,6 +160,17 @@ enum BookingStatus {
   REFUNDED
   /// Another creator in the same request group accepted first (ADR-0019).
   TAKEN
+  /// The client asked for a change after a delivery. Money stays held; no auto-release until the creator delivers again.
+  CHANGES_REQUESTED
+}
+
+/// What the client wants changed in a delivery.
+enum ChangeReason {
+  EDIT
+  LENGTH
+  MUSIC
+  CROP
+  OTHER
 }
 
 /// NOW: no start time until accept. SCHEDULED: the client picked a start time (ADR-0019).
@@ -640,7 +651,10 @@ model Booking {
   expiresAt             DateTime
   acceptedAt            DateTime?
   startedAt             DateTime?
+  /// Time of the latest delivery. The auto-release clock counts from here.
   deliveredAt           DateTime?
+  /// Change rounds the client has used (CHANGE_ROUNDS_MAX at most).
+  changeRounds          Int            @default(0)
   releasedAt            DateTime?
   cancelledAt           DateTime?
   cancelledBy           String?
@@ -649,16 +663,17 @@ model Booking {
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
 
-  events        BookingEvent[]
-  messages      Message[]
-  deliveries    Delivery[]
-  ledger        LedgerEntry[]
-  reviews       Review[]
-  reports       Report[]
-  conversations Conversation[]
-  reschedules   RescheduleRequest[]
-  chatOffers    ChatOffer[]         @relation("ChatOfferThread")
-  fromChatOffer ChatOffer?          @relation("ChatOfferAccepted")
+  events         BookingEvent[]
+  messages       Message[]
+  deliveries     Delivery[]
+  changeRequests ChangeRequest[]
+  ledger         LedgerEntry[]
+  reviews        Review[]
+  reports        Report[]
+  conversations  Conversation[]
+  reschedules    RescheduleRequest[]
+  chatOffers     ChatOffer[]         @relation("ChatOfferThread")
+  fromChatOffer  ChatOffer?          @relation("ChatOfferAccepted")
 
   @@index([status])
   @@index([clientId])
@@ -710,10 +725,30 @@ model Delivery {
   booking    Booking  @relation(fields: [bookingId], references: [id])
   fileUrl    String
   previewUrl String?
+  /// 1 = first delivery; 2 and 3 answer a change request.
+  round      Int      @default(1)
   createdAt  DateTime @default(now())
 
   @@index([bookingId])
   @@map("deliveries")
+}
+
+/// One "ask for a change" round on a delivered booking.
+model ChangeRequest {
+  id            String       @id @default(uuid())
+  bookingId     String
+  booking       Booking      @relation(fields: [bookingId], references: [id])
+  /// 1 or 2. Unique per booking, so two requests at once cannot both count.
+  round         Int
+  reason        ChangeReason
+  details       String
+  requestedById String
+  createdAt     DateTime     @default(now())
+  /// When the creator delivered the new version.
+  answeredAt    DateTime?
+
+  @@unique([bookingId, round])
+  @@map("change_requests")
 }
 
 /// A new start time proposed by one side of a booking; the other side accepts or declines.

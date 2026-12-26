@@ -32,6 +32,7 @@ router.post('/:id/cancel', anyUser, idem, C.cancel);
 router.post('/:id/no-show', anyUser, idem, C.noShow);
 router.post('/:id/approve', anyUser, idem, C.approve);
 router.post('/:id/report', anyUser, idem, validateRequest(V.report), C.report);
+router.post('/:id/request-change', anyUser, idem, validateRequest(V.requestChange), C.requestChange);
 
 // Creator side
 router.post('/:id/accept', creator, idem, requireVerifiedCreator, C.accept);

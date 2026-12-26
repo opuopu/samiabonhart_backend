@@ -9,6 +9,8 @@ export const SYSTEM_TEXT = {
   started: 'Session started.',
   checkInLocked: (tries: number) => `Check-in is locked after ${tries} wrong codes. Contact support from Help in the app.`,
   delivered: 'Work delivered. Review it on the booking screen.',
+  changeRequested: 'The client asked for a change. Payment stays on hold until a new version is delivered.',
+  redelivered: 'New version delivered. Review it on the booking screen.',
   cancelledByClient: 'Booking cancelled by the client.',
   cancelledByCreator: 'Booking cancelled by the creator.',
   clientNoShow: 'The creator marked the client as a no-show. If this is wrong, contact support from Help in the app.',

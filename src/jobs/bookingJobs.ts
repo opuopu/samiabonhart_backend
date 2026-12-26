@@ -83,7 +83,10 @@ export async function runVoidRetries(now = new Date()): Promise<number> {
   return done;
 }
 
-/** Delivered with no issue for AUTO_RELEASE_HOURS → RELEASED (BOOK-08). */
+/**
+ * No client action for AUTO_RELEASE_HOURS after the latest delivery → RELEASED (BOOK-08).
+ * A booking waiting for a new version (CHANGES_REQUESTED) is never released here.
+ */
 export async function runAutoRelease(now = new Date()): Promise<number> {
   const hours = await rule('AUTO_RELEASE_HOURS');
   const cutoff = new Date(now.getTime() - hours * 3_600_000);
@@ -95,7 +98,7 @@ export async function runAutoRelease(now = new Date()): Promise<number> {
   let done = 0;
   for (const { id } of due) {
     try {
-      await releaseBooking(id, null);
+      await releaseBooking(id, null, { deliveredBy: cutoff });
       done++;
     } catch (err) {
       logger.warn({ err, bookingId: id }, 'auto-release skipped');
@@ -115,20 +118,22 @@ export async function runAutoReleaseReminders(now = new Date()): Promise<number>
   const releaseCutoff = new Date(now.getTime() - releaseAfter * 3_600_000); // already due for release: no reminder
   const due = await prisma.booking.findMany({
     where: { status: 'DELIVERED', deliveredAt: { lte: from, gt: releaseCutoff } },
-    select: { id: true, clientId: true, deliveredAt: true },
+    select: { id: true, clientId: true, deliveredAt: true, changeRounds: true },
     take: BATCH,
   });
   let done = 0;
   for (const b of due) {
     try {
-      const out = await onceForEvent('job', `auto_release_reminder:${b.id}`, () =>
+      // Once per delivery: a new version after a change request gets its own reminder.
+      const key = b.changeRounds > 0 ? `auto_release_reminder:${b.id}:${b.changeRounds + 1}` : `auto_release_reminder:${b.id}`;
+      const out = await onceForEvent('job', key, () =>
         notify(
           b.clientId,
           'payment.auto_release_reminder',
           { bookingId: b.id, releasesAt: new Date((b.deliveredAt as Date).getTime() + releaseAfter * 3_600_000).toISOString() },
           {
             title: 'Payment releases soon',
-            body: 'Payment will release to your creator automatically soon. Approve it now, or report a problem before then.',
+            body: 'Payment will release to your creator automatically soon. Approve it now, or ask for a change or report a problem before then.',
           },
         ),
       );

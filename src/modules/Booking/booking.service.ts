@@ -3,7 +3,9 @@ import httpStatus from 'http-status';
 import { ZodError } from 'zod';
 import type { OfferFormat, Prisma } from '../../../generated/prisma/client';
 import AppError, { codedError } from '../../errors/AppError';
+import config from '../../config';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { sendEmail } from '../../lib/email';
 import { fmtTimeLeft } from '../../lib/duration';
 import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
@@ -26,7 +28,7 @@ import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, t
 import { rule } from './booking.rules';
 import { SYSTEM_TEXT, systemNote } from './booking.system';
 import { arrivalMinutes as arrivalSchema } from './booking.validation';
-import type { TDeliverInput, TRequestInput } from './booking.validation';
+import type { TChangeInput, TDeliverInput, TRequestInput } from './booking.validation';
 import { deadlineFor } from './booking.window';
 import { recordViolation } from '../Strike/violation.service';
 import { moderateUploads } from '../Moderation/moderation.service';
@@ -134,7 +136,7 @@ function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen =
     case 'STARTED':
       return tell(client, 'booking.started', p, 'Session started', 'Your session has started.');
     case 'DELIVERED':
-      return tell(client, 'booking.delivered', p, 'Delivered', 'Your files are ready. Approve them or report a problem before payment releases.');
+      return tell(client, 'booking.delivered', p, 'Delivered', 'Your files are ready. Approve them, ask for a change or report a problem before payment releases.');
     case 'CANCELLED_BY_CLIENT':
       // A hold that never went through was never shown to the creator.
       if (b.status !== 'REQUESTED') tell(maker, 'booking.cancelled', p, 'Booking cancelled', 'The client cancelled this booking.');
@@ -382,10 +384,26 @@ async function fullRefund(l: TLoaded, to: TBookingStatus, tier: TCancelTier, act
   });
 }
 
+/**
+ * Where the delivery review stands: change rounds used and left, and when payment releases on its own.
+ * `autoReleaseAt` is set only while a delivery waits for the client (the clock stops while a change is requested).
+ */
+async function reviewInfo(b: Pick<TBookingRow, 'status' | 'deliveredAt' | 'changeRounds'>) {
+  const max = await rule('CHANGE_ROUNDS_MAX');
+  const used = b.changeRounds ?? 0;
+  const waiting = b.status === 'DELIVERED' && !!b.deliveredAt;
+  return {
+    changeRounds: used,
+    changeRoundsMax: max,
+    changeRoundsLeft: Math.max(0, max - used),
+    autoReleaseAt: waiting ? new Date((b.deliveredAt as Date).getTime() + (await rule('AUTO_RELEASE_HOURS')) * HOUR) : null,
+  };
+}
+
 /** Booking as one party sees it: the creator never sees the check-in code, nor the exact place before accept. */
 export async function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
   const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, chatOfferId, referralDiscountCents, ...row } = b;
-  const rest = { ...row, call: await callInfo(b) };
+  const rest = { ...row, call: await callInfo(b), ...(await reviewInfo(b)) };
   void chatOfferId; void paymentIntentId; void acceptClaimedAt; void voidPending;
   if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents };
   // The creator is not told that other creators were asked too, nor about the discount Makora pays.
@@ -683,6 +701,57 @@ export async function approve(clientId: string, bookingId: string) {
   await releaseBooking(bookingId, clientId);
 }
 
+/**
+ * Ask for a change: only the client, only on a delivery that waits for review, CHANGE_ROUNDS_MAX times per booking.
+ * The money stays held and nothing releases on its own until the creator delivers again.
+ */
+export async function requestChange(clientId: string, bookingId: string, input: TChangeInput, now = new Date()) {
+  if (checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  const l = await load(bookingId);
+  asClient(l, clientId);
+  if (l.b.status !== 'DELIVERED') throw new AppError(httpStatus.CONFLICT, 'You can ask for a change only while a delivery waits for your review');
+  const [max, hours] = await Promise.all([rule('CHANGE_ROUNDS_MAX'), rule('AUTO_RELEASE_HOURS')]);
+  const used = l.b.changeRounds ?? 0;
+  if (used >= max) {
+    throw codedError(httpStatus.CONFLICT, `You have used all ${max} change requests. Approve the work or report a problem.`, 'CHANGE_ROUNDS_USED');
+  }
+  // Past the review window the payment is due for release, even if the job has not run yet.
+  if (l.b.deliveredAt && now.getTime() > l.b.deliveredAt.getTime() + hours * HOUR) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'The review window has closed');
+  }
+  const round = used + 1;
+  await prisma.$transaction(async (tx) => {
+    // Guarded by the status and the round count, so two requests at once use one round.
+    await transition(tx, l.b, 'CHANGES_REQUESTED', clientId, { changeRounds: round }, { round, reason: input.reason }, { changeRounds: used });
+    await tx.changeRequest.create({ data: { bookingId, round, reason: input.reason, details: input.details, requestedById: clientId, createdAt: now } });
+  });
+  tell(l.creator.userId, 'booking.change_requested', { bookingId, round, reason: input.reason }, 'Change requested',
+    'Your client asked for a change. Upload a new version in the booking. Payment stays on hold until then.');
+  await systemNote(bookingId, SYSTEM_TEXT.changeRequested);
+  return { status: 'CHANGES_REQUESTED' as const, changeRounds: round, changeRoundsMax: max, changeRoundsLeft: Math.max(0, max - round) };
+}
+
+/** Copy of a problem report for the support inbox (address from config). Best effort: never fails the report. */
+function emailSupportOfReport(l: TLoaded, actorId: string | null, reason: string) {
+  const to = config.support_email;
+  if (!to) return;
+  const by = actorId === l.b.clientId ? 'client' : actorId === l.creator.userId ? 'creator' : actorId ? 'admin' : 'system';
+  const text = [
+    `A problem was reported on booking ${l.b.id}. Payment is on hold until Makora decides.`,
+    `Reported by: ${by}${actorId ? ` (user ${actorId})` : ''}`,
+    `Status before the report: ${l.b.status}`,
+    `Service: ${l.b.offerTitle}`,
+    `Price: ${(l.b.priceCents / 100).toFixed(2)} ${l.b.currency.toUpperCase()}`,
+    `Change rounds used: ${l.b.changeRounds ?? 0}`,
+    '',
+    'What they wrote:',
+    reason,
+    '',
+    'Open the booking in the admin panel (Disputes) to decide.',
+  ].join('\n');
+  void sendEmail({ to, subject: `Problem reported on booking ${l.b.id}`, text }).catch((err) => logger.warn({ err, bookingId: l.b.id }, 'support email for a report failed'));
+}
+
 /** BOOK-11: report a problem. Pauses payment until an admin decides. */
 export async function openDispute(actorId: string | null, bookingId: string, reason: string, opts: { asClientId?: string; now?: Date } = {}) {
   if (opts.asClientId && checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
@@ -695,6 +764,7 @@ export async function openDispute(actorId: string | null, bookingId: string, rea
   }
   await prisma.$transaction((tx) => transition(tx, l.b, 'DISPUTED', actorId, {}, { reason }));
   announce(l, 'DISPUTED', opts.asClientId ?? actorId);
+  emailSupportOfReport(l, opts.asClientId ?? actorId, reason);
 }
 
 // ---------- creator actions ----------
@@ -1108,15 +1178,24 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   // A lesson or a call may have nothing to hand over (ADR-0023).
   if (offer?.mode !== 'TEACH' && !isRemote(l.b.format) && files.length === 0) throw new AppError(httpStatus.BAD_REQUEST, 'Upload at least one file');
   assertDeliveryFiles(creatorUserId, files);
+  // A delivery after a change request is a new round; `deliveredAt` moves, so the auto-release clock starts again.
+  const redo = l.b.status === 'CHANGES_REQUESTED';
+  const used = l.b.changeRounds ?? 0;
+  const round = used + 1;
   await prisma.$transaction(async (tx) => {
-    await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now }, { files: files.length });
+    await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now }, { files: files.length, round }, { changeRounds: used });
     for (const f of files) {
-      await tx.delivery.create({ data: { bookingId, fileUrl: f.fileUrl, previewUrl: f.previewUrl ?? null } });
+      await tx.delivery.create({ data: { bookingId, fileUrl: f.fileUrl, previewUrl: f.previewUrl ?? null, round } });
     }
+    if (redo) await tx.changeRequest.updateMany({ where: { bookingId, round: used, answeredAt: null }, data: { answeredAt: now } });
   });
   moderateUploads(creatorUserId, files.flatMap((f) => [f.fileUrl, f.previewUrl]), 'delivery');
-  announce(l, 'DELIVERED', creatorUserId);
-  await systemNote(bookingId, SYSTEM_TEXT.delivered);
+  if (redo) {
+    tell(l.b.clientId, 'booking.delivered', { bookingId, round }, 'New version delivered',
+      'Your creator sent a new version. Approve it, ask for a change or report a problem before payment releases.');
+  } else announce(l, 'DELIVERED', creatorUserId);
+  await systemNote(bookingId, redo ? SYSTEM_TEXT.redelivered : SYSTEM_TEXT.delivered);
+  return { status: 'DELIVERED' as const, round, deliveredAt: now };
 }
 
 // ---------- money exits (also used by admin and jobs) ----------
@@ -1135,11 +1214,13 @@ const releaseLine = (b: TBookingRow): TLedgerInput => ({
 });
 
 /** Release to the creator: client approved, auto-release, or admin closes a dispute for the creator. */
-export async function releaseBooking(bookingId: string, actorId: string | null) {
+export async function releaseBooking(bookingId: string, actorId: string | null, opts: { deliveredBy?: Date } = {}) {
   const l = await load(bookingId);
   assertTransition(l.b.status, 'RELEASED');
   await finish(l, 'RELEASED', actorId, await releaseSettlement(l.b), {
     data: { releasedAt: new Date() },
+    // Auto-release: a newer delivery restarted the clock, so this one is not due any more.
+    ...(opts.deliveredBy ? { guard: { deliveredAt: { lte: opts.deliveredBy } } } : {}),
     countComplete: true,
     ledger: [releaseLine(l.b)],
   });
@@ -1310,7 +1391,11 @@ export async function getBooking(userId: string, bookingId: string) {
   if (!viewer) throw new AppError(httpStatus.FORBIDDEN, 'Not your booking');
   const pending = (await pendingHoldIds([l.b])).size > 0;
   if (viewer === 'creator') await assertCreatorCanSee(l);
-  const deliveries = await prisma.delivery.findMany({ where: { bookingId }, orderBy: { createdAt: 'asc' } });
+  const [deliveries, changes] = await Promise.all([
+    prisma.delivery.findMany({ where: { bookingId }, orderBy: { createdAt: 'asc' } }),
+    prisma.changeRequest.findMany({ where: { bookingId }, orderBy: { round: 'asc' } }),
+  ]);
+  // The full file (the download) opens for the client only once payment is released. The creator always sees their own files.
   const unlocked = viewer === 'creator' || l.b.status === 'RELEASED';
   // Older rows may hold a preview that is the full file: that must stay locked too.
   const bare = (url: string) => url.split(/[?#]/)[0];
@@ -1322,6 +1407,8 @@ export async function getBooking(userId: string, bookingId: string) {
     ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
     ...extra,
     deliveries: deliveries.map((d) => (unlocked ? d : { ...d, fileUrl: null, previewUrl: safePreview(d.previewUrl) })),
+    downloadsUnlocked: unlocked,
+    changeRequests: changes.map((c) => ({ id: c.id, round: c.round, reason: c.reason, details: c.details, createdAt: c.createdAt, answeredAt: c.answeredAt })),
   };
 }
 

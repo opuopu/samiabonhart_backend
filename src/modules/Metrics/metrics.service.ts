@@ -40,8 +40,8 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
         (SELECT COUNT(*) FROM "creator_profiles" WHERE ${inRange(Prisma.sql`"createdAt"`)} AND "idStatus" = 'VERIFIED')::int AS "verDone",
         (SELECT COUNT(*) FROM "bookings" WHERE ${inRange(Prisma.sql`"createdAt"`)})::int AS "created",
         (SELECT COUNT(*) FROM "bookings" WHERE ${inRange(Prisma.sql`"createdAt"`)}
-          AND "status" IN ('DELIVERED', 'RELEASED', 'DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'REFUNDED'))::int AS "resolved",
-        (SELECT COUNT(*) FROM "bookings" WHERE ${inRange(Prisma.sql`"createdAt"`)} AND "status" IN ('DELIVERED', 'RELEASED'))::int AS "completed",
+          AND "status" IN ('DELIVERED', 'CHANGES_REQUESTED', 'RELEASED', 'DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'REFUNDED'))::int AS "resolved",
+        (SELECT COUNT(*) FROM "bookings" WHERE ${inRange(Prisma.sql`"createdAt"`)} AND "status" IN ('DELIVERED', 'CHANGES_REQUESTED', 'RELEASED'))::int AS "completed",
         (SELECT COUNT(*) FROM (SELECT 1 FROM "bookings" WHERE "status" = 'RELEASED' AND ${inRange(Prisma.sql`"releasedAt"`)} GROUP BY "clientId") c)::int AS "clients",
         (SELECT COUNT(*) FROM (SELECT 1 FROM "bookings" WHERE "status" = 'RELEASED' AND ${inRange(Prisma.sql`"releasedAt"`)} GROUP BY "clientId" HAVING COUNT(*) >= 2) c)::int AS "repeatClients",
         (SELECT COALESCE(SUM("priceCents"), 0) FROM "bookings" WHERE "status" = 'RELEASED' AND ${inRange(Prisma.sql`"releasedAt"`)})::bigint AS "gmvCents",

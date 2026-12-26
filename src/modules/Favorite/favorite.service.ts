@@ -35,15 +35,15 @@ const list = async (userId: string) => {
       creator: {
         select: {
           id: true, displayName: true, city: true, skills: true, online: true, availableUntil: true, ratingSum: true, ratingCount: true,
-          user: { select: { id: true, handle: true, avatarUrl: true, blueCheck: true, lat: true, lng: true } },
+          user: { select: { id: true, handle: true, avatarUrl: true, blueCheck: true, lat: true, lng: true, mapVisibility: true } },
         },
       },
     },
   });
-  // The creator's point is only used for the distance; it never leaves the server.
-  return rows.map(({ creator: { user: { lat, lng, ...user }, ...creator }, ...r }) => ({
+  // The creator's point is only used for the distance and never leaves the server; a creator who hides their area gets none.
+  return rows.map(({ creator: { user: { lat, lng, mapVisibility, ...user }, ...creator }, ...r }) => ({
     ...r,
-    creator: { ...publicOnline({ ...creator, user }), distanceMi: milesBetween(me, { lat, lng }) },
+    creator: { ...publicOnline({ ...creator, user }), distanceMi: mapVisibility === 'EVERYONE' ? milesBetween(me, { lat, lng }) : null },
   }));
 };
 

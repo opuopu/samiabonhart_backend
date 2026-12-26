@@ -40,3 +40,6 @@ temp/
 # Vercel
 .vercel
 
+
+# Local QA demo login (scripts/seed-qa-demo.ts)
+scripts/.qa-demo-credentials

@@ -3,6 +3,7 @@ import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
+import { ruleNumber } from '../../lib/ruleNumber';
 import { onceForEvent } from '../../lib/webhookEvent';
 import {
   ACTIVE_SUB_STATUSES,
@@ -172,6 +173,8 @@ const getStatus = async (userId: string) => {
     trial: sub?.trial ?? false,
     periodEnd: sub?.periodEnd ?? null,
     store: sub?.store ?? null,
+    // Free (agency) Plus: we remind the user this many days before it ends (COMP_PLUS_REMINDER_DAYS).
+    reminderDays: await ruleNumber('COMP_PLUS_REMINDER_DAYS'),
   };
 };
 

@@ -388,7 +388,7 @@ async function fullRefund(l: TLoaded, to: TBookingStatus, tier: TCancelTier, act
  * Where the delivery review stands: change rounds used and left, and when payment releases on its own.
  * `autoReleaseAt` is set only while a delivery waits for the client (the clock stops while a change is requested).
  */
-async function reviewInfo(b: Pick<TBookingRow, 'status' | 'deliveredAt' | 'changeRounds'>) {
+export async function reviewInfo(b: Pick<TBookingRow, 'status' | 'deliveredAt' | 'changeRounds'>) {
   const max = await rule('CHANGE_ROUNDS_MAX');
   const used = b.changeRounds ?? 0;
   const waiting = b.status === 'DELIVERED' && !!b.deliveredAt;
@@ -398,6 +398,12 @@ async function reviewInfo(b: Pick<TBookingRow, 'status' | 'deliveredAt' | 'chang
     changeRoundsLeft: Math.max(0, max - used),
     autoReleaseAt: waiting ? new Date((b.deliveredAt as Date).getTime() + (await rule('AUTO_RELEASE_HOURS')) * HOUR) : null,
   };
+}
+
+/** The client's change requests on a booking, oldest round first. */
+export async function changeRequestsOf(bookingId: string) {
+  const rows = await prisma.changeRequest.findMany({ where: { bookingId }, orderBy: { round: 'asc' } });
+  return rows.map((c) => ({ id: c.id, round: c.round, reason: c.reason, details: c.details, createdAt: c.createdAt, answeredAt: c.answeredAt }));
 }
 
 /** Booking as one party sees it: the creator never sees the check-in code, nor the exact place before accept. */
@@ -1391,9 +1397,9 @@ export async function getBooking(userId: string, bookingId: string) {
   if (!viewer) throw new AppError(httpStatus.FORBIDDEN, 'Not your booking');
   const pending = (await pendingHoldIds([l.b])).size > 0;
   if (viewer === 'creator') await assertCreatorCanSee(l);
-  const [deliveries, changes] = await Promise.all([
+  const [deliveries, changeRequests] = await Promise.all([
     prisma.delivery.findMany({ where: { bookingId }, orderBy: { createdAt: 'asc' } }),
-    prisma.changeRequest.findMany({ where: { bookingId }, orderBy: { round: 'asc' } }),
+    changeRequestsOf(bookingId),
   ]);
   // The full file (the download) opens for the client only once payment is released. The creator always sees their own files.
   const unlocked = viewer === 'creator' || l.b.status === 'RELEASED';
@@ -1408,7 +1414,7 @@ export async function getBooking(userId: string, bookingId: string) {
     ...extra,
     deliveries: deliveries.map((d) => (unlocked ? d : { ...d, fileUrl: null, previewUrl: safePreview(d.previewUrl) })),
     downloadsUnlocked: unlocked,
-    changeRequests: changes.map((c) => ({ id: c.id, round: c.round, reason: c.reason, details: c.details, createdAt: c.createdAt, answeredAt: c.answeredAt })),
+    changeRequests,
   };
 }
 

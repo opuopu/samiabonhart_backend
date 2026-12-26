@@ -11,6 +11,7 @@ import config from '../../src/config';
 import { runAutoRelease, runAutoReleaseReminders, runPayouts } from '../../src/jobs/bookingJobs';
 import { clearBusinessRuleCache } from '../../src/lib/businessRules';
 import { sendEmail } from '../../src/lib/email';
+import { AdminService } from '../../src/modules/Admin/admin.service';
 import { notify } from '../../src/lib/notify';
 import { canTransition } from '../../src/modules/Booking/booking.machine';
 import * as S from '../../src/modules/Booking/booking.service';
@@ -280,6 +281,30 @@ describe('downloads and release', () => {
     await S.approve(CLIENT, id);
     const t = ledger(id).find((e: any) => e.kind === 'TRANSFER');
     expect(t.scheduledFor.getTime() - Date.now()).toBeLessThanOrEqual(48 * 3_600_000);
+  });
+});
+
+describe('admin booking detail', () => {
+  it('shows the change requests, rounds left, auto-release time and full file URLs', async () => {
+    const id = await delivered();
+    await S.requestChange(CLIENT, id, change);
+    // The fake database has no relations: add the ones the admin query includes.
+    const withRelations = () => ({ ...row(id), events: [], messages: [], ledger: ledger(id), reviews: [], reports: [], deliveries: h.db.delivery.rows });
+    const read = async () => {
+      vi.spyOn(h.db.booking, 'findUnique').mockResolvedValueOnce(withRelations());
+      return AdminService.bookingDetail(id);
+    };
+
+    const asked = await read();
+    expect(asked).toMatchObject({ changeRounds: 1, changeRoundsMax: 2, changeRoundsLeft: 1, autoReleaseAt: null });
+    expect(asked.changeRequests).toEqual((await S.getBooking(CLIENT, id)).changeRequests);
+    expect(asked.changeRequests).toMatchObject([{ round: 1, reason: 'MUSIC', details: change.details, answeredAt: null }]);
+
+    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] });
+    const again = await read();
+    expect(again.autoReleaseAt).toEqual((await S.getBooking(CLIENT, id)).autoReleaseAt);
+    expect(again.autoReleaseAt).toBeInstanceOf(Date);
+    expect(again.deliveries.map((d) => d.fileUrl)).toEqual([deliveryUrl(1), deliveryUrl(3)]);
   });
 });
 

@@ -1,8 +1,10 @@
 import httpStatus from 'http-status';
+import type { DistanceUnit, MapVisibility } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
 import { TNotificationPrefs } from '../../lib/notificationPrefs';
+import { areaVisible } from '../../lib/mapVisibility';
 import { prisma } from '../../lib/prisma';
 import { publicOnline } from '../CreatorProfile/availableNow';
 import { needsGear } from '../CreatorProfile/creatorProfile.constant';
@@ -103,7 +105,14 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
 
 const updateSettings = async (
   userId: string,
-  input: { privateBrowsing?: boolean; publicProfile?: boolean; notificationPrefs?: TNotificationPrefs },
+  input: {
+    privateBrowsing?: boolean;
+    publicProfile?: boolean;
+    notificationPrefs?: TNotificationPrefs;
+    mapVisibility?: MapVisibility;
+    distanceUnit?: DistanceUnit;
+    language?: string;
+  },
 ) => {
   const data: Record<string, unknown> = {};
   if (input.privateBrowsing !== undefined) {
@@ -113,6 +122,9 @@ const updateSettings = async (
     data.privateBrowsing = input.privateBrowsing;
   }
   if (input.publicProfile !== undefined) data.publicProfile = input.publicProfile;
+  if (input.mapVisibility !== undefined) data.mapVisibility = input.mapVisibility;
+  if (input.distanceUnit !== undefined) data.distanceUnit = input.distanceUnit;
+  if (input.language !== undefined) data.language = input.language;
   if (input.notificationPrefs) {
     const cur = await prisma.user.findUnique({ where: { id: userId }, select: { notificationPrefs: true } });
     data.notificationPrefs = { ...((cur?.notificationPrefs as object) ?? {}), ...input.notificationPrefs };
@@ -120,7 +132,7 @@ const updateSettings = async (
   return prisma.user.update({
     where: { id: userId },
     data,
-    select: { privateBrowsing: true, publicProfile: true, notificationPrefs: true },
+    select: { privateBrowsing: true, publicProfile: true, notificationPrefs: true, mapVisibility: true, distanceUnit: true, language: true },
   });
 };
 
@@ -130,6 +142,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
     where: { handle: handle.toLowerCase() },
     select: {
       id: true, handle: true, displayName: true, avatarUrl: true, bio: true, homeCity: true, blueCheck: true, deletedAt: true, suspendedAt: true,
+      mapVisibility: true,
       creator: {
         select: {
           id: true, displayName: true, bio: true, city: true, skills: true, online: true, availableUntil: true, travelRadiusMi: true,
@@ -146,9 +159,11 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
 
   await ProfileViewService.record(viewerId, user.id); // skips self views and Plus private browsing
 
-  const { deletedAt: _deleted, suspendedAt: _suspended, ...pub } = user;
+  const { deletedAt: _deleted, suspendedAt: _suspended, mapVisibility, ...rest } = user;
   void _deleted;
   void _suspended;
+  // Settings "Who can see your area": the city is the approximate area.
+  const pub = (await areaVisible(viewerId, user.id, mapVisibility)) ? rest : { ...rest, homeCity: null };
   if (!pub.creator) return { ...pub, creator: null };
   return { ...pub, creator: { ...publicOnline(pub.creator), offers: await offersFor(viewerId, user.id, pub.creator.offers) } };
 };

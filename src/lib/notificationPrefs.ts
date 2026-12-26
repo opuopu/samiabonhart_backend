@@ -3,6 +3,8 @@ import { z } from 'zod';
 /**
  * The one shape of users.notificationPrefs. The app's toggles are the topics; a missing topic means on.
  * push / email / muted are the older switches and still count for rows that have them.
+ * emailUpdates (settings screen "Email updates") off stops every email the user can turn off.
+ * Receipts, sign-in codes and safety, payment and account messages are always sent.
  */
 export const NOTIFICATION_TOPICS = ['bookings', 'messages', 'reviews', 'meetups', 'promotions'] as const;
 export type TNotificationTopic = (typeof NOTIFICATION_TOPICS)[number];
@@ -12,7 +14,7 @@ const on = z.boolean().optional();
 export const notificationPrefsSchema = z
   .object({
     bookings: on, messages: on, reviews: on, meetups: on, promotions: on,
-    push: on, email: on,
+    push: on, email: on, emailUpdates: on,
     muted: z.array(z.string().max(60)).max(50).optional(),
   })
   .strict();
@@ -26,7 +28,7 @@ export const MANDATORY_PREFIXES = [
 ];
 
 const TOPIC_OF_PREFIX: Record<string, TNotificationTopic> = {
-  booking: 'bookings', chat: 'messages', chat_offer: 'messages', review: 'reviews', meetup: 'meetups', workshop: 'meetups', discovery: 'promotions',
+  booking: 'bookings', chat: 'messages', chat_offer: 'messages', review: 'reviews', meetup: 'meetups', workshop: 'meetups', discovery: 'promotions', perk: 'promotions', promo: 'promotions',
 };
 
 export const isMandatory = (type: string) => MANDATORY_PREFIXES.some((p) => type.startsWith(p));

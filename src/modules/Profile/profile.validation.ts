@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { notificationPrefsSchema } from '../../lib/notificationPrefs';
+import { SUPPORTED_LANGUAGES } from './profile.constant';
 
 const updateMe = z.object({
   body: z
@@ -28,7 +29,15 @@ const addInspiration = z.object({
 
 const settings = z.object({
   body: z
-    .object({ privateBrowsing: z.boolean().optional(), publicProfile: z.boolean().optional(), notificationPrefs: notificationPrefsSchema.optional() })
+    .object({
+      privateBrowsing: z.boolean().optional(),
+      publicProfile: z.boolean().optional(),
+      notificationPrefs: notificationPrefsSchema.optional(),
+      mapVisibility: z.enum(['EVERYONE', 'BOOKED', 'NOBODY']).optional(),
+      distanceUnit: z.enum(['MI', 'KM']).optional(),
+      /** Only English is offered for now. */
+      language: z.enum(SUPPORTED_LANGUAGES).optional(),
+    })
     .strict(),
 });
 

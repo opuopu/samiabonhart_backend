@@ -1,6 +1,7 @@
 import { Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
+import { creatorVisibleSql, areaVisible } from '../../lib/mapVisibility';
 import { prisma } from '../../lib/prisma';
 import { isPlus } from '../../lib/plus';
 import {
@@ -118,6 +119,8 @@ export const eligible = (viewerId: string): Prisma.Sql[] => [
     // Vacation mode (CRTR-09): hidden until the end date passes.
     Prisma.sql`(cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())`,
     Prisma.sql`u."id" <> ${viewerId}`,
+    // Settings "Who can see your area": Nobody hides the creator; Booked shows them only to their clients.
+    creatorVisibleSql(viewerId),
     Prisma.sql`NOT EXISTS (SELECT 1 FROM "blocks" b WHERE (b."blockerId" = ${viewerId} AND b."blockedId" = u."id") OR (b."blockerId" = u."id" AND b."blockedId" = ${viewerId}))`,
 ];
 
@@ -252,6 +255,7 @@ async function isEmptyCity(userId: string, rows: Row[]): Promise<boolean> {
     WHERE u."location" IS NOT NULL
       AND cp."status" = 'APPROVED' AND cp."idStatus" = 'VERIFIED' AND u."deletedAt" IS NULL AND u."id" <> ${userId}
       AND (cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())
+      AND u."mapVisibility" <> 'NOBODY'
     LIMIT 1) x`);
   return Number(res?.[0]?.n ?? 0) === 0;
 }
@@ -332,7 +336,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
           creator: { is: { status: 'APPROVED', idStatus: 'VERIFIED' } },
         },
         select: {
-          id: true, handle: true, displayName: true, avatarUrl: true, blueCheck: true, lat: true, lng: true,
+          id: true, handle: true, displayName: true, avatarUrl: true, blueCheck: true, lat: true, lng: true, mapVisibility: true,
           creator: {
             select: {
               id: true, displayName: true, bio: true, city: true, skills: true, languages: true, profileStyle: true, level: true, online: true, availableUntil: true,
@@ -351,7 +355,8 @@ async function getCreator(viewerId: string, creatorUserId: string) {
   if (!user || !user.creator) throw new AppError(404, 'Creator not found');
 
   let miles: number | null = null;
-  if (viewerId !== user.id) {
+  // A creator hidden from this viewer's map shows no distance either. Free radius checks need the area, so they skip too.
+  if (viewerId !== user.id && (await areaVisible(viewerId, user.id, user.mapVisibility))) {
     const me = await prisma.user.findUnique({ where: { id: viewerId }, select: { lat: true, lng: true } });
     if (me?.lat != null && me?.lng != null && user.lat != null && user.lng != null) {
       miles = haversineMi(me.lat, me.lng, user.lat, user.lng);

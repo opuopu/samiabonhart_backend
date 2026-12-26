@@ -24,7 +24,7 @@ export function channelsFor(prefs: TNotificationPrefs, type: string, opts: Notif
   const allowed = mandatory || !muted;
   return {
     push: allowed && (opts.push ?? true) && (mandatory || prefs.push !== false),
-    email: allowed && (opts.email ?? !type.startsWith('chat.')) && (mandatory || prefs.email !== false),
+    email: allowed && (opts.email ?? !type.startsWith('chat.')) && (mandatory || (prefs.email !== false && prefs.emailUpdates !== false)),
   };
 }
 

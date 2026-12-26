@@ -321,6 +321,18 @@ enum SeatPaymentStatus {
   REFUNDED
 }
 
+enum MapVisibility {
+  EVERYONE
+  /// Only people with an accepted booking together.
+  BOOKED
+  NOBODY
+}
+
+enum DistanceUnit {
+  MI
+  KM
+}
+
 // ==================== ACCOUNTS ====================
 
 model User {
@@ -351,6 +363,12 @@ model User {
   blueCheck           Boolean                               @default(false)
   privateBrowsing     Boolean                               @default(false)
   publicProfile       Boolean                               @default(false)
+  /// Who may see the user's approximate area: on Discover and the map (creators) or on their profile (clients).
+  mapVisibility       MapVisibility                         @default(EVERYONE)
+  /// Units for distances in the app. Distances are sent in miles; the app converts.
+  distanceUnit        DistanceUnit                          @default(MI)
+  /// App language. English is the only one offered for now.
+  language            String                                @default("en")
   /// Set when the user may become a creator (code redeemed or request approved, ADR-0012).
   creatorAccessAt     DateTime?
   /// Stripe customer for saved cards (T-060). Metadata on Stripe holds only the user id.

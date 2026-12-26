@@ -28,6 +28,7 @@ type Row = {
   displayName: string;
   handle: string;
   avatarUrl: string | null;
+  blueCheck: boolean;
   skills: string[];
   distanceM: number;
   lat: number | null;
@@ -190,7 +191,7 @@ function ring(
   const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
   const within = maxM == null ? Prisma.sql`TRUE` : Prisma.sql`ST_DWithin(u."location", ${point}, ${maxM})`;
   return prisma.$queryRaw<Row[]>(Prisma.sql`
-    SELECT u."id", cp."id" AS "creatorProfileId", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl",
+    SELECT u."id", cp."id" AS "creatorProfileId", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl", u."blueCheck",
       cp."skills", ST_Distance(u."location", ${point}) AS "distanceM",
       ROUND(ST_Y(u."location"::geometry)::numeric, 2)::float AS "lat", ROUND(ST_X(u."location"::geometry)::numeric, 2)::float AS "lng",
       CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
@@ -220,6 +221,8 @@ function toCreator(r: Row) {
     name: r.displayName,
     handle: r.handle,
     photoUrl: r.avatarUrl,
+    // Shield in lists: the creator holds the verified badge.
+    verified: r.blueCheck === true,
     skills: r.skills,
     distanceMi: roundMi(r.distanceM),
     lat: roundCoord(r.lat),

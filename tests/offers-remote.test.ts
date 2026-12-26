@@ -244,7 +244,7 @@ describe('GET /creators/remote', () => {
     h.db.$queryRaw.mockResolvedValue([found]);
     const free = await as(CLIENT).get('/creators/remote?format=VIDEO&page=2');
     expect(free.status).toBe(200);
-    expect(free.body.data).toEqual([{ id: 'u9', displayName: 'Ana', handle: 'ana', avatarUrl: null, headline: 'Reels, Photo', city: 'Austin', distanceMi: 900, rating: 4.9, formats: ['VIDEO'], fromPriceCents: null, locked: true }]);
+    expect(free.body.data).toEqual([{ id: 'u9', displayName: 'Ana', handle: 'ana', avatarUrl: null, verified: false, headline: 'Reels, Photo', city: 'Austin', distanceMi: 900, rating: 4.9, formats: ['VIDEO'], fromPriceCents: null, locked: true }]);
     expect(free.body.meta).toMatchObject({ page: 2, total: 21 });
     await plus(CLIENT);
     expect((await as(CLIENT).get('/creators/remote?format=VIDEO')).body.data[0]).toMatchObject({ fromPriceCents: 2500, locked: false });

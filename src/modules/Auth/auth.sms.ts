@@ -40,7 +40,11 @@ const mask = (phone: string) => `${phone.slice(0, 3)}***${phone.slice(-2)}`;
 export const sendSmsCode = async (phone: string): Promise<boolean> => {
   try {
     const res = await twilio('Verifications', { To: phone, Channel: 'sms' });
-    if (!res.ok) logger.warn({ phone: mask(phone), status: res.status }, 'Twilio Verify refused to send a code');
+    if (!res.ok) {
+      // Twilio's own error code (e.g. 60605 country blocked, 60410 fraud block) says what to fix.
+      const body = (await res.json().catch(() => ({}))) as { code?: number; message?: string };
+      logger.warn({ phone: mask(phone), status: res.status, twilioCode: body.code, twilioMessage: body.message }, 'Twilio Verify refused to send a code');
+    }
     return res.ok;
   } catch (err) {
     logger.error({ phone: mask(phone), err: (err as Error).message }, 'Twilio Verify send failed');

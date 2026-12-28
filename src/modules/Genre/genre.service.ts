@@ -3,6 +3,7 @@ import AppError, { codedError } from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
 import { withAudit } from '../Admin/admin.audit';
 import { creatorCityKeySql } from '../Admin/admin.gaps';
+import { LIVE_SQL } from '../CreatorProfile/creatorLive';
 
 export const GENRE_EXISTS = 'GENRE_EXISTS';
 
@@ -16,7 +17,7 @@ const showCity = (key: string) => key.replace(/(^|[\s\-'.])(\p{L})/gu, (_m, sep:
 const listPublic = () =>
   prisma.genre.findMany({ where: { active: true }, select: { id: true, name: true, synonyms: true }, orderBy: [{ position: 'asc' }, { name: 'asc' }] });
 
-/** GET /admin/genres: removed ones last, with counts of approved creators and clients with an open account. */
+/** GET /admin/genres: removed ones last, with counts of live creators and clients with an open account. */
 async function listAdmin() {
   const [rows, creators, clients] = await Promise.all([
     prisma.genre.findMany({
@@ -28,7 +29,7 @@ async function listAdmin() {
       FROM "creator_genres" cg
       JOIN "creator_profiles" cp ON cp."id" = cg."creatorId"
       JOIN "users" u ON u."id" = cp."userId"
-      WHERE cp."status" = 'APPROVED' AND u."deletedAt" IS NULL GROUP BY cg."genreId"`,
+      WHERE ${LIVE_SQL} AND u."deletedAt" IS NULL GROUP BY cg."genreId"`,
     prisma.$queryRaw<{ id: string; n: number }[]>`
       SELECT ug."genreId" AS "id", COUNT(*)::int AS "n"
       FROM "user_genres" ug JOIN "users" u ON u."id" = ug."userId"
@@ -76,7 +77,7 @@ async function update(adminId: string, id: string, input: { name?: string; synon
   }
 }
 
-/** GET /admin/genres/report: approved creators per active genre and city (same city rule as the city counts). */
+/** GET /admin/genres/report: live creators per active genre and city (same city rule as the city counts). */
 async function report() {
   const [genres, rows, without] = await Promise.all([
     prisma.genre.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: [{ position: 'asc' }, { name: 'asc' }] }),
@@ -87,13 +88,13 @@ async function report() {
         FROM "creator_genres" cg
         JOIN "creator_profiles" cp ON cp."id" = cg."creatorId"
         JOIN "users" u ON u."id" = cp."userId"
-        WHERE cp."status" = 'APPROVED' AND u."deletedAt" IS NULL
+        WHERE ${LIVE_SQL} AND u."deletedAt" IS NULL
       ) t JOIN "genres" g ON g."id" = t."genreId" AND g."active"
       GROUP BY g."id", t."city"`,
     prisma.$queryRaw<{ n: number }[]>`
       SELECT COUNT(*)::int AS "n"
       FROM "creator_profiles" cp JOIN "users" u ON u."id" = cp."userId"
-      WHERE cp."status" = 'APPROVED' AND u."deletedAt" IS NULL
+      WHERE ${LIVE_SQL} AND u."deletedAt" IS NULL
         AND NOT EXISTS (SELECT 1 FROM "creator_genres" cg JOIN "genres" g ON g."id" = cg."genreId" AND g."active" WHERE cg."creatorId" = cp."id")`,
   ]);
   return {

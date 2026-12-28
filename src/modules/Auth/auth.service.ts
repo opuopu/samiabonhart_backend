@@ -20,6 +20,7 @@ import { answerSmsChallenge, checkSmsCode, openSmsChallenge, sendSmsCode, smsCon
 import { TSocialIdentity, verifyAppleIdToken, verifyGoogleIdToken } from './auth.social';
 import { adminSessionValid, enableTwoFactor, setupTwoFactor, startTwoFactor, verifyTwoFactor } from './auth.twoFactor';
 import { accessFor, assertCreatorAccess } from '../CreatorAccess/creatorAccess.service';
+import { getArea } from '../SignupArea/signupArea.service';
 import {
   checkHandleRules,
   codeMatches,
@@ -68,6 +69,8 @@ export const toPublicUser = (u: TUser) => {
     avatarUrl: u.avatarUrl,
     role: u.role,
     emailVerified: !!u.emailVerifiedAt,
+    /** False for Apple and Google accounts: they confirm account deletion with an email code. */
+    hasPassword: !!u.passwordHash,
     phone: u.phone ?? null,
     phoneVerified: !!u.phone && !!u.phoneVerifiedAt,
     marketingOptIn: !!u.marketingOptIn,
@@ -86,6 +89,7 @@ export const toPublicUser = (u: TUser) => {
 const CODE_SUBJECT: Record<TCodePurpose, string> = {
   VERIFY_EMAIL: 'Your Makora verification code',
   RESET_PASSWORD: 'Reset your Makora password',
+  DELETE_ACCOUNT: 'Your code to delete your Makora account',
 };
 
 const escapeHtml = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -114,7 +118,7 @@ const resetEmail = (link: string, code: string) => {
 };
 
 /** `resetUserId` is given for RESET_PASSWORD: the same email then also carries a reset link. */
-const issueCode = async (email: string, purpose: TCodePurpose, resetUserId?: string): Promise<boolean> => {
+export const issueCode = async (email: string, purpose: TCodePurpose, resetUserId?: string): Promise<boolean> => {
   const latest = await prisma.authCode.findFirst({
     where: { email, purpose, usedAt: null },
     orderBy: { createdAt: 'desc' },
@@ -140,7 +144,9 @@ const issueCode = async (email: string, purpose: TCodePurpose, resetUserId?: str
   const body =
     purpose === CODE_PURPOSE.resetPassword && resetUserId
       ? resetEmail(resetLink(await createResetToken(resetUserId)), code)
-      : { text: `Your code is ${code}. It expires in ${CODE_TTL_MS / 60000} minutes. If you did not ask for it, ignore this email.` };
+      : purpose === CODE_PURPOSE.deleteAccount
+        ? { text: `Your code to delete your Makora account is ${code}. It expires in ${CODE_TTL_MS / 60000} minutes. If you did not ask for it, do not share it and ignore this email. Your account stays open.` }
+        : { text: `Your code is ${code}. It expires in ${CODE_TTL_MS / 60000} minutes. If you did not ask for it, ignore this email.` };
   let sent = false;
   try {
     sent = (await sendEmail({ to: email, subject: CODE_SUBJECT[purpose], ...body })) !== false;
@@ -535,7 +541,11 @@ const getUser = async (userId: string) => {
   return user;
 };
 
-const me = async (userId: string) => ({ ...toPublicUser(await getUser(userId)), creatorAccess: await accessFor(userId) });
+const me = async (userId: string) => {
+  const user = toPublicUser(await getUser(userId));
+  const [creatorAccess, signupArea] = await Promise.all([accessFor(userId), getArea(userId)]);
+  return { ...user, onboarding: { ...user.onboarding, needsArea: !signupArea.allowed && !signupArea.creator }, creatorAccess, signupArea };
+};
 
 const suggestHandles = async (base: string) => {
   const stem = base.replace(/[^a-z0-9._]/g, '').replace(/^\.+|\.+$/g, '').slice(0, 15) || 'user';

@@ -5,6 +5,7 @@ import { getBusinessRule } from '../../lib/businessRules';
 import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
+import { isLive } from '../CreatorProfile/creatorLive';
 import { getOwnCreator } from '../CreatorProfile/creatorProfile.service';
 import { recordViolation } from '../Strike/violation.service';
 import { assertCreatorPlus, isRemote } from './offer.remote';
@@ -129,8 +130,8 @@ const listMine = async (userId: string) => {
 };
 
 const listForCreator = async (viewerId: string, creatorId: string) => {
-  const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true } });
-  if (!creator) return [];
+  const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
+  if (!creator || (creator.userId !== viewerId && !isLive(creator))) return [];
   const offers = await prisma.offer.findMany({ where: { creatorId, ...LISTED_OFFER }, orderBy: { priceCents: 'asc' } });
   return offersFor(viewerId, creator.userId, offers);
 };

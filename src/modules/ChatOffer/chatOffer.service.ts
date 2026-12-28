@@ -13,6 +13,7 @@ import { rule } from '../Booking/booking.rules';
 import { assertCreatorCanWork, closeChatOfferPayment } from '../Booking/booking.service';
 import { CHAT_OPEN_STATUSES, PRE_TRIP_STATUSES } from '../Message/message.constant';
 import { isBlockedEitherWay } from '../Message/message.service';
+import { assertSelfLive } from '../CreatorProfile/creatorLive';
 import { assertCreatorPlus, isRemote } from '../Offer/offer.remote';
 import { recordViolation } from '../Strike/violation.service';
 import { conflict, creatorBusy, notOpen, PAYING, tellChatOffer } from './chatOffer.shared';
@@ -68,7 +69,7 @@ export async function sendChatOffer(userId: string, input: TSendInput, now = new
   const ref: TChatRef = input.conversationId ? { conversationId: input.conversationId } : { bookingId: input.bookingId };
   const { clientId, creator, side, status } = await loadChat(userId, ref);
   if (side !== 'creator') throw forbidden('Only the creator can send an offer');
-  if (creator.status !== 'APPROVED') throw forbidden('Your creator profile is not live');
+  assertSelfLive(creator);
   if (await isBlockedEitherWay(clientId, userId)) throw forbidden('You cannot message this user');
   // Same rule as writing a message in this chat.
   if (status && !CHAT_OPEN_STATUSES.includes(status) && !(PRE_TRIP_STATUSES.includes(status) && (await isPlus(userId)))) {

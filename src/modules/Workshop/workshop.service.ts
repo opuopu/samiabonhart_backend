@@ -8,6 +8,7 @@ import {
   assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, refundEvent, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
 import { TAKEN_STATUSES, workshopCancelled } from '../SeatPayment/seatPayment.store';
+import { assertAreaOpen } from '../SignupArea/signupArea.service';
 import { MILES_TO_METERS } from '../Discovery/discovery.constant';
 import { haversineMi, roundMi } from '../Discovery/discovery.service';
 
@@ -167,6 +168,10 @@ export async function hostedWorkshops(hostId: string) {
  * `clientSecret`; the webhook marks it PAID. Calling again while unpaid returns a fresh secret.
  */
 export async function enrol(userId: string, workshopId: string, now = new Date()) {
+  // Joining is a client action (ADR-0025). A seat they already have is left alone.
+  const seat = await prisma.workshopEnrolment.findFirst({ where: { workshopId, userId }, select: { paymentStatus: true } });
+  if (!seat || seat.paymentStatus === 'REFUNDED') await assertAreaOpen(userId);
+
   const checks = async (tx: Tx) => {
     const w = await tx.workshop.findUnique({ where: { id: workshopId }, select: { hostId: true, startsAt: true, seats: true, priceCents: true, cancelledAt: true } });
     if (!w || workshopCancelled(w)) throw notFound();

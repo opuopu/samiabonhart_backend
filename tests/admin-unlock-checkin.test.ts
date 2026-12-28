@@ -11,7 +11,7 @@ const db = vi.hoisted(() => {
   return {
     user: model('findUnique'),
     adminUser: model('findUnique'),
-    auditLog: model('create'),
+    auditLog: model('create', 'count'),
     booking: model('findUnique', 'updateMany'),
     creatorProfile: model('findMany', 'count'),
     $transaction: vi.fn(),

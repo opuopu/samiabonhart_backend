@@ -8,6 +8,7 @@ import { initRealtime } from './realtime';
 import { logger } from './lib/logger';
 import { ensureReferenceData } from './lib/referenceData';
 import { seedAdminOnStart } from './lib/seedAdmin';
+import { recalcMarkets } from './modules/SignupArea/market.service';
 import { ensureMissingReferralCodes } from './modules/Referral/referral.code';
 import { installAiProvider } from './lib/ai/anthropicProvider';
 
@@ -19,6 +20,7 @@ async function main() {
     await prisma.$connect();
     logger.info('database connected');
     logger.info(await ensureReferenceData(), 'reference data ready');
+    logger.info({ count: await recalcMarkets() }, 'creator markets ready');
     logger.info({ count: await ensureMissingReferralCodes() }, 'missing referral codes ready');
     await seedAdminOnStart();
     installAiProvider();

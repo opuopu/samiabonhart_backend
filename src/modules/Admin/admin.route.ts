@@ -73,6 +73,11 @@ router.put('/business-rules/:key', A, validateRequest(V.ruleSchema), C.setRule);
 router.get('/cities', A, C.listCities);
 router.post('/cities', A, validateRequest(V.cityCreateSchema), C.createCity);
 router.patch('/cities/:id', A, validateRequest(V.cityUpdateSchema), C.updateCity);
+// ADR-0024: who waits for Makora to open near them.
+router.post('/cities/:id/notify-waitlist', A, C.notifyWaitlist);
+router.get('/signup-area', A, C.signupArea);
+router.get('/signup-area/waiting', A, C.listWaiting);
+router.get('/signup-area/waiting.csv', A, C.waitingCsv);
 router.get('/audit-log', requireTechnicalRead, C.listAudit);
 // ADR-0017: support inbox and AI tools (logs and usage are ADMIN only inside).
 router.use('/tickets', SupportAdminRoutes);

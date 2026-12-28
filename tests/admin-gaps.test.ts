@@ -265,9 +265,11 @@ describe('cities and audit log', () => {
     expect(cityKey(' Austin, TX, USA ')).toBe('austin');
     db.city.findMany.mockResolvedValue([{ id: 'c1', name: 'Austin, TX' }, { id: 'c2', name: 'Boston' }]);
     db.$queryRaw.mockResolvedValue([{ city: 'austin', creators: 3, clients: 8 }]);
+    (db as any).creatorProfile = { findMany: async () => [] };
+    const none = { approvedCreators: 0, creatorsInReview: 0, creatorsToAsk: 0 };
     const r = await admin().get('/admin/cities').expect(200);
     expect(r.body.data).toEqual([
-      { id: 'c1', name: 'Austin, TX', creators: 3, clients: 8 }, { id: 'c2', name: 'Boston', creators: 0, clients: 0 },
+      { id: 'c1', name: 'Austin, TX', creators: 3, clients: 8, waiting: 0, ...none }, { id: 'c2', name: 'Boston', creators: 0, clients: 0, waiting: 0, ...none },
     ]);
   });
 

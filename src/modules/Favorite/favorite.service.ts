@@ -1,13 +1,14 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
+import { isLive, LIVE_WHERE } from '../CreatorProfile/creatorLive';
 import { publicOnline } from '../CreatorProfile/availableNow';
 import { haversineMi, roundMi } from '../Discovery/discovery.service';
 import { MILES_TO_METERS } from '../Discovery/discovery.constant';
 
 const add = async (userId: string, creatorId: string) => {
-  const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { id: true, userId: true } });
-  if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+  const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { id: true, userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
+  if (!creator || (creator.userId !== userId && !isLive(creator))) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   if (creator.userId === userId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot favorite yourself');
   return prisma.favorite.upsert({
     where: { userId_creatorId: { userId, creatorId } },
@@ -28,7 +29,8 @@ const milesBetween = (a: { lat: number | null; lng: number | null } | null, b: {
 const list = async (userId: string) => {
   const me = await prisma.user.findUnique({ where: { id: userId }, select: { lat: true, lng: true } });
   const rows = await prisma.favorite.findMany({
-    where: { userId },
+    // A saved creator who is not live comes back by itself when they are again.
+    where: { userId, creator: LIVE_WHERE },
     orderBy: { createdAt: 'desc' },
     select: {
       createdAt: true,

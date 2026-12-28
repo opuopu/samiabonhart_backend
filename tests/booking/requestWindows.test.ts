@@ -587,7 +587,7 @@ describe('"Available now" switch', () => {
     Object.assign(creatorRow(1), { online: false, availableUntil: null, onlineOffReason: 'IGNORED', nowIgnoredCount: 2 });
     const now = new Date();
     await CreatorProfileService.setOnline(user(1), true, now);
-    expect(creatorRow(1)).toMatchObject({ online: true, availableUntil: at(120, now), onlineOffReason: null, nowIgnoredCount: 0 });
+    expect(creatorRow(1)).toMatchObject({ online: true, availableUntil: at(480, now), onlineOffReason: null, nowIgnoredCount: 0 });
     await CreatorProfileService.setOnline(user(1), false, now);
     expect(creatorRow(1)).toMatchObject({ online: false, availableUntil: null, onlineOffReason: null });
   });

@@ -1,3 +1,4 @@
+import { settleOpening } from '../CreatorProfile/creatorLive';
 import { notifyCreatorJoined } from '../Discovery/discovery.emptyState';
 import { Buffer } from 'buffer';
 import httpStatus from 'http-status';
@@ -184,6 +185,7 @@ const applyPersonaEvent = async (
         where: { id: row.userId },
         data: { idStatus: userStatus, blueCheck: userStatus === 'VERIFIED' },
       });
+      if (userStatus !== 'VERIFIED') await settleOpening(tx, { userId: row.userId });
       await tx.creatorProfile.updateMany({
         where: { userId: row.userId },
         data: { idStatus: userStatus },

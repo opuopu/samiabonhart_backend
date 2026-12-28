@@ -11,7 +11,7 @@ const h = vi.hoisted(() => {
   const db: Record<string, any> = {
     user: model('findUnique', 'update', 'updateMany'),
     adminUser: model('findUnique'),
-    auditLog: model('create'),
+    auditLog: model('create', 'count'),
     creatorAccessCode: model('findUnique', 'findMany', 'count', 'create', 'update'),
     creatorAccessRedemption: model('findUnique', 'findMany', 'count', 'create', 'groupBy'),
     creatorAccessRequest: model('findFirst', 'findUnique', 'findUniqueOrThrow', 'findMany', 'count', 'create', 'update', 'updateMany'),
@@ -233,17 +233,17 @@ describe('creator review', () => {
 
   it('approve of an agency creator sets Featured and sends "Approved. Welcome to Makora"', async () => {
     db.creatorProfile.findUnique.mockResolvedValue(profile());
-    db.creatorProfile.update.mockImplementation(async ({ data }: any) => ({ id: 'c1', ...data }));
+    db.creatorProfile.updateMany.mockResolvedValue({ count: 1 });
     await as(staff()).post('/admin/verifications/c1/decision', { decision: 'APPROVE' }).expect(200);
-    expect(db.creatorProfile.update.mock.calls[0][0].data).toMatchObject({ status: 'APPROVED', featured: true, featuredAt: expect.any(Date) });
+    expect(db.creatorProfile.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'APPROVED', featured: true, featuredAt: expect.any(Date) });
     expect(tell).toHaveBeenCalledWith('cu', expect.any(String), expect.anything(), 'Approved. Welcome to Makora', expect.any(String));
   });
 
   it('decline stores the reason and time', async () => {
     db.creatorProfile.findUnique.mockResolvedValue(profile({ user: { creatorAccessRedemption: null } }));
-    db.creatorProfile.update.mockImplementation(async ({ data }: any) => ({ id: 'c1', ...data }));
+    db.creatorProfile.updateMany.mockResolvedValue({ count: 1 });
     await as(staff()).post('/admin/verifications/c1/decision', { decision: 'REJECT', reason: 'Add more work' }).expect(200);
-    expect(db.creatorProfile.update.mock.calls[0][0].data).toEqual({ status: 'REJECTED', declineReason: 'Add more work', declinedAt: expect.any(Date) });
+    expect(db.creatorProfile.updateMany.mock.calls[0][0].data).toEqual({ status: 'REJECTED', declineReason: 'Add more work', declinedAt: expect.any(Date) });
   });
 
   it('queue sorts agency creators first and marks them', async () => {

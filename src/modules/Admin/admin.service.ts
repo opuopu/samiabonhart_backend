@@ -1,4 +1,3 @@
-import { notifyCreatorJoined } from '../Discovery/discovery.emptyState';
 import httpStatus from 'http-status';
 import AppError, { codedError } from '../../errors/AppError';
 import { clearBusinessRuleCache, getBusinessRule } from '../../lib/businessRules';
@@ -10,18 +9,25 @@ import { withAudit } from './admin.audit';
 import { cityCounts, cityKey, plusNow } from './admin.gaps';
 import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
 import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
-import { logger } from '../../lib/logger';
 import { tell } from '../../lib/tell';
-import { ensureReferralCode } from '../Referral/referral.code';
 import { TRANSITIONS } from '../Booking/booking.constant';
 import { isDailyConfigured } from '../Booking/booking.daily';
 import { deliveryInfo } from '../Booking/booking.delivery';
 import { changeRequestsOf, noDeliveryRefundOf, reviewInfo } from '../Booking/booking.service';
 import { GENRE_LINKS_SELECT, tagsOf } from '../Genre/genre.links';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
+import { afterApproval, approvalData } from '../CreatorProfile/creatorApproval';
+import { assertCanOpen, waitingPerCity } from '../SignupArea/signupArea.admin';
+import { announceOpening, creatorsPerCity, openingAudience, TAudience } from '../SignupArea/market.admin';
+import { recalcMarkets } from '../SignupArea/market.service';
+import { SIGNUP_AREA_RULE } from '../SignupArea/signupArea.constant';
+import { admitMembers, isAreaLimited } from '../SignupArea/signupArea.service';
 import { assertCreatorReady, portfolioMin, readinessOf } from '../CreatorSetup/creatorSetup.readiness';
 
 type Q = Record<string, unknown>;
+type TCityInput = { active?: boolean; currency?: string; units?: string; lat?: number; lng?: number; signupOpen?: boolean; signupRadiusMi?: number; label?: string | null; region?: string | null };
+const DEFAULT_RADIUS_MI = 50; // same as the schema
+const queuedOf = (a: TAudience | null) => ({ clients: a?.clients.length ?? 0, creators: a?.creators.length ?? 0 });
 const range = (q: Q, field: string) => {
   const from = str(q.from);
   const to = str(q.to);
@@ -45,6 +51,8 @@ let disputeExecutor: DisputeExecutor | null = null;
 export const setDisputeExecutor = (fn: DisputeExecutor | null) => {
   disputeExecutor = fn;
 };
+
+const notInReview = () => new AppError(httpStatus.CONFLICT, 'This profile is not waiting for review');
 
 export const AdminService = {
   // ----- overview -----
@@ -111,11 +119,11 @@ export const AdminService = {
 
   // ----- verification queue -----
   async listVerifications(p: Page) {
-    // A creator whose ID check passed stays DRAFT until an admin decides, so they belong in the queue too.
-    const where = {
-      OR: [{ status: 'PENDING' as const }, { idStatus: 'PENDING' as const }, { status: 'DRAFT' as const, idStatus: 'VERIFIED' as const }],
-    };
-    const [rows, total] = await Promise.all([
+    // Only profiles that were submitted and wait for a decision (ADR-0025).
+    const where = { status: 'PENDING' as const };
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const [rows, total, autoApprovedToday] = await Promise.all([
       // Agency-code creators first (AGENCY sorts before PERSONAL; no code sorts last), then oldest first.
       prisma.creatorProfile.findMany({ where, skip: p.skip, take: p.limit,
         orderBy: [{ user: { creatorAccessRedemption: { code: { kind: 'asc' } } } }, { updatedAt: 'asc' }],
@@ -126,6 +134,7 @@ export const AdminService = {
           // Prices for the review panel.
           offers: { where: { active: true, kind: { not: 'CHAT' } }, orderBy: { priceCents: 'asc' }, select: { id: true, title: true, mode: true, durationMin: true, priceCents: true, currency: true } } } }),
       prisma.creatorProfile.count({ where }),
+      prisma.auditLog.count({ where: { action: 'CREATOR_AUTO_APPROVED', at: { gte: today } } }),
     ]);
     const min = await portfolioMin();
     return {
@@ -135,9 +144,10 @@ export const AdminService = {
           avatarUrl: r.user.avatarUrl, bio: r.bio, portfolioCount: r.portfolio?.length ?? 0,
           idStatus: r.user.idStatus, blueCheck: r.user.blueCheck, payoutReady: r.payoutReady,
         }, min);
-        return { ...r, genres: tagsOf(r.genres), agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null, readiness };
+        return { ...r, genres: tagsOf(r.genres), agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null, readiness, cityOpen: r.marketOpen, samples: r.portfolio?.length ?? 0 };
       }),
       total,
+      autoApprovedToday,
     };
   },
 
@@ -147,26 +157,44 @@ export const AdminService = {
       include: { user: { select: { creatorAccessRedemption: { select: { code: { select: { kind: true } } } } } } },
     });
     if (!c) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
-    // Same bar as submit: photo, bio, portfolio, ID and payout (ADR-0014).
+    if (c.status !== 'PENDING') throw notInReview();
+    // Same bar as submit: photo, portfolio, ID and payout (ADR-0014).
     if (decision === 'APPROVE') await assertCreatorReady(c.userId);
-    const now = new Date();
-    // Agency creators become Featured on approval, with no end date (ADR-0013).
     const agency = c.user.creatorAccessRedemption?.code.kind === 'AGENCY';
     const data = decision === 'APPROVE'
-      ? { status: 'APPROVED' as const, declineReason: null, declinedAt: null, ...(agency && !c.featured ? { featured: true, featuredAt: now } : {}) }
-      : { status: 'REJECTED' as const, declineReason: reason ?? null, declinedAt: now };
-    const out = await withAudit(adminId, `CREATOR_${decision}`, `creator:${creatorId}`, { reason, featured: 'featured' in data }, (tx) =>
-      tx.creatorProfile.update({ where: { id: creatorId }, data }));
-    await refreshTrusted(creatorId);
+      ? approvalData(c, agency)
+      : { status: 'REJECTED' as const, declineReason: reason ?? null, declinedAt: new Date() };
+    const out = await withAudit(adminId, `CREATOR_${decision}`, `creator:${creatorId}`, { reason, featured: 'featured' in data }, async (tx) => {
+      // Checked again in the write, so two admins cannot both decide.
+      const moved = await tx.creatorProfile.updateMany({ where: { id: creatorId, status: 'PENDING' }, data });
+      if (moved.count === 0) throw notInReview();
+      return tx.creatorProfile.findUnique({ where: { id: creatorId } });
+    });
     if (decision === 'APPROVE') {
-      // The approval stands if this fails: the code is then made when the creator first opens it (ADR-0021).
-      await ensureReferralCode(c).catch((err) => logger.warn({ err, creatorId }, 'referral code not created yet'));
-      void notifyCreatorJoined(c.userId);
-      tell(c.userId, 'access.creator_approved', { creatorId }, 'Approved. Welcome to Makora', 'Your creator profile was approved. You can now go live and take bookings.');
+      await afterApproval(c);
     } else {
+      await refreshTrusted(creatorId);
       tell(c.userId, 'access.creator_declined', { creatorId, reason: reason ?? null }, 'About your creator profile',
         `Your creator profile was not approved this time.${reason ? ` Reason: ${reason}` : ''} You can submit it again later.`);
     }
+    return out;
+  },
+
+  /**
+   * "Ask for more": back to DRAFT with the reason. Not a decline, so there is no wait before they submit again.
+   * The kept reason sends that next submit to the review queue, also with a code or with auto-approve on.
+   */
+  async askForMore(adminId: string, creatorId: string, text: string) {
+    const reason = text.trim();
+    const c = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true } });
+    if (!c) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+    const out = await withAudit(adminId, 'CREATOR_ASK_MORE', `creator:${creatorId}`, { reason }, async (tx) => {
+      const moved = await tx.creatorProfile.updateMany({ where: { id: creatorId, status: 'PENDING' }, data: { status: 'DRAFT', declineReason: reason } });
+      if (moved.count === 0) throw notInReview();
+      return tx.creatorProfile.findUnique({ where: { id: creatorId } });
+    });
+    tell(c.userId, 'access.creator_ask_more', { creatorId, reason }, 'One more thing for your creator profile',
+      `We looked at your creator profile and need a little more: ${reason} Update your profile and submit it again when you are ready.`);
     return out;
   },
 
@@ -361,22 +389,58 @@ export const AdminService = {
     if (key === 'REMOTE_SESSIONS_ENABLED' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Remote sessions must be true or false');
     // Nobody should pay for a call that cannot happen (ADR-0023).
     if (key === 'REMOTE_SESSIONS_ENABLED' && value === true && !isDailyConfigured()) throw new AppError(httpStatus.CONFLICT, 'Add the Daily key on the server before switching this on');
-    const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note }, (tx) =>
-      tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note }, update: { value: value as never, ...(note !== undefined ? { note } : {}) } }));
+    if (key === SIGNUP_AREA_RULE && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'The sign-up limit must be true or false');
+    if (key === 'CREATOR_AUTO_APPROVE' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Auto-approve must be true or false');
+    const limitStarts = key === SIGNUP_AREA_RULE && value === true && !(await isAreaLimited());
+    const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note }, async (tx) => {
+      if (limitStarts) await admitMembers(tx);
+      const saved = await tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note }, update: { value: value as never, ...(note !== undefined ? { note } : {}) } });
+      if (key === SIGNUP_AREA_RULE) await recalcMarkets(tx);
+      return saved;
+    });
     clearBusinessRuleCache();
     return out;
   },
 
   // ----- cities -----
-  /** Each city with its approved creators and its clients (ADR-0021). */
+  /** Each city with creators and clients by city name (ADR-0021), and by distance the people waiting and its creators (ADR-0024, ADR-0025). */
   async listCities() {
     const [cities, counts] = await Promise.all([prisma.city.findMany({ orderBy: { name: 'asc' } }), cityCounts()]);
-    return cities.map((c) => ({ ...c, ...(counts.get(cityKey(c.name)) ?? { creators: 0, clients: 0 }) }));
+    const [waiting, creators] = await Promise.all([waitingPerCity(cities), creatorsPerCity(cities)]);
+    return cities.map((c, i) => ({ ...c, ...(counts.get(cityKey(c.name)) ?? { creators: 0, clients: 0 }), waiting: waiting[i], ...creators[i] }));
   },
-  createCity: (adminId: string, d: { name: string; country: string; active?: boolean; currency?: string; units?: string; lat?: number; lng?: number }) =>
-    withAudit(adminId, 'CITY_CREATE', `city:${d.name}`, { ...d }, (tx) => tx.city.create({ data: d })),
-  updateCity: (adminId: string, id: string, d: { name?: string; country?: string; active?: boolean; currency?: string; units?: string; lat?: number; lng?: number }) =>
-    withAudit(adminId, 'CITY_UPDATE', `city:${id}`, { ...d }, (tx) => tx.city.update({ where: { id }, data: d })),
+  /** Switching a city On tells the people waiting and the approved creators there, once per person. */
+  async createCity(adminId: string, d: TCityInput & { name: string; country: string }) {
+    assertCanOpen(d);
+    // Found before the save: if this fails, the city is not On yet and the admin can try again.
+    const audience = d.signupOpen
+      ? await openingAudience({ name: d.name, label: d.label, lat: d.lat ?? null, lng: d.lng ?? null, signupRadiusMi: d.signupRadiusMi ?? DEFAULT_RADIUS_MI })
+      : null;
+    const queued = queuedOf(audience);
+    const city = await withAudit(adminId, 'CITY_CREATE', `city:${d.name}`, { ...d, ...(audience ? { queued } : {}) }, async (tx) => {
+      const saved = await tx.city.create({ data: d });
+      await recalcMarkets(tx);
+      return saved;
+    });
+    if (audience) announceOpening(city, audience);
+    return { ...city, queued };
+  },
+  async updateCity(adminId: string, id: string, d: TCityInput & { name?: string; country?: string }) {
+    const before = await prisma.city.findUnique({ where: { id } });
+    if (!before) throw new AppError(httpStatus.NOT_FOUND, 'City not found');
+    assertCanOpen(d, before);
+    const audience = d.signupOpen && !before.signupOpen
+      ? await openingAudience({ name: d.name ?? before.name, label: d.label === undefined ? before.label : d.label, lat: d.lat ?? before.lat, lng: d.lng ?? before.lng, signupRadiusMi: d.signupRadiusMi ?? before.signupRadiusMi })
+      : null;
+    const queued = queuedOf(audience);
+    const city = await withAudit(adminId, 'CITY_UPDATE', `city:${id}`, { ...d, ...(audience ? { queued } : {}) }, async (tx) => {
+      const saved = await tx.city.update({ where: { id }, data: d });
+      await recalcMarkets(tx, before.signupOpen && d.signupOpen === false);
+      return saved;
+    });
+    if (audience) announceOpening(city, audience);
+    return { ...city, queued };
+  },
 
   // ----- creators who left (ADR-0015) -----
   async listLeftCreators(p: Page) {

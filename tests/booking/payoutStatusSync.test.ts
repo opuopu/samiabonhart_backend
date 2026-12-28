@@ -43,14 +43,14 @@ describe('GET /payments/connect/status fallback sync', () => {
     expect(retrieveCalls()).toBe(1);
   });
 
-  it('asks Stripe at most once per 30 s per creator', async () => {
+  it('asks Stripe at most once per 5 s per creator', async () => {
     await payoutStatus('u-1');
     await payoutStatus('u-1');
-    vi.setSystemTime(new Date('2026-12-13T10:00:29Z'));
+    vi.setSystemTime(new Date('2026-12-13T10:00:04Z'));
     await payoutStatus('u-1');
     expect(retrieveCalls()).toBe(1);
 
-    vi.setSystemTime(new Date('2026-12-13T10:00:31Z'));
+    vi.setSystemTime(new Date('2026-12-13T10:00:06Z'));
     provider.account = { chargesEnabled: true, payoutsEnabled: true, detailsSubmitted: true };
     expect((await payoutStatus('u-1')).payoutReady).toBe(true);
     expect(retrieveCalls()).toBe(2);

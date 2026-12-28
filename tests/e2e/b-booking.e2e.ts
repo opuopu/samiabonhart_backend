@@ -146,7 +146,7 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
     expect(done.ratingCount).toBe(1);
   });
 
-  it('lists a verified creator in the admin approval queue before approval', async () => {
+  it('a verified creator who did not submit is not in the admin approval queue', async () => {
     const a = await admin();
     const { signUp, setRole, personaWebhook, grantCreatorAccess } = await import('./helpers');
     const u = await signUp('queued');
@@ -158,7 +158,7 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
     await personaWebhook(r.body.data.inquiryId, 'approved');
     r = await api().get(`${V1}/admin/verifications`).set(bearer(a));
     expect(r.status).toBe(200);
-    expect(r.body.data.map((x: { id: string }) => x.id)).toContain(profileId);
+    expect(r.body.data.map((x: { id: string }) => x.id)).not.toContain(profileId);
   });
 
   it('a creator who verifies ID before making the profile is still discoverable', async () => {

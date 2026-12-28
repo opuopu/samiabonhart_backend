@@ -6,7 +6,10 @@ const db = vi.hoisted(() => {
     genre: { count: fn() },
     creatorGenre: { count: fn(), deleteMany: fn(), createMany: fn() },
     userGenre: { deleteMany: fn(), createMany: fn() },
-    creatorProfile: { findUnique: fn(), update: fn(), create: fn(), updateMany: fn() },
+    creatorProfile: { findUnique: fn(), update: fn(), create: fn(), updateMany: fn(), count: async () => 0 },
+    creatorAccessRedemption: { count: async () => 0 },
+    businessRule: { findUnique: async () => null },
+    $queryRaw: async () => [],
     user: { findUnique: fn(), update: fn() },
     portfolioItem: { count: fn() },
   };
@@ -126,8 +129,8 @@ describe('search SQL', () => {
 describe('readiness', () => {
   const ready = () => {
     db.user.findUnique.mockImplementation(async (a: any) =>
-      a.select?.lat ? { lat: 1, lng: 2 } : { avatarUrl: 'x', idStatus: 'VERIFIED', blueCheck: true });
-    db.creatorProfile.findUnique.mockResolvedValue({ bio: 'b', payoutReady: true, _count: { portfolio: 3 } });
+      a.select?.lat ? { lat: 1, lng: 2, homeCity: 'Miami' } : { avatarUrl: 'x', idStatus: 'VERIFIED', blueCheck: true });
+    db.creatorProfile.findUnique.mockResolvedValue({ displayName: 'Ana', city: 'Miami', bio: 'b', payoutReady: true, _count: { portfolio: 3 } });
   };
 
   it('submit needs a genre: missing key sits after bio', async () => {

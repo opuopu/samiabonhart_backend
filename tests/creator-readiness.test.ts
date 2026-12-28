@@ -20,6 +20,7 @@ const CP = 'creator-1';
 /** The fakes ignore select/include: add the bits the code reads (_count, user relation). */
 function withRelations(db: any) {
   db.portfolioItem = table('portfolioItem');
+  db.creatorAccessRedemption = table('creatorAccessRedemption');
   db.creatorGenre = { count: async () => h.genres };
   const find = db.creatorProfile.findUnique;
   db.creatorProfile.findUnique = async (args: any) => {
@@ -110,17 +111,25 @@ describe('submit', () => {
     const err: any = await CreatorProfileService.submit(USER).catch((e) => e);
     expect(err.statusCode).toBe(422);
     expect(err.code).toBe('CREATOR_NOT_READY');
-    expect(err.data.missing).toEqual(['photo', 'portfolio', 'payout']);
+    expect(err.data.missing).toEqual(['photo', 'portfolio']);
     expect(err.data.readiness).toEqual({ photo: false, bio: true, portfolioCount: 2, portfolioMin: 3, id: true, payout: false, ready: false });
-    expect(err.message).toContain('photo, portfolio, payout');
+    expect(err.message).toContain('photo, portfolio');
     expect(h.db.creatorProfile.rows[0].status).toBe('DRAFT');
   });
 
-  it('unverified ID blocks submit', async () => {
-    await seedCreator({ id: false });
+  it('ID and payouts are not needed to submit or to be approved, only for the full checklist (ADR-0025)', async () => {
+    await seedCreator({ id: false, payout: false });
+    expect((await CreatorSetupService.getChecklist(USER)).done).toBe(false);
+    expect((await CreatorProfileService.submit(USER)).status).toBe('PENDING');
+    await AdminService.decideVerification('admin-1', CP, 'APPROVE');
+    expect(h.db.creatorProfile.rows[0]).toMatchObject({ status: 'APPROVED', idStatus: 'NONE', payoutReady: false });
+  });
+
+  it('a name and a city are needed too', async () => {
+    await seedCreator();
+    Object.assign(h.db.creatorProfile.rows[0], { displayName: ' ', city: null });
     const err: any = await CreatorProfileService.submit(USER).catch((e) => e);
-    expect(err.code).toBe('CREATOR_NOT_READY');
-    expect(err.data.missing).toEqual(['id']);
+    expect(err.data.missing).toEqual(['name', 'location']);
   });
 
   it('no saved position blocks submit and leaves the profile item open', async () => {
@@ -143,12 +152,20 @@ describe('submit', () => {
 });
 
 describe('admin approve and queue', () => {
+  it('a bio is optional for submit and approve', async () => {
+    await seedCreator({ bio: '' });
+    expect((await CreatorSetupService.getChecklist(USER)).done).toBe(true);
+    await CreatorProfileService.submit(USER);
+    await AdminService.decideVerification('admin-1', CP, 'APPROVE');
+    expect(h.db.creatorProfile.rows[0].status).toBe('APPROVED');
+  });
+
   it('approve refuses with 422 CREATOR_NOT_READY and writes nothing', async () => {
-    await seedCreator({ status: 'PENDING', bio: '' });
+    await seedCreator({ status: 'PENDING', photo: false });
     const err: any = await AdminService.decideVerification('admin-1', CP, 'APPROVE').catch((e) => e);
     expect(err.statusCode).toBe(422);
     expect(err.code).toBe('CREATOR_NOT_READY');
-    expect(err.data.missing).toEqual(['bio']);
+    expect(err.data.missing).toEqual(['photo']);
     expect(h.db.creatorProfile.rows[0].status).toBe('PENDING');
     expect(h.db.auditLog.rows).toHaveLength(0);
   });

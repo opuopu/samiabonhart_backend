@@ -172,6 +172,17 @@ describe('POST /verification/session', () => {
   });
 });
 
+it('a live creator who loses the ID check is not shown the old opening later', async () => {
+  const c = fakePrisma.creatorProfile.rows[0];
+  const lose = async (id: string) => { const b = event(id, 'declined'); await post(b, sign(b)); };
+  Object.assign(c, { status: 'APPROVED', marketOpen: true, idStatus: 'NONE', openToldAt: new Date() });
+  await lose('evt_l1');
+  expect(c.openToldAt.getTime()).toBeGreaterThan(0);
+  c.idStatus = 'VERIFIED';
+  await lose('evt_l2');
+  expect(c).toMatchObject({ idStatus: 'FAILED', openToldAt: new Date(0) });
+});
+
 describe('creator setup and requireVerifiedCreator', () => {
   it('checklist shows ID missing until verified', async () => {
     // Photo, bio, place and portfolio are done, so only the ID item is left.

@@ -4,31 +4,39 @@ import AppError, { codedError } from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
+import { CODE_PURPOSE } from '../Auth/auth.constant';
+import { consumeCode, issueCode } from '../Auth/auth.service';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { assertCanLeave, leftColumns, removeCreatorPerks } from '../CreatorProfile/creatorProfile.leave';
 import { deleteStripeCustomer } from '../Payment/payment.customer';
 import { deleteUserObjects } from '../Upload/upload.service';
-import { DELETE_ACCOUNT_CODES as CODES, OPEN_BOOKING_STATUSES, RECENT_SIGNIN_MINUTES } from './user.constant';
+import { DELETE_ACCOUNT_CODES as CODES, OPEN_BOOKING_STATUSES } from './user.constant';
 
 // AUTH-11: delete my account. Personal data is wiped or anonymised; bookings, reviews and the
 // ledger stay (money records must be kept) but now point at an anonymous user.
 
-export type TDeleteInput = { password?: string; reason?: string };
-/** Seconds since epoch when the access token was issued (JWT `iat`). */
-export type TDeleteContext = { tokenIssuedAt?: number; now?: Date };
+export type TDeleteInput = { password?: string; code?: string; reason?: string };
+export type TDeleteContext = { now?: Date };
 
-/** Password users confirm with their password; anyone may instead have signed in very recently. */
-export function assertReauth(passwordHash: string | null, passwordOk: boolean | null, ctx: TDeleteContext) {
-  if (passwordOk === false) throw codedError(httpStatus.FORBIDDEN, 'That password is not right.', CODES.wrongPassword);
-  if (passwordOk === true) return;
-  const now = (ctx.now ?? new Date()).getTime();
-  const recent = !!ctx.tokenIssuedAt && now - ctx.tokenIssuedAt * 1000 <= RECENT_SIGNIN_MINUTES * 60_000;
-  if (recent) return;
-  throw codedError(
-    httpStatus.FORBIDDEN,
-    passwordHash ? 'Enter your password to delete your account.' : 'Please sign in again, then delete your account.',
-    CODES.reauthRequired,
-  );
+/** An account with a password confirms with it, every time. A signed-in phone alone is never enough. */
+async function assertPassword(passwordHash: string, password: string | undefined) {
+  if (!password) throw codedError(httpStatus.FORBIDDEN, 'Enter your password to delete your account.', CODES.passwordRequired);
+  if (!(await bcryptJs.compare(password, passwordHash))) {
+    throw codedError(httpStatus.FORBIDDEN, 'That password is not right.', CODES.wrongPassword);
+  }
+}
+
+/** Apple and Google accounts have no password: emails them the code that confirms the deletion. */
+export async function sendDeleteCode(userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user || user.deletedAt) throw new AppError(httpStatus.NOT_FOUND, 'User not found.');
+  if (user.passwordHash) throw codedError(httpStatus.BAD_REQUEST, 'Enter your password to delete your account.', CODES.passwordRequired);
+  // Say so now if the account cannot be deleted yet, before a code is sent.
+  await assertCanDelete(userId);
+  if (!(await issueCode(user.email.toLowerCase(), CODE_PURPOSE.deleteAccount))) {
+    throw new AppError(httpStatus.BAD_GATEWAY, 'We could not send the code. Try again.');
+  }
+  return { email: user.email };
 }
 
 /**
@@ -58,9 +66,11 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user || user.deletedAt) throw new AppError(httpStatus.NOT_FOUND, 'User not found.');
 
-  const passwordOk = input.password && user.passwordHash ? await bcryptJs.compare(input.password, user.passwordHash) : input.password ? false : null;
-  assertReauth(user.passwordHash, passwordOk, ctx);
+  if (user.passwordHash) await assertPassword(user.passwordHash, input.password);
+  else if (!input.code) throw codedError(httpStatus.FORBIDDEN, 'Enter the code we emailed you to delete your account.', CODES.codeRequired);
   const profile = await assertCanDelete(userId);
+  // After the checks above, so a blocked deletion does not use up the code.
+  if (!user.passwordHash) await consumeCode(user.email.toLowerCase(), CODE_PURPOSE.deleteAccount, input.code as string);
 
   const now = ctx.now ?? new Date();
   // Store subscriptions can only be cancelled by the user in the App Store / Play Store.
@@ -93,6 +103,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
         phoneVerifiedAt: null,
         marketingOptIn: false,
         marketingOptInAt: null,
+        signupAreaAt: null,
         deletedAt: now,
       },
     });
@@ -108,6 +119,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
     await tx.idempotencyKey.deleteMany({ where: { userId } });
     await tx.creatorAccessRequest.deleteMany({ where: { userId } });
     await tx.userGenre.deleteMany({ where: { userId } });
+    await tx.signupWaitlist.deleteMany({ where: { userId } });
     if (profile) {
       await tx.creatorProfile.update({
         where: { id: profile.id },
@@ -119,6 +131,8 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
           languages: [],
           gear: [],
           gearCamera: null,
+          gearCameras: [],
+          gearCameraOther: null,
           gearModel: null,
           ...leftColumns(profile.leftAt ?? now),
           availability: {},
@@ -150,19 +164,5 @@ async function removeUserMedia(userId: string) {
     await deleteUserObjects(userId);
   } catch (err) {
     logger.warn({ err, userId }, 'account delete: removing stored media failed');
-  }
-}
-
-/** JWT `iat` (seconds) of the bearer token. The token is already verified by auth(). */
-export function tokenIssuedAt(authorization?: string): number | undefined {
-  if (!authorization) return undefined;
-  const token = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : authorization.trim();
-  const part = token.split('.')[1];
-  if (!part) return undefined;
-  try {
-    const payload = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as { iat?: unknown };
-    return typeof payload.iat === 'number' ? payload.iat : undefined;
-  } catch {
-    return undefined;
   }
 }

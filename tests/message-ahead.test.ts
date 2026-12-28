@@ -19,12 +19,13 @@ vi.mock('../src/modules/Moderation/moderation.ai', () => ({ screenMessageLater: 
 import { isPlus } from '../src/lib/plus';
 import { UpgradeRequiredError } from '../src/lib/upgrade';
 import { MESSAGE_AHEAD_DAILY_LIMIT } from '../src/modules/Message/message.constant';
-import { listConversations, messageAhead, sendConversationMessage } from '../src/modules/Message/message.service';
+import { listConversations, messageAhead, sendConversationMessage, startConversation } from '../src/modules/Message/message.service';
 
 const CLIENT = 'client-1';
 const MAKER = 'maker-user';
 const PROFILE = '7f1f8f4e-0f43-4a53-9a5e-0d2d6f3d9b21';
 const CONV = 'conv-1';
+const LIVE = { status: 'APPROVED', idStatus: 'VERIFIED', payoutReady: true, marketOpen: true };
 const user = (id: string) => ({ id, displayName: id, handle: id, avatarUrl: null, creator: null });
 const conversationRow = { id: CONV, clientId: CLIENT, creatorId: PROFILE, bookingId: null, client: user(CLIENT), creator: { userId: MAKER, user: user(MAKER) } };
 
@@ -32,7 +33,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(isPlus).mockResolvedValue(true);
   h.notify.mockResolvedValue(null);
-  db.creatorProfile.findUnique.mockResolvedValue({ id: PROFILE, userId: MAKER, status: 'APPROVED', user: { suspendedAt: null, deletedAt: null } });
+  db.creatorProfile.findUnique.mockResolvedValue({ id: PROFILE, userId: MAKER, ...LIVE, user: { suspendedAt: null, deletedAt: null } });
   db.block.findFirst.mockResolvedValue(null);
   db.conversation.findUnique.mockResolvedValue(null);
   db.conversation.count.mockResolvedValue(0);
@@ -60,9 +61,18 @@ describe('entitlement', () => {
   it('the creator must be live', async () => {
     db.creatorProfile.findUnique.mockResolvedValue({ id: PROFILE, userId: MAKER, status: 'PENDING', user: { suspendedAt: null, deletedAt: null } });
     await expect(messageAhead(CLIENT, PROFILE, 'Hi')).rejects.toThrow('Creator not found');
-    db.creatorProfile.findUnique.mockResolvedValue({ id: PROFILE, userId: MAKER, status: 'APPROVED', user: { suspendedAt: new Date(), deletedAt: null } });
+    db.creatorProfile.findUnique.mockResolvedValue({ id: PROFILE, userId: MAKER, ...LIVE, user: { suspendedAt: new Date(), deletedAt: null } });
     await expect(messageAhead(CLIENT, PROFILE, 'Hi')).rejects.toThrow('Creator not found');
     expect(db.message.create).not.toHaveBeenCalled();
+  });
+
+  it.each([['idStatus', 'NONE'], ['payoutReady', false], ['marketOpen', false]])('not live (%s): no new chat, but an open one goes on', async (key, value) => {
+    db.creatorProfile.findUnique.mockResolvedValue({ id: PROFILE, userId: MAKER, ...LIVE, [key]: value, user: { suspendedAt: null, deletedAt: null } });
+    await expect(messageAhead(CLIENT, PROFILE, 'Hi')).rejects.toMatchObject({ statusCode: 404 });
+    await expect(startConversation(CLIENT, PROFILE)).rejects.toMatchObject({ statusCode: 404 });
+    db.conversation.findUnique.mockResolvedValue({ id: CONV });
+    expect(await messageAhead(CLIENT, PROFILE, 'Hi')).toMatchObject({ sent: true });
+    expect(await startConversation(CLIENT, PROFILE)).toEqual({ id: CONV });
   });
 });
 

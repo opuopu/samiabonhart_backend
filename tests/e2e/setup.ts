@@ -8,6 +8,7 @@ vi.mock('../../src/lib/email', async () => {
   return {
     sendEmail: async (mail: { to: string; subject: string; text: string }) => {
       f.outbox.push({ to: mail.to, subject: mail.subject, text: mail.text });
+      return true;
     },
   };
 });
@@ -59,6 +60,8 @@ beforeAll(async () => {
   for (const [key, { value, note }] of Object.entries(BUSINESS_RULE_DEFAULTS)) {
     await prisma.businessRule.upsert({ where: { key }, update: { value: value as never, note }, create: { key, value: value as never, note } });
   }
+  // The people in these tests live outside the open sign-up areas.
+  await prisma.businessRule.update({ where: { key: 'SIGNUP_AREA_LIMIT' }, data: { value: false } });
   clearBusinessRuleCache();
 
   fakeStripe.reset();

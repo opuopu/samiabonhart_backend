@@ -10,7 +10,7 @@ const db = vi.hoisted(() => {
     ledgerEntry: { count: fn() },
     refreshToken: { updateMany: fn() },
     device: { deleteMany: fn() },
-    authCode: { deleteMany: fn() },
+    authCode: { deleteMany: fn(), findFirst: fn(), create: fn(), update: fn(), updateMany: fn() },
     favorite: { deleteMany: fn() },
     inspirationItem: { deleteMany: fn() },
     notification: { deleteMany: fn() },
@@ -19,6 +19,7 @@ const db = vi.hoisted(() => {
     idempotencyKey: { deleteMany: fn() },
     creatorAccessRequest: { deleteMany: fn() },
     userGenre: { deleteMany: fn() },
+    signupWaitlist: { deleteMany: fn() },
     creatorGenre: { deleteMany: fn() },
     offer: { updateMany: fn() },
     portfolioItem: { deleteMany: fn() },
@@ -36,10 +37,13 @@ vi.mock('../src/modules/Upload/upload.service', () => storage);
 const plus = vi.hoisted(() => ({ isPlus: vi.fn() }));
 vi.mock('../src/lib/plus', () => plus);
 
-import { deleteMyAccount, tokenIssuedAt } from '../src/modules/User/user.account';
+const mail = vi.hoisted(() => ({ sendEmail: vi.fn() }));
+vi.mock('../src/lib/email', () => mail);
+
+import { hashCode } from '../src/modules/Auth/auth.utils';
+import { deleteMyAccount, sendDeleteCode } from '../src/modules/User/user.account';
 
 const NOW = new Date('2026-12-07T12:00:00Z');
-const nowSec = NOW.getTime() / 1000;
 let hash: string;
 
 beforeEach(async () => {
@@ -53,7 +57,21 @@ beforeEach(async () => {
   db.creatorAccessRedemption.deleteMany.mockResolvedValue({ count: 0 });
   storage.deleteUserObjects.mockResolvedValue(0);
   plus.isPlus.mockResolvedValue(false);
+  db.authCode.findFirst.mockResolvedValue(null);
+  db.authCode.create.mockResolvedValue({ id: 'code1' });
+  db.authCode.updateMany.mockResolvedValue({ count: 1 });
+  mail.sendEmail.mockResolvedValue(true);
 });
+
+/** A Google or Apple account, with a live emailed code when one is given. */
+const socialUser = (code?: string, attempts = 0) => {
+  db.user.findUnique.mockResolvedValue({ id: 'u1', email: 'A@b.co', passwordHash: null, deletedAt: null });
+  if (code) {
+    db.authCode.findFirst.mockResolvedValue({
+      id: 'code1', codeHash: hashCode('a@b.co', code), attempts, expiresAt: new Date(Date.now() + 60_000), createdAt: new Date(Date.now() - 120_000),
+    });
+  }
+};
 
 const codeOf = async (p: Promise<unknown>) => {
   try {
@@ -65,16 +83,55 @@ const codeOf = async (p: Promise<unknown>) => {
 };
 
 describe('DELETE /users/me (AUTH-11)', () => {
-  it('password user: wrong password is refused, no password and an old token asks to re-auth', async () => {
+  it('password user: the password is always needed, and a code does not replace it', async () => {
     expect(await codeOf(deleteMyAccount('u1', { password: 'nope' }, { now: NOW }))).toBe('403:WRONG_PASSWORD');
-    expect(await codeOf(deleteMyAccount('u1', {}, { now: NOW, tokenIssuedAt: nowSec - 3600 }))).toBe('403:REAUTH_REQUIRED');
+    expect(await codeOf(deleteMyAccount('u1', {}, { now: NOW }))).toBe('403:PASSWORD_REQUIRED');
+    expect(await codeOf(deleteMyAccount('u1', { code: '123456' }, { now: NOW }))).toBe('403:PASSWORD_REQUIRED');
+    expect(await codeOf(sendDeleteCode('u1'))).toBe('400:PASSWORD_REQUIRED');
+    expect(mail.sendEmail).not.toHaveBeenCalled();
     expect(db.user.update).not.toHaveBeenCalled();
   });
 
-  it('social user (no password) may delete right after signing in', async () => {
-    db.user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.co', passwordHash: null, deletedAt: null });
-    expect(await codeOf(deleteMyAccount('u1', {}, { now: NOW, tokenIssuedAt: nowSec - 3600 }))).toBe('403:REAUTH_REQUIRED');
-    expect(await deleteMyAccount('u1', {}, { now: NOW, tokenIssuedAt: nowSec - 60 })).toEqual({ deleted: true, hasActiveSubscription: false });
+  it('social user (no password): needs the emailed code', async () => {
+    socialUser('123456');
+    expect(await codeOf(deleteMyAccount('u1', {}, { now: NOW }))).toBe('403:CODE_REQUIRED');
+    expect(await codeOf(deleteMyAccount('u1', { password: 'guess' }, { now: NOW }))).toBe('403:CODE_REQUIRED');
+    expect(await codeOf(deleteMyAccount('u1', { code: '000000' }, { now: NOW }))).toBe('400:undefined');
+    expect(db.authCode.update).toHaveBeenCalledWith({ where: { id: 'code1' }, data: { attempts: { increment: 1 } } });
+    expect(db.user.update).not.toHaveBeenCalled();
+    expect(await deleteMyAccount('u1', { code: '123456' }, { now: NOW })).toEqual({ deleted: true, hasActiveSubscription: false });
+    // Only a code made for deleting counts, not a sign-up or reset code.
+    for (const [q] of db.authCode.findFirst.mock.calls) expect(q.where).toMatchObject({ email: 'a@b.co', purpose: 'DELETE_ACCOUNT' });
+  });
+
+  it('clears the sign-up area stamp and the waitlist row (ADR-0024)', async () => {
+    await deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW });
+    expect(db.user.update.mock.calls[0][0].data).toMatchObject({ signupAreaAt: null });
+    expect(db.signupWaitlist.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u1' } });
+  });
+
+  it('social user: five wrong tries close the code', async () => {
+    socialUser('123456', 5);
+    expect(await codeOf(deleteMyAccount('u1', { code: '123456' }, { now: NOW }))).toBe('429:undefined');
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it('social user: a blocked deletion sends no code and does not use one up', async () => {
+    socialUser('123456');
+    db.booking.count.mockResolvedValue(1);
+    expect(await codeOf(sendDeleteCode('u1'))).toBe('409:OPEN_BOOKING');
+    expect(await codeOf(deleteMyAccount('u1', { code: '123456' }, { now: NOW }))).toBe('409:OPEN_BOOKING');
+    expect(mail.sendEmail).not.toHaveBeenCalled();
+    expect(db.authCode.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('emails the code to the account address, and says so when the email fails', async () => {
+    socialUser();
+    expect(await sendDeleteCode('u1')).toEqual({ email: 'A@b.co' });
+    expect(db.authCode.create.mock.calls[0][0].data).toMatchObject({ email: 'a@b.co', purpose: 'DELETE_ACCOUNT' });
+    expect(mail.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'a@b.co', subject: 'Your code to delete your Makora account' }));
+    mail.sendEmail.mockResolvedValue(false);
+    expect(await codeOf(sendDeleteCode('u1'))).toBe('502:undefined');
   });
 
   it('blocks with an open booking or a pending payout', async () => {
@@ -133,12 +190,5 @@ describe('DELETE /users/me (AUTH-11)', () => {
   it('an already deleted user is not found', async () => {
     db.user.findUnique.mockResolvedValue({ id: 'u1', deletedAt: NOW });
     expect(await codeOf(deleteMyAccount('u1', { password: 'x' }))).toBe('404:undefined');
-  });
-
-  it('reads iat from the bearer token', () => {
-    const payload = Buffer.from(JSON.stringify({ id: 'u1', iat: 123 })).toString('base64url');
-    expect(tokenIssuedAt(`Bearer h.${payload}.s`)).toBe(123);
-    expect(tokenIssuedAt(undefined)).toBeUndefined();
-    expect(tokenIssuedAt('Bearer junk')).toBeUndefined();
   });
 });

@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Client cover photo: uploaded with purpose "cover" and saved on PATCH /me only from the user's own folder.
 
-vi.mock('../src/lib/prisma', () => ({ prisma: { user: { update: vi.fn() } } }));
+vi.mock('../src/lib/prisma', () => ({
+  prisma: { user: { update: vi.fn() }, creatorAccessRedemption: { count: async () => 0 }, creatorProfile: { count: async () => 0 } },
+}));
 vi.mock('../src/lib/plus', () => ({ isPlus: vi.fn(async () => false) }));
 vi.mock('../src/modules/Moderation/moderation.service', () => ({ moderateUploads: vi.fn(), hiddenUrls: vi.fn(async () => new Set()) }));
 vi.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: vi.fn(async () => 'https://signed.example/put') }));

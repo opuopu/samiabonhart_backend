@@ -106,6 +106,8 @@ enum GearCamera {
   MIRRORLESS
   DSLR
   CINEMA
+  /// Anything else: the name is in gearCameraOther.
+  OTHER
 }
 
 enum IdStatus {
@@ -389,6 +391,8 @@ model User {
   referredByCreatorId String?
   referredBy          CreatorProfile?                       @relation("ReferredClients", fields: [referredByCreatorId], references: [id])
   referredAt          DateTime?
+  /// Passed the sign-up area check. Once set it stays (ADR-0024).
+  signupAreaAt        DateTime?
   deletedAt           DateTime?
   createdAt           DateTime                              @default(now())
   updatedAt           DateTime                              @updatedAt
@@ -433,6 +437,7 @@ model User {
   supportTickets          SupportTicket[]
   aiConversations         AiConversation[]
   genres                  UserGenre[]
+  signupWaitlist          SignupWaitlist?
 
   @@index([location], type: Gist)
   @@index([role])
@@ -449,9 +454,14 @@ model CreatorProfile {
   city             String?
   skills           String[]
   languages        String[]
-  /// Main camera and its model (both null until the creator adds gear).
+  /// First picked camera (null until the creator adds gear). Kept for older app versions.
   gearCamera       GearCamera?
-  gearModel        String?          @db.VarChar(80)
+  /// Every picked camera.
+  gearCameras      GearCamera[]
+  /// Typed camera name when OTHER is picked.
+  gearCameraOther  String?          @db.VarChar(80)
+  /// Description of the gear, in the creator's words.
+  gearModel        String?          @db.VarChar(200)
   /// Extras (GEAR_EXTRAS). Older rows may hold free text.
   gear             String[]
   level            String?
@@ -460,6 +470,12 @@ model CreatorProfile {
   idStatus         IdStatus         @default(NONE)
   payoutAccountRef String?
   payoutReady      Boolean          @default(false)
+  /// The creator's city is in an On market (ADR-0025). Recalculated when the city or a market changes.
+  marketOpen       Boolean          @default(false)
+  /// Tell the creator when their city opens.
+  notifyOnOpen     Boolean          @default(true)
+  /// When we last told them that their city opened.
+  openToldAt       DateTime?
   online           Boolean          @default(false)
   /// "Available now" turns off by itself at this time (ADR-0019).
   availableUntil   DateTime?
@@ -1384,8 +1400,30 @@ model City {
   lat             Float?
   lng             Float?
   emergencyNumber String?
+  /// New people within signupRadiusMi miles may sign up (ADR-0024). Separate from `active`.
+  signupOpen      Boolean @default(false)
+  signupRadiusMi  Int     @default(50)
+  /// Name shown in the app when it differs from the city name, e.g. "Miami-Dade".
+  label           String? @db.VarChar(80)
+  /// State or region, e.g. "FL".
+  region          String? @db.VarChar(40)
 
   @@map("cities")
+}
+
+/// People waiting for Makora to open near them (ADR-0024). Email and position are read from the user.
+model SignupWaitlist {
+  userId     String    @id
+  user       User      @relation(fields: [userId], references: [id])
+  /// City they typed, if any.
+  place      String?   @db.VarChar(80)
+  createdAt  DateTime  @default(now())
+  notifiedAt DateTime?
+  /// When they agreed to the one email about their city.
+  consentAt  DateTime?
+
+  @@index([notifiedAt, createdAt])
+  @@map("signup_waitlist")
 }
 
 model EmptyStateSeen {

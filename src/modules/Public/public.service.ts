@@ -1,12 +1,13 @@
 import httpStatus from 'http-status';
 import { prisma } from '../../lib/prisma';
 import AppError from '../../errors/AppError';
+import { LIVE_WHERE } from '../CreatorProfile/creatorLive';
 
-/** Only verified, approved creators who turned on "Show my profile on the web". */
+/** Only live creators who turned on "Show my profile on the web". */
 const publicCreatorWhere = {
   publicProfile: true,
   deletedAt: null,
-  creator: { is: { status: 'APPROVED', idStatus: 'VERIFIED' } },
+  creator: { is: LIVE_WHERE },
 } as const;
 
 export const slugify = (name: string) =>
@@ -29,6 +30,8 @@ type Row = {
     city: string | null;
     skills: string[];
     gearCamera: string | null;
+    gearCameras: string[];
+    gearCameraOther: string | null;
     gearModel: string | null;
     gear: string[];
     ratingSum: number;
@@ -46,7 +49,7 @@ const select = {
   homeCity: true,
   creator: {
     select: {
-      displayName: true, bio: true, city: true, skills: true, gearCamera: true, gearModel: true, gear: true, ratingSum: true, ratingCount: true, completedCount: true,
+      displayName: true, bio: true, city: true, skills: true, gearCamera: true, gearCameras: true, gearCameraOther: true, gearModel: true, gear: true, ratingSum: true, ratingCount: true, completedCount: true,
     },
   },
 } as const;
@@ -58,6 +61,8 @@ const toCard = (u: Row) => ({
   bio: u.creator?.bio || u.bio,
   tags: u.creator?.skills ?? [],
   gearCamera: u.creator?.gearCamera ?? null,
+  gearCameras: u.creator?.gearCameras ?? [],
+  gearCameraOther: u.creator?.gearCameraOther ?? null,
   gearModel: u.creator?.gearModel ?? null,
   gear: u.creator?.gear ?? [],
   rating: u.creator && u.creator.ratingCount > 0 ? Math.round((u.creator.ratingSum / u.creator.ratingCount) * 10) / 10 : null,
@@ -76,7 +81,7 @@ const getCreator = async (handle: string) => {
 
 const countInCity = (name: string) =>
   prisma.user.count({
-    where: { ...publicCreatorWhere, creator: { is: { status: 'APPROVED', idStatus: 'VERIFIED', city: { equals: name, mode: 'insensitive' } } } },
+    where: { ...publicCreatorWhere, creator: { is: { ...LIVE_WHERE, city: { equals: name, mode: 'insensitive' } } } },
   });
 
 const listCities = async () => {
@@ -92,7 +97,7 @@ const getCity = async (slug: string) => {
   if (!city) throw new AppError(httpStatus.NOT_FOUND, 'City not found');
   const where = {
     ...publicCreatorWhere,
-    creator: { is: { status: 'APPROVED', idStatus: 'VERIFIED', city: { equals: city.name, mode: 'insensitive' } } },
+    creator: { is: { ...LIVE_WHERE, city: { equals: city.name, mode: 'insensitive' } } },
   } as const;
   const [creatorCount, users] = await Promise.all([
     prisma.user.count({ where }),

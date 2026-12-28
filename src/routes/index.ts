@@ -39,6 +39,7 @@ import { AssistantRoutes } from '../modules/Assistant/assistant.route';
 import { AiHelpRoutes } from '../modules/AiHelp/aiHelp.route';
 import { SupportRoutes } from '../modules/Support/support.route';
 import { GenreRoutes } from '../modules/Genre/genre.route';
+import { SignupAreaRoutes } from '../modules/SignupArea/signupArea.route';
 
 type TModuleRoutes = {
   path: string;
@@ -95,6 +96,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/ai', route: AiHelpRoutes },
   { path: '/support', route: SupportRoutes },
   { path: '/genres', route: GenreRoutes },
+  { path: '/signup-area', route: SignupAreaRoutes },
 ];
 
 moduleRoutes.forEach((route) => router.use(route.path, route.route));

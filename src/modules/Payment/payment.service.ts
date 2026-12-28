@@ -3,10 +3,13 @@ import type Stripe from 'stripe';
 import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
+import { tell } from '../../lib/tell';
 import { onceForEvent } from '../../lib/webhookEvent';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { canTransition } from '../Booking/booking.machine';
 import { cancelUnpaidBooking, confirmCardHold } from '../Booking/booking.service';
+import { notifyCreatorJoined } from '../Discovery/discovery.emptyState';
+import { settleOpening } from '../CreatorProfile/creatorLive';
 import { writeLedger } from './payment.ledger';
 import { canReceiveTransfers, getPaymentProvider } from './payment.provider';
 import { recordTipPaid } from './payment.tips';
@@ -33,16 +36,36 @@ export function isPayoutReady(a: { chargesEnabled?: boolean | null; payoutsEnabl
   return !!(a.chargesEnabled && a.payoutsEnabled && a.detailsSubmitted);
 }
 
-/** Compare-and-set: only writes when the stored value differs. Returns true when a row changed. */
+/** After the change is saved. Never throws: Stripe would send the event again and find nothing to change. */
+async function tellPayoutChange(accountId: string, ready: boolean): Promise<void> {
+  try {
+    const creator = await prisma.creatorProfile.findFirst({ where: { payoutAccountRef: accountId }, select: { userId: true, status: true } });
+    if (!creator || creator.status === 'LEFT') return;
+    if (ready) void notifyCreatorJoined(creator.userId); // may be the last step before going live
+    else {
+      tell(creator.userId, 'payout.action_needed', {}, 'Your payouts need attention',
+        'Stripe cannot pay you out right now, so you cannot get new bookings. Open Payouts in the app to fix it. Bookings you already have stay as they are.');
+    }
+  } catch (err) {
+    logger.warn({ err }, 'payout change notice failed');
+  }
+}
+
+/**
+ * Compare-and-set: only writes when the stored value differs. Returns true when a row changed.
+ * Payouts lost: the creator is not live any more, so "Available now" ends and they are told (ADR-0025).
+ */
 async function setPayoutReady(accountId: string, ready: boolean): Promise<boolean> {
+  if (!ready) await settleOpening(prisma, { payoutAccountRef: accountId });
   const res = await prisma.creatorProfile.updateMany({
     where: { payoutAccountRef: accountId, payoutReady: !ready },
-    data: { payoutReady: ready },
+    data: ready ? { payoutReady: true } : { payoutReady: false, online: false, availableUntil: null },
   });
+  if (res.count > 0) await tellPayoutChange(accountId, ready);
   return res.count > 0;
 }
 
-export const PAYOUT_SYNC_THROTTLE_MS = 30_000;
+export const PAYOUT_SYNC_THROTTLE_MS = 5_000;
 const lastPayoutSync = new Map<string, number>();
 
 /** Test hook: forget throttle timestamps. */
@@ -52,7 +75,7 @@ export function resetPayoutSyncThrottle(): void {
 
 /**
  * Fallback for a missed account.updated webhook: ask Stripe directly, at most once per
- * 30 s per creator. Provider errors are logged and the stored value is kept.
+ * 5 s per creator. Provider errors are logged and the stored value is kept.
  */
 async function syncPayoutReady(creatorId: string, accountId: string, stored: boolean): Promise<boolean> {
   const now = Date.now();

@@ -38,6 +38,7 @@ app.use(express.json());
 app.use('/', DiscoveryRoutes);
 
 const sqlText = (call: any[]) => (call[0].strings ? call[0].strings.join('?') : String(call[0]));
+const LIVE = { status: 'APPROVED', idStatus: 'VERIFIED', payoutReady: true, marketOpen: true };
 const near = '?lat=38.9&lng=-77.2';
 
 beforeEach(() => {
@@ -76,7 +77,7 @@ describe('POST /empty-state-seen', () => {
 
 describe('notifyCreatorJoined', () => {
   it('pushes to each user who saw the empty state nearby', async () => {
-    m.cpFind.mockResolvedValue({ status: 'APPROVED', idStatus: 'VERIFIED' });
+    m.cpFind.mockResolvedValue(LIVE);
     m.queryRaw.mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
     expect(await notifyCreatorJoined('c1')).toBe(2);
     expect(m.notify).toHaveBeenCalledTimes(2);
@@ -84,18 +85,20 @@ describe('notifyCreatorJoined', () => {
   });
 
   it('does nothing while the creator is on vacation', async () => {
-    m.cpFind.mockResolvedValue({ status: 'APPROVED', idStatus: 'VERIFIED', vacationUntil: new Date(Date.now() + 86_400_000) });
+    m.cpFind.mockResolvedValue({ ...LIVE, vacationUntil: new Date(Date.now() + 86_400_000) });
     expect(await notifyCreatorJoined('c1')).toBe(0);
     expect(m.queryRaw).not.toHaveBeenCalled();
     expect(m.notify).not.toHaveBeenCalled();
-    m.cpFind.mockResolvedValue({ status: 'APPROVED', idStatus: 'VERIFIED', vacationUntil: new Date(Date.now() - 86_400_000) });
+    m.cpFind.mockResolvedValue({ ...LIVE, vacationUntil: new Date(Date.now() - 86_400_000) });
     m.queryRaw.mockResolvedValue([{ id: 'a' }]);
     expect(await notifyCreatorJoined('c1')).toBe(1);
   });
 
-  it('does nothing until the creator is both approved and verified', async () => {
-    m.cpFind.mockResolvedValue({ status: 'APPROVED', idStatus: 'PENDING' });
-    expect(await notifyCreatorJoined('c1')).toBe(0);
+  it('does nothing until the creator is live', async () => {
+    for (const off of [{ status: 'PENDING' }, { idStatus: 'PENDING' }, { payoutReady: false }, { marketOpen: false }]) {
+      m.cpFind.mockResolvedValue({ ...LIVE, ...off });
+      expect(await notifyCreatorJoined('c1')).toBe(0);
+    }
     expect(m.notify).not.toHaveBeenCalled();
   });
 });

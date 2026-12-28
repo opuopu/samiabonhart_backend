@@ -7,7 +7,10 @@ import { prisma } from './prisma';
 type TLegalPage = { slug: string; title: string; version: string; body: string };
 
 const CITIES = [
-  { name: 'Miami', country: 'US', lat: 25.76, lng: -80.19 },
+  // The three markets that are On (ADR-0025). Keep in step with migration 0031.
+  { name: 'Miami', label: 'Miami-Dade', region: 'FL', country: 'US', lat: 25.76, lng: -80.19, signupOpen: true, signupRadiusMi: 25 },
+  { name: 'Broward', region: 'FL', country: 'US', lat: 26.12, lng: -80.14, signupOpen: true, signupRadiusMi: 25 },
+  { name: 'Palm Beach', region: 'FL', country: 'US', lat: 26.71, lng: -80.05, signupOpen: true, signupRadiusMi: 25 },
   { name: 'New York', country: 'US', lat: 40.71, lng: -74.01 },
   { name: 'Los Angeles', country: 'US', lat: 34.05, lng: -118.24 },
   { name: 'London', country: 'GB', lat: 51.51, lng: -0.13, currency: 'gbp', units: 'mi' },

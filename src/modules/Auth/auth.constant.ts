@@ -7,6 +7,7 @@ export const CODE_RESEND_COOLDOWN_MS = 60 * 1000;
 export const CODE_PURPOSE = {
   verifyEmail: 'VERIFY_EMAIL',
   resetPassword: 'RESET_PASSWORD',
+  deleteAccount: 'DELETE_ACCOUNT',
 } as const;
 export type TCodePurpose = (typeof CODE_PURPOSE)[keyof typeof CODE_PURPOSE];
 

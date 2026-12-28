@@ -1,3 +1,4 @@
+import bcryptJs from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -55,7 +56,7 @@ function freshDb() {
     adminUser: table('adminUser'),
   };
   for (const m of ['refreshToken', 'device', 'authCode', 'favorite', 'inspirationItem', 'notification', 'profileView',
-    'emptyStateSeen', 'idempotencyKey', 'creatorAccessRequest', 'offer', 'portfolioItem', 'userGenre', 'creatorGenre']) db[m] = table(m);
+    'emptyStateSeen', 'idempotencyKey', 'creatorAccessRequest', 'offer', 'portfolioItem', 'userGenre', 'signupWaitlist', 'creatorGenre']) db[m] = table(m);
   db.$executeRaw = vi.fn();
   db.$transaction = vi.fn(async (cb: (tx: any) => unknown) => cb(db));
   return db;
@@ -63,7 +64,7 @@ function freshDb() {
 
 const seed = async () => {
   const db = h.db;
-  await db.user.create({ data: { id: 'u1', email: 'c@x.test', role: 'BOTH', deletedAt: null, creatorAccessAt: NOW, handle: 'cara', passwordHash: null } });
+  await db.user.create({ data: { id: 'u1', email: 'c@x.test', role: 'BOTH', deletedAt: null, creatorAccessAt: NOW, handle: 'cara', passwordHash: bcryptJs.hashSync('right-pass', 4) } });
   await db.creatorProfile.create({ data: { id: 'c1', userId: 'u1', displayName: 'Cara', status: 'APPROVED', featured: true, trusted: true, online: true, leftAt: null } });
   await db.creatorAccessRedemption.create({ data: { userId: 'u1', codeId: 'code1' } });
   await db.subscription.create({ data: { id: 's1', userId: 'u1', store: 'COMP', grantedById: null, status: 'ACTIVE', periodEnd: later } });
@@ -157,12 +158,12 @@ describe('POST /creator/me/leave', () => {
 describe('DELETE /users/me for a creator', () => {
   it('same block as leaving', async () => {
     await h.db.ledgerEntry.create({ data: { userId: 'u1', kind: 'PAYOUT', status: 'PROCESSING', amountCents: 900 } });
-    expect(await codeOf(deleteMyAccount('u1', {}, { now: NOW, tokenIssuedAt: NOW.getTime() / 1000 }))).toBe('409:CREATOR_LEAVE_BLOCKED:PENDING_PAYOUT');
+    expect(await codeOf(deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW }))).toBe('409:CREATOR_LEAVE_BLOCKED:PENDING_PAYOUT');
     expect(h.db.user.rows[0].deletedAt).toBeNull();
   });
 
   it('records leftAt and the same losses before deleting', async () => {
-    await deleteMyAccount('u1', {}, { now: NOW, tokenIssuedAt: NOW.getTime() / 1000 });
+    await deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW });
     expect(h.db.creatorProfile.rows[0]).toMatchObject({ status: 'LEFT', leftAt: NOW, featured: false, trusted: false });
     expect(h.db.subscription.rows[0].status).toBe('CANCELLED');
     expect(h.db.user.rows[0].deletedAt).toEqual(NOW);

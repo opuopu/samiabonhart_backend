@@ -100,11 +100,17 @@ export type TCreator = TUser & { profileId: string; offerId: string };
 export const mediaUrl = (u: TUser, purpose: 'avatar' | 'portfolio' | 'delivery') =>
   publicUrlFor(`${userKeyPrefix(u.id)}${purpose}/${crypto.randomUUID()}.jpg`);
 
-/** ADR-0014: photo, bio and the minimum portfolio. Needs the creator profile to exist. */
-export async function fillCreatorProfile(u: TUser) {
+/** Every file starts without genres, so the first creator adds one (ADR-0022). */
+async function genreId(): Promise<string> {
+  const name = 'Portraits';
+  return ((await prisma.genre.findFirst({ where: { name } })) ?? (await prisma.genre.create({ data: { name, synonyms: [] } }))).id;
+}
+
+/** What the submit asks for: photo, genre and the minimum portfolio. The bio is optional (ADR-0025). Needs the creator profile to exist. */
+export async function fillCreatorProfile(u: TUser, bio: string | null = 'I shoot reels and photos around the city.') {
   let r = await api().patch(`${V1}/me`).set(bearer(u)).send({ avatarUrl: mediaUrl(u, 'avatar') });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
-  r = await api().patch(`${V1}/creator/me`).set(bearer(u)).send({ bio: 'I shoot reels and photos around the city.' });
+  r = await api().patch(`${V1}/creator/me`).set(bearer(u)).send({ ...(bio ? { bio } : {}), genreIds: [await genreId()] });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   for (let i = 0; i < 3; i++) {
     r = await api().post(`${V1}/portfolio`).set(bearer(u)).send({ mediaUrl: mediaUrl(u, 'portfolio'), kind: 'IMAGE' });

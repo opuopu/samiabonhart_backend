@@ -38,15 +38,16 @@ const getChecklist = async (userId: string) => {
     items: [
       { key: 'profile', done: profileDone },
       { key: 'photo', done: r.photo },
-      { key: 'bio', done: r.bio },
+      { key: 'bio', done: r.bio, optional: true },
       { key: 'genres', done: genreCount > 0 },
       { key: 'portfolio', done: r.portfolioCount >= r.portfolioMin, count: r.portfolioCount, min: r.portfolioMin },
       { key: 'id', done: r.id, idStatus: user?.idStatus ?? 'NONE' },
       { key: 'payout', done: r.payout },
     ],
+    // Everything needed to get booked, so ID and payouts too.
     // Creators approved before genres existed stay approved; the app asks them to add one.
-    done: profileDone && r.ready && genreCount > 0,
-    // Not part of `done`: live creators without a main camera are asked to add it.
+    done: profileDone && r.ready && r.id && r.payout && genreCount > 0,
+    // Not part of `done`: live creators without a camera are asked to add it.
     needsGear: needsGear(profile),
   };
 };

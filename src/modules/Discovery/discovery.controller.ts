@@ -48,7 +48,7 @@ const getCreator = guard(async (req, res) => {
 
 const availability = catchAsync(async (req, res) => {
   const { date } = availabilityQuerySchema.parse(req.query);
-  const data = await DiscoveryService.getAvailability(req.params.id, date);
+  const data = await DiscoveryService.getAvailability(req.params.id, date, new Date(), req.user.id);
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Availability retrieved', data });
 });
 

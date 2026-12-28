@@ -5,6 +5,7 @@ import { isPlus } from '../../lib/plus';
 import { UpgradeRequiredError } from '../../lib/upgrade';
 import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 import { prisma } from '../../lib/prisma';
+import { isLive, TLiveFields } from '../CreatorProfile/creatorLive';
 import { notify } from '../../lib/notify';
 import { emitToRoom, threadRoom, userRoom } from '../../realtime/io';
 import { screenMessageLater } from '../Moderation/moderation.ai';
@@ -226,13 +227,20 @@ async function linkedBookingId(clientId: string, creatorId: string, stored: stri
 export const conversationRoom = (id: string) => threadRoom(`c:${id}`);
 export const canJoinConversation = async (id: string, userId: string) => { await getConversation(id, userId); };
 
+/** A new chat needs a live creator. A chat that exists stays usable while the creator is approved (ADR-0025). */
+async function canWriteTo(clientId: string, creator: { id: string } & TLiveFields): Promise<boolean> {
+  if (isLive(creator)) return true;
+  if (creator.status !== 'APPROVED') return false;
+  return !!(await prisma.conversation.findUnique({ where: { clientId_creatorId: { clientId, creatorId: creator.id } }, select: { id: true } }));
+}
+
 /** A Plus member starts (or reopens) a chat with a creator before booking. */
 export async function startConversation(clientId: string, creatorProfileId: string) {
   if (!(await isPlus(clientId))) throw new AppError(httpStatus.FORBIDDEN, 'Messaging before booking is a Makora Plus perk');
   const creator = await prisma.creatorProfile.findUnique({
-    where: { id: creatorProfileId }, select: { id: true, userId: true, status: true },
+    where: { id: creatorProfileId }, select: { id: true, userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true },
   });
-  if (!creator || creator.status !== 'APPROVED') throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+  if (!creator || !(await canWriteTo(clientId, creator))) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot message yourself');
   if (await isBlockedEitherWay(clientId, creator.userId)) {
     throw new AppError(httpStatus.FORBIDDEN, 'You cannot message this user');
@@ -328,9 +336,9 @@ export async function messageAhead(clientId: string, creatorProfileId: string, t
   }
   const creator = await prisma.creatorProfile.findUnique({
     where: { id: creatorProfileId },
-    select: { id: true, userId: true, status: true, user: { select: { suspendedAt: true, deletedAt: true } } },
+    select: { id: true, userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true, user: { select: { suspendedAt: true, deletedAt: true } } },
   });
-  if (!creator || creator.status !== 'APPROVED' || creator.user?.suspendedAt || creator.user?.deletedAt) {
+  if (!creator || creator.user?.suspendedAt || creator.user?.deletedAt || !(await canWriteTo(clientId, creator))) {
     throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   }
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot message yourself');

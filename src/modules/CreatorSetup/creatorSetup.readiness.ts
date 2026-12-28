@@ -6,9 +6,10 @@ import { activeGenreCountForUser } from '../Genre/genre.links';
 
 export const CREATOR_NOT_READY = 'CREATOR_NOT_READY';
 
-/** What a creator needs before review and approval (ADR-0014). */
+/** Where a creator stands. `ready` = enough for review and approval; ID and payouts are only needed to go live (ADR-0025). */
 export type Readiness = {
   photo: boolean;
+  /** Shown to admins only: a bio is optional. */
   bio: boolean;
   portfolioCount: number;
   portfolioMin: number;
@@ -35,17 +36,14 @@ export function readinessOf(i: ReadinessInput, portfolioMin: number): Readiness 
     id: i.idStatus === 'VERIFIED' && i.blueCheck === true,
     payout: i.payoutReady === true,
   };
-  return { ...r, ready: r.photo && r.bio && r.portfolioCount >= portfolioMin && r.id && r.payout };
+  return { ...r, ready: r.photo && r.portfolioCount >= portfolioMin };
 }
 
-/** Keys still missing, in checklist order. */
+/** Keys still missing for review and approval, in checklist order. */
 export function missingKeys(r: Readiness): string[] {
   const out: string[] = [];
   if (!r.photo) out.push('photo');
-  if (!r.bio) out.push('bio');
   if (r.portfolioCount < r.portfolioMin) out.push('portfolio');
-  if (!r.id) out.push('id');
-  if (!r.payout) out.push('payout');
   return out;
 }
 
@@ -74,34 +72,48 @@ export async function loadReadiness(userId: string): Promise<Readiness> {
   );
 }
 
-/** Search works on the saved point: a creator without one never shows up. */
-export async function hasPosition(userId: string): Promise<boolean> {
-  const u = await prisma.user.findUnique({ where: { id: userId }, select: { lat: true, lng: true } });
-  return u?.lat != null && u?.lng != null;
+/** Name, city and saved point. Search works on the point: a creator without one never shows up. */
+async function missingBasics(userId: string): Promise<string[]> {
+  const [u, cp] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { lat: true, lng: true, homeCity: true } }),
+    prisma.creatorProfile.findUnique({ where: { userId }, select: { displayName: true, city: true } }),
+  ]);
+  const placed = u?.lat != null && u?.lng != null && !!(cp?.city?.trim() || u.homeCity?.trim());
+  return [...(cp?.displayName?.trim() ? [] : ['name']), ...(placed ? [] : ['location'])];
+}
+
+type TNeeds = { needPosition?: boolean; needGenres?: boolean };
+
+/** Everything the submit asks for. */
+export const SUBMIT_NEEDS: TNeeds = { needPosition: true, needGenres: true };
+
+export async function missingFor(userId: string, opts: TNeeds = {}): Promise<{ readiness: Readiness; missing: string[] }> {
+  const readiness = await loadReadiness(userId);
+  const missing = missingKeys(readiness);
+  if (opts.needGenres && (await activeGenreCountForUser(userId)) === 0) {
+    // Checklist order: genres come after the photo.
+    const at = missing.indexOf('portfolio');
+    missing.splice(at < 0 ? missing.length : at, 0, 'genres');
+  }
+  if (opts.needPosition) missing.push(...(await missingBasics(userId)));
+  return { readiness, missing };
 }
 
 /**
  * 422 CREATOR_NOT_READY with the missing keys, unless the creator is ready.
- * needPosition (submit only) also asks for a saved place: 'location'.
+ * needPosition (submit only) also asks for a name ('name') and a city with its point ('location').
  * needGenres (submit only) asks for at least one active genre (ADR-0022). Approval by an admin
  * does not ask for it, so a profile that was sent before genres existed can still be approved.
  */
-export async function assertCreatorReady(userId: string, opts: { needPosition?: boolean; needGenres?: boolean } = {}): Promise<Readiness> {
-  const r = await loadReadiness(userId);
-  const missing = missingKeys(r);
-  if (opts.needGenres && (await activeGenreCountForUser(userId)) === 0) {
-    // Checklist order: genres come after bio.
-    const at = missing.findIndex((k) => k === 'portfolio' || k === 'id' || k === 'payout');
-    missing.splice(at < 0 ? missing.length : at, 0, 'genres');
-  }
-  if (opts.needPosition && !(await hasPosition(userId))) missing.push('location');
+export async function assertCreatorReady(userId: string, opts: TNeeds = {}): Promise<Readiness> {
+  const { readiness, missing } = await missingFor(userId, opts);
   if (missing.length > 0) {
     throw codedError(
       httpStatus.UNPROCESSABLE_ENTITY,
       `Finish your creator profile first. Missing: ${missing.join(', ')}.`,
       CREATOR_NOT_READY,
-      { missing, readiness: r },
+      { missing, readiness },
     );
   }
-  return r;
+  return readiness;
 }

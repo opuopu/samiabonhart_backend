@@ -16,7 +16,7 @@ const listMine = catchAsync(async (req, res) => {
   respond(res, await PortfolioService.listMine(req.user.id), 'Your portfolio');
 });
 const listForCreator = catchAsync(async (req, res) => {
-  respond(res, await PortfolioService.listForCreator(req.params.creatorId), 'Portfolio');
+  respond(res, await PortfolioService.listForCreator(req.user.id, req.params.creatorId), 'Portfolio');
 });
 
 export const PortfolioController = { add, updateSort, remove, listMine, listForCreator };

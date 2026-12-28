@@ -30,6 +30,7 @@ export const deleteMeSchema = z.object({
   body: z
     .object({
       password: z.string().min(1).max(200).optional(),
+      code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code').optional(),
       reason: z.string().max(500).optional(),
     })
     .default({}),

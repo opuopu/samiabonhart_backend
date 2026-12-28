@@ -317,3 +317,40 @@ describe('unpaid hold expiry', () => {
     expect(h.db.meetupRsvp.rows).toHaveLength(1);
   });
 });
+
+describe('joining needs an open area (client rule)', () => {
+  const MIAMI = { id: 'mia', name: 'Miami', lat: 25.76, lng: -80.19, signupOpen: true, signupRadiusMi: 25 };
+  const CLOSED = { statusCode: 403, code: 'SIGNUP_AREA_CLOSED' };
+  const user = () => h.db.user.rows.find((u: any) => u.id === 'u1');
+  const join: [string, () => Promise<any>][] = [
+    ['free meetup', () => rsvp('u1', 'free', now)], ['paid meetup', () => rsvp('u1', 'm1', now)],
+    ['free workshop', () => enrol('u1', 'wf', now)], ['paid workshop', () => enrol('u1', 'wp', now)],
+  ];
+  beforeEach(async () => {
+    h.rules.SIGNUP_AREA_LIMIT = true;
+    for (const t of ['city', 'signupWaitlist']) h.db[t] = table(t);
+    await h.db.city.create({ data: MIAMI });
+    Object.assign(user(), { signupAreaAt: null, lat: 33.75, lng: -84.39, homeCity: null });
+    for (const [id, priceCents] of [['wf', 0], ['wp', PRICE]] as const) await h.db.workshop.create({ data: { id, hostId: 'host', title: 'Light', startsAt: inH(72), seats: 5, priceCents } });
+  });
+
+  it.each(join)('%s: refused outside, also for a creator, and nothing is written or charged', async (_n, go) => {
+    await h.db.creatorProfile.create({ data: { id: 'cp-u1', userId: 'u1', status: 'APPROVED' } });
+    await expect(go()).rejects.toMatchObject(CLOSED);
+    expect([...h.db.meetupRsvp.rows, ...h.db.workshopEnrolment.rows]).toEqual([]);
+    expect(provider.calls).toEqual([]);
+    user().signupAreaAt = new Date();
+    await go();
+    expect([...h.db.meetupRsvp.rows, ...h.db.workshopEnrolment.rows]).toHaveLength(1);
+  });
+
+  it.each(join)('%s: a seat they already have still works, and they can leave', async (_n, go) => {
+    user().signupAreaAt = new Date();
+    await go();
+    user().signupAreaAt = null;
+    await expect(go()).resolves.toBeTruthy();
+    const seat = h.db.meetupRsvp.rows[0];
+    await (seat ? cancelRsvp('u1', seat.meetupId, now) : leave('u1', h.db.workshopEnrolment.rows[0].workshopId, now));
+    await expect(go()).rejects.toMatchObject(CLOSED);
+  });
+});

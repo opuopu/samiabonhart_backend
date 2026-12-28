@@ -14,7 +14,7 @@ import { DiscoveryService } from '../src/modules/Discovery/discovery.service';
 // More than the query asks for, to prove private fields are never passed on.
 const creator = (over: object = {}) => ({
   id: 'c1', handle: 'ana', displayName: 'Anastasia Legal', email: 'ana@private.test', phone: '+15550001111', avatarUrl: null,
-  blueCheck: true, lat: 38.95, lng: -77.21, ...over,
+  blueCheck: true, lat: 38.95, lng: -77.21, mapVisibility: 'EVERYONE', ...over,
   creator: {
     id: 'cp1', displayName: 'Ana', bio: '', city: 'McLean', skills: ['Photo'], languages: ['English', 'Spanish'], profileStyle: 'dusk', level: null,
     online: false, availableUntil: null, ratingSum: 0, ratingCount: 0, completedCount: 0, trusted: false, offers: [],
@@ -41,6 +41,14 @@ describe('GET /creators/:id detail', () => {
     const { select } = m.userFindFirst.mock.calls[0][0];
     expect(select).not.toHaveProperty('email');
     expect(select).not.toHaveProperty('phone');
+  });
+
+  it('gives only a city-level area (0.1 degree) for the profile map, and none when the creator hides it', async () => {
+    expect((await DiscoveryService.getCreator('viewer', 'c1')).area).toEqual({ lat: 39, lng: -77.2 });
+    m.userFindFirst.mockResolvedValue(creator({ mapVisibility: 'NOBODY' }));
+    expect((await DiscoveryService.getCreator('viewer', 'c1')).area).toBeNull();
+    m.userFindFirst.mockResolvedValue(creator({ lat: null, lng: null }));
+    expect((await DiscoveryService.getCreator('viewer', 'c1')).area).toBeNull();
   });
 
   it('shows 1 mile at the least, so a very close creator is not pinned down', async () => {

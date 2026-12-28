@@ -30,13 +30,13 @@ const row = {
 beforeEach(() => vi.clearAllMocks());
 
 describe('public creator', () => {
-  it('filters to verified, approved, publicProfile users', async () => {
+  it('filters to live, publicProfile users', async () => {
     db.user.findFirst.mockResolvedValue(row);
     await PublicService.getCreator('MIA');
     const arg = db.user.findFirst.mock.calls[0][0];
     expect(arg.where.handle).toBe('mia');
     expect(arg.where.publicProfile).toBe(true);
-    expect(arg.where.creator.is).toEqual({ status: 'APPROVED', idStatus: 'VERIFIED' });
+    expect(arg.where.creator.is).toEqual({ status: 'APPROVED', idStatus: 'VERIFIED', payoutReady: true, marketOpen: true });
     expect(arg.select.lat).toBeUndefined();
     expect(arg.select.email).toBeUndefined();
   });
@@ -44,7 +44,7 @@ describe('public creator', () => {
   it('returns only the allowed fields', async () => {
     db.user.findFirst.mockResolvedValue(row);
     const res = await PublicService.getCreator('mia');
-    expect(Object.keys(res).sort()).toEqual(['bio', 'city', 'gear', 'gearCamera', 'gearModel', 'handle', 'name', 'photo', 'rating', 'sessionCount', 'tags']);
+    expect(Object.keys(res).sort()).toEqual(['bio', 'city', 'gear', 'gearCamera', 'gearCameraOther', 'gearCameras', 'gearModel', 'handle', 'name', 'photo', 'rating', 'sessionCount', 'tags']);
     expect(res.rating).toBe(4.8);
     expect(res.sessionCount).toBe(12);
     expect(JSON.stringify(res)).not.toContain('mia@example.com');

@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import validateRequest from '../../middlewares/validateRequest';
 import { UserController } from './user.controller';
 import {
@@ -15,9 +16,20 @@ const router = express.Router();
 // Same checks as /admin (two-step login, role). Staff logins change only under /admin/admins.
 const staff = [...adminOnly, requireAdminRole];
 
+// Slows down guessing of the password or code by someone holding a signed-in phone.
+const deleteLimit = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test',
+});
+
 // AUTH-11: delete my own account. Must sit above '/:id'.
+router.post('/me/delete-code', deleteLimit, auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both), UserController.deleteMeCode);
 router.delete(
   '/me',
+  deleteLimit,
   auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both),
   validateRequest(deleteMeSchema),
   UserController.deleteMe,

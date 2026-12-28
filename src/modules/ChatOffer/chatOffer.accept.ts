@@ -10,6 +10,7 @@ import {
   assertCreatorCanWork, cardPartOf, closeChatOfferPayment, completeChatOfferPayment, pendingHoldIds, placeRequest,
   recoverClaim, TCreatorRow, viewFor,
 } from '../Booking/booking.service';
+import { assertBookable } from '../CreatorProfile/creatorLive';
 import { isBlockedEitherWay } from '../Message/message.service';
 import { assertRemoteBookable, isRemote, OFFER_UNAVAILABLE } from '../Offer/offer.remote';
 import { checkBookingPayment } from '../Payment/payment.confirm';
@@ -202,7 +203,10 @@ export async function acceptChatOffer(userId: string, id: string, input: TAccept
     const payment = await openPayment(prisma, o.id);
     if (!payment?.acceptClaimedAt) {
       if (o.expiresAt.getTime() <= now.getTime()) throw notOpen();
-      await assertCanHappen(o, await loadCreator(o));
+      const creator = await loadCreator(o);
+      // A new booking needs a live creator. A payment that was started before may finish (ADR-0025).
+      if (!payment) assertBookable(creator, OFFER_UNAVAILABLE);
+      await assertCanHappen(o, creator);
     }
     try {
       const body = payment ? await resume(o, payment, now) : await start(o, input, now);

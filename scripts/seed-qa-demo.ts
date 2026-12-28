@@ -18,6 +18,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import bcryptJs from 'bcryptjs';
 import { prisma } from '../src/lib/prisma';
+import { recalcCreatorMarket } from '../src/modules/SignupArea/market.service';
 import type { BookingStatus, Prisma } from '../generated/prisma/client';
 
 const CREATOR_EMAIL = 'creator.qa1@example.com';
@@ -352,6 +353,7 @@ async function main() {
   const rounds = Number(process.env.BCRYPT_SALT_ROUND) || 12;
   const passwordHash = await bcryptJs.hash(creatorPassword(), rounds);
   const { user, cp, standardOfferId } = await upsertCreator(passwordHash);
+  await recalcCreatorMarket(user.id);
   console.log(`Creator ${CREATOR_EMAIL} (@${HANDLE}) ready`);
   await seedBookings(client.id, { id: cp.id, userId: user.id }, standardOfferId);
   console.log('QA demo data ready.');

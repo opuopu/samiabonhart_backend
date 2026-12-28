@@ -11,6 +11,7 @@ import {
   assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, refundEvent, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
 import { meetupCancelled, TAKEN_STATUSES } from '../SeatPayment/seatPayment.store';
+import { assertAreaOpen } from '../SignupArea/signupArea.service';
 import { tellHostOfRsvp } from './meetup.notify';
 
 const MILES_TO_METERS = 1609.344;
@@ -164,6 +165,9 @@ export async function rsvp(userId: string, meetupId: string, now = new Date()) {
   await requirePlus(userId);
   const u = await viewer(userId);
   if (u.idStatus !== 'VERIFIED') throw new AppError(httpStatus.FORBIDDEN, 'Verify your ID to join a meetup.');
+  // Joining is a client action (ADR-0025). A seat they already have is left alone.
+  const seat = await prisma.meetupRsvp.findUnique({ where: { meetupId_userId: { meetupId, userId } }, select: { paymentStatus: true } });
+  if (!seat || seat.paymentStatus === 'REFUNDED') await assertAreaOpen(userId);
 
   const checks = async (tx: Tx) => {
     const m = await tx.meetup.findUnique({ where: { id: meetupId }, select: { id: true, hostId: true, approved: true, startsAt: true, capacity: true, priceCents: true, cancelledAt: true } });

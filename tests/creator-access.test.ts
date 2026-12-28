@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
     creatorAccessRedemption: model('findUnique', 'findMany', 'count', 'create', 'groupBy'),
     creatorAccessRequest: model('findFirst', 'findUnique', 'findUniqueOrThrow', 'findMany', 'count', 'create', 'update', 'updateMany'),
     subscription: model('findFirst', 'create'),
-    creatorProfile: model('findUnique'),
+    creatorProfile: model('findUnique', 'count'),
     $executeRaw: vi.fn(),
     $transaction: vi.fn(),
   };
@@ -65,6 +65,8 @@ beforeEach(() => {
   db.$executeRaw.mockResolvedValue(1);
   db.creatorAccessCode.findUnique.mockResolvedValue(null);
   db.creatorAccessRequest.findFirst.mockResolvedValue(null);
+  db.creatorAccessRedemption.count.mockResolvedValue(0);
+  db.creatorProfile.count.mockResolvedValue(0);
 });
 
 describe('GET /creator-access/status', () => {

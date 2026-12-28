@@ -1,6 +1,7 @@
 import { Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
+import { haversineMi } from '../../lib/geo';
 import { creatorVisibleSql, areaVisible } from '../../lib/mapVisibility';
 import { prisma } from '../../lib/prisma';
 import { isPlus } from '../../lib/plus';
@@ -12,6 +13,7 @@ import {
 } from './discovery.constant';
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
 import { isAvailableNow } from '../CreatorProfile/availableNow';
+import { LIVE_SQL, LIVE_WHERE } from '../CreatorProfile/creatorLive';
 import { isRemote } from '../Offer/offer.remote';
 import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
 import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
@@ -68,13 +70,7 @@ export const roundCoord = (v: number | null) => (v == null ? null : Math.round(v
 /** Locked pins: 0.1 degree grid (about 11 km), coarse enough that no one can be found from it. */
 export const snapCoord = (v: number | null) => (v == null ? null : Math.round(v * 10) / 10);
 
-export function haversineMi(aLat: number, aLng: number, bLat: number, bLng: number): number {
-  const r = (d: number) => (d * Math.PI) / 180;
-  const h =
-    Math.sin(r(bLat - aLat) / 2) ** 2 +
-    Math.cos(r(aLat)) * Math.cos(r(bLat)) * Math.sin(r(bLng - aLng) / 2) ** 2;
-  return 3958.8 * 2 * Math.asin(Math.sqrt(h));
-}
+export { haversineMi };
 
 async function getLimits(userId: string) {
   const [plus, free, plusMax] = await Promise.all([
@@ -114,8 +110,7 @@ const DAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
 /** Creators this viewer may see at all, at any distance. */
 export const eligible = (viewerId: string): Prisma.Sql[] => [
-    Prisma.sql`cp."status" = 'APPROVED'`,
-    Prisma.sql`cp."idStatus" = 'VERIFIED'`,
+    LIVE_SQL,
     Prisma.sql`u."deletedAt" IS NULL`,
     // Vacation mode (CRTR-09): hidden until the end date passes.
     Prisma.sql`(cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())`,
@@ -248,7 +243,7 @@ export function toTeaser(r: Row): Teaser {
 }
 
 /**
- * True only when there is no eligible approved creator at any distance (the viewer not counted).
+ * True only when there is no eligible live creator at any distance (the viewer not counted).
  * Creators beyond the search radius mean false: free users see them as teasers (ADR-0014).
  */
 async function isEmptyCity(userId: string, rows: Row[]): Promise<boolean> {
@@ -256,7 +251,7 @@ async function isEmptyCity(userId: string, rows: Row[]): Promise<boolean> {
   const res = await prisma.$queryRaw<{ n: bigint | number }[]>(Prisma.sql`
     SELECT COUNT(*) AS "n" FROM (SELECT 1 FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id"
     WHERE u."location" IS NOT NULL
-      AND cp."status" = 'APPROVED' AND cp."idStatus" = 'VERIFIED' AND u."deletedAt" IS NULL AND u."id" <> ${userId}
+      AND ${LIVE_SQL} AND u."deletedAt" IS NULL AND u."id" <> ${userId}
       AND (cp."vacationUntil" IS NULL OR cp."vacationUntil" <= now())
       AND u."mapVisibility" <> 'NOBODY'
     LIMIT 1) x`);
@@ -317,7 +312,7 @@ async function featured(userId: string, q: CreatorsQuery) {
 }
 const search = (userId: string, q: CreatorsQuery & { q: string }) => run(userId, q, q.q);
 
-/** Full creator profile. Free users: 402 when the creator is beyond the free radius. */
+/** Full creator profile. Others see it only while the creator is live; the creator always sees their own. Free users: 402 when the creator is beyond the free radius. */
 async function getCreator(viewerId: string, creatorUserId: string) {
   const [plus, free] = await Promise.all([isPlus(viewerId), getBusinessRule<number>('FREE_MAX_RADIUS_MI')]);
 
@@ -336,7 +331,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
         where: {
           id: creatorUserId,
           deletedAt: null,
-          creator: { is: { status: 'APPROVED', idStatus: 'VERIFIED' } },
+          creator: viewerId === creatorUserId ? { isNot: null } : { is: LIVE_WHERE },
         },
         select: {
           id: true, handle: true, displayName: true, avatarUrl: true, blueCheck: true, lat: true, lng: true, mapVisibility: true,
@@ -344,7 +339,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
             select: {
               id: true, displayName: true, bio: true, city: true, skills: true, languages: true, profileStyle: true, level: true, online: true, availableUntil: true,
               genres: GENRE_LINKS_SELECT,
-              gearCamera: true, gearModel: true, gear: true,
+              gearCamera: true, gearCameras: true, gearCameraOther: true, gearModel: true, gear: true,
               ratingSum: true, ratingCount: true, completedCount: true, trusted: true,
               offers: {
                 where: LISTED_OFFER,
@@ -358,8 +353,10 @@ async function getCreator(viewerId: string, creatorUserId: string) {
   if (!user || !user.creator) throw new AppError(404, 'Creator not found');
 
   let miles: number | null = null;
+  // City-level point for the map behind the profile: the same 0.1 degree grid (about 11 km) as locked pins, never the saved point.
+  const showArea = user.lat != null && user.lng != null && (viewerId === user.id || (await areaVisible(viewerId, user.id, user.mapVisibility)));
   // A creator hidden from this viewer's map shows no distance either. Free radius checks need the area, so they skip too.
-  if (viewerId !== user.id && (await areaVisible(viewerId, user.id, user.mapVisibility))) {
+  if (viewerId !== user.id && showArea) {
     const me = await prisma.user.findUnique({ where: { id: viewerId }, select: { lat: true, lng: true } });
     if (me?.lat != null && me?.lng != null && user.lat != null && user.lng != null) {
       miles = haversineMi(me.lat, me.lng, user.lat, user.lng);
@@ -378,6 +375,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
     city: c.city,
     // Whole miles only, same as in the lists. The creator's point never leaves the server.
     distanceMi: miles == null ? null : roundMi(miles * MILES_TO_METERS),
+    area: showArea ? { lat: snapCoord(user.lat), lng: snapCoord(user.lng) } : null,
     blueCheck: user.blueCheck,
     languages: c.languages,
     profileStyle: c.profileStyle,
@@ -385,6 +383,8 @@ async function getCreator(viewerId: string, creatorUserId: string) {
     genres: tagsOf(c.genres),
     level: c.level,
     gearCamera: c.gearCamera,
+    gearCameras: c.gearCameras,
+    gearCameraOther: c.gearCameraOther,
     gearModel: c.gearModel,
     gear: c.gear,
     availableNow: isAvailableNow(c),
@@ -396,10 +396,20 @@ async function getCreator(viewerId: string, creatorUserId: string) {
   };
 }
 
-/** Free start slots on one day: weekly hours minus the creator's active bookings. */
-async function getAvailability(creatorUserId: string, date: string, now = new Date()) {
+/**
+ * Free start slots on one day: weekly hours minus the creator's active bookings. Only for a live creator,
+ * except for the creator and for a client with an open booking, who may need to move it.
+ */
+async function getAvailability(creatorUserId: string, date: string, now = new Date(), viewerId?: string) {
   const creator = await prisma.creatorProfile.findFirst({
-    where: { userId: creatorUserId, status: 'APPROVED', user: { deletedAt: null } },
+    where: {
+      userId: creatorUserId,
+      user: { deletedAt: null },
+      OR: [
+        LIVE_WHERE,
+        ...(viewerId ? [{ userId: viewerId }, { status: 'APPROVED' as const, bookings: { some: { clientId: viewerId, status: { in: ACTIVE_STATUSES } } } }] : []),
+      ],
+    },
     select: { id: true, availability: true, vacationUntil: true },
   });
   if (!creator) throw new AppError(404, 'Creator not found');

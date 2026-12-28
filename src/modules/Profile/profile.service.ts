@@ -7,6 +7,7 @@ import { TNotificationPrefs } from '../../lib/notificationPrefs';
 import { areaVisible } from '../../lib/mapVisibility';
 import { prisma } from '../../lib/prisma';
 import { publicOnline } from '../CreatorProfile/availableNow';
+import { isLive, LIVE_WHERE } from '../CreatorProfile/creatorLive';
 import { needsGear } from '../CreatorProfile/creatorProfile.constant';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
@@ -14,6 +15,8 @@ import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
 import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
 import { recordViolation } from '../Strike/violation.service';
 import { accessFor } from '../CreatorAccess/creatorAccess.service';
+import { recalcCreatorMarket } from '../SignupArea/market.service';
+import { getArea } from '../SignupArea/signupArea.service';
 import { moderateUploads } from '../Moderation/moderation.service';
 import { GENRE_LINKS_SELECT, replaceUserGenres, tagsOf } from '../Genre/genre.links';
 
@@ -85,9 +88,14 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
 
   const { lat, lng, genreIds, ...rest } = input;
   const data: Record<string, unknown> = { ...rest };
-  if (lat !== undefined && lng !== undefined) {
+  // A point without a city is the phone's position. It never moves a creator who chose a home city (ADR-0025).
+  const phoneOnly = lat !== undefined && !input.homeCity;
+  const creatorCity = phoneOnly ? (await prisma.creatorProfile.findUnique({ where: { userId }, select: { city: true } }))?.city : null;
+  if (lat !== undefined && lng !== undefined && !creatorCity) {
     data.lat = roundCoord(lat);
     data.lng = roundCoord(lng);
+    // The old place text belongs to the old point.
+    if (input.homeCity && input.placeName === undefined) data.placeName = null;
   }
   const select = { ...PRIVATE_USER_SELECT, genres: GENRE_LINKS_SELECT };
   const saved =
@@ -105,7 +113,14 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
     // Discovery searches the geography column, so keep it in step with the rounded lat/lng.
     await prisma.$executeRaw`UPDATE "users" SET "location" = ST_SetSRID(ST_MakePoint(${data.lng as number}, ${data.lat as number}), 4326)::geography WHERE "id" = ${userId}`;
   }
-  return updated;
+  // A creator's shown city follows the point, whichever screen changed it.
+  if (data.lat !== undefined && input.homeCity) {
+    await prisma.creatorProfile.updateMany({ where: { userId }, data: { city: input.homeCity } });
+  }
+  // Before the answer, so a creator who moved is shown or hidden at once (ADR-0025).
+  if (data.lat !== undefined || input.homeCity !== undefined) await recalcCreatorMarket(userId);
+  // After the save, so a new place counts at once (ADR-0024).
+  return { ...updated, signupArea: await getArea(userId) };
 };
 
 const updateSettings = async (
@@ -152,8 +167,8 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
         select: {
           id: true, displayName: true, bio: true, city: true, skills: true, online: true, availableUntil: true, travelRadiusMi: true,
           availability: true, profileStyle: true, trusted: true, ratingSum: true, ratingCount: true,
-          gearCamera: true, gearModel: true, gear: true,
-          completedCount: true, status: true,
+          gearCamera: true, gearCameras: true, gearCameraOther: true, gearModel: true, gear: true,
+          completedCount: true, status: true, idStatus: true, payoutReady: true, marketOpen: true,
           offers: { where: LISTED_OFFER, orderBy: { priceCents: 'asc' as const } },
           portfolio: { orderBy: [{ sort: 'asc' as const }] },
         },
@@ -169,14 +184,19 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
   void _suspended;
   // Settings "Who can see your area": the city is the approximate area.
   const pub = (await areaVisible(viewerId, user.id, mapVisibility)) ? rest : { ...rest, homeCity: null };
-  if (!pub.creator) return { ...pub, creator: null };
-  return { ...pub, creator: { ...publicOnline(pub.creator), offers: await offersFor(viewerId, user.id, pub.creator.offers) } };
+  // Not live: other people see the person, not the creator page (ADR-0025).
+  if (!pub.creator || (viewerId !== user.id && !isLive(pub.creator))) return { ...pub, creator: null };
+  const { idStatus: _id, payoutReady: _payout, marketOpen: _market, ...shown } = pub.creator;
+  void _id;
+  void _payout;
+  void _market;
+  return { ...pub, creator: { ...publicOnline(shown), offers: await offersFor(viewerId, user.id, pub.creator.offers) } };
 };
 
 /** Client inspiration board: saved creators with a few portfolio pictures each. */
 const getInspiration = (userId: string) =>
   prisma.favorite.findMany({
-    where: { userId },
+    where: { userId, creator: LIVE_WHERE },
     orderBy: { createdAt: 'desc' },
     select: {
       creator: {

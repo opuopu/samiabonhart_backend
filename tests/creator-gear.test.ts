@@ -33,7 +33,38 @@ describe('gear validation', () => {
     expect(update({ ...base, gearCamera: 'WEBCAM' }).success).toBe(false);
     expect(update({ ...base, gear: ['Ring light'] }).success).toBe(false);
     expect(update({ ...base, gearModel: '   ' }).success).toBe(false);
-    expect(update({ ...base, gearModel: 'x'.repeat(81) }).success).toBe(false);
+    expect(update({ ...base, gearModel: 'x'.repeat(201) }).success).toBe(false);
+  });
+});
+
+describe('several cameras', () => {
+  it('accepts a list without duplicates; Other needs its name', () => {
+    const r = update({ gearCameras: ['IPHONE', 'DSLR', 'IPHONE'], gearModel: 'iPhone 16 Pro and Canon R5' });
+    expect(r.success && r.data.body.gearCameras).toEqual(['IPHONE', 'DSLR']);
+    expect(update({ gearCameras: [], gearModel: 'x' }).success).toBe(false);
+    expect(update({ gearCameras: ['OTHER'], gearModel: 'x' }).success).toBe(false);
+    expect(update({ gearCameras: ['OTHER'], gearCameraOther: '  ', gearModel: 'x' }).success).toBe(false);
+    expect(update({ gearCameras: ['OTHER'], gearCameraOther: 'DJI Osmo Pocket', gearModel: 'x' }).success).toBe(true);
+  });
+
+  it('saves the list, the first camera and the typed name together', async () => {
+    const db: any = makeDb();
+    db.creatorGenre = { count: async () => 0 };
+    h.db = db;
+    await db.creatorProfile.create({ data: { id: 'creator-1', userId: 'u1', displayName: 'Ana', skills: [], gear: [], status: 'DRAFT', gearCamera: null } });
+    const row = () => db.creatorProfile.rows[0];
+    await CreatorProfileService.update('u1', { gearCameras: ['DSLR', 'OTHER'], gearCameraOther: 'Osmo', gearModel: 'x' });
+    expect(row()).toMatchObject({ gearCamera: 'DSLR', gearCameras: ['DSLR', 'OTHER'], gearCameraOther: 'Osmo' });
+    // An older app sends one camera only.
+    await CreatorProfileService.update('u1', { gearCamera: 'IPHONE', gearModel: 'y' });
+    expect(row()).toMatchObject({ gearCamera: 'IPHONE', gearCameras: ['IPHONE'], gearCameraOther: null });
+    await CreatorProfileService.update('u1', { bio: 'Hi' });
+    expect(row()).toMatchObject({ gearCameras: ['IPHONE'], gearModel: 'y' });
+  });
+
+  it('refuses contact details in the typed camera name', async () => {
+    const src = CreatorProfileService.update('u1', { gearCameras: ['OTHER'], gearCameraOther: 'mail me ana@shoot.com', gearModel: 'x' });
+    await expect(src).rejects.toMatchObject({ statusCode: 400 });
   });
 });
 

@@ -117,8 +117,8 @@ describe('accept guards', () => {
   });
   it('needs payout details', async () => {
     await seed(h.db);
-    h.db.creatorProfile.rows[0].payoutReady = false;
     const { booking } = await book();
+    h.db.creatorProfile.rows[0].payoutReady = false;
     await expect(S.accept(CREATOR, booking.id)).rejects.toMatchObject({ statusCode: 403 });
   });
   it('not after expiry', async () => {

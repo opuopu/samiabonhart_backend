@@ -11,7 +11,7 @@ export const BUSINESS_RULE_DEFAULTS: Record<string, { value: unknown; note: stri
   REQUEST_MIN_LEAD_MIN: { value: 60, note: 'Earliest start for a scheduled request (minutes from now)' },
   REQUEST_ASK_MAX: { value: 3, note: 'Creators a client can ask at once (Now requests only)' },
   REQUEST_SUGGEST_AFTER_MIN: { value: 8, note: 'Minutes before the app suggests asking another creator' },
-  AVAILABLE_NOW_MAX_MIN: { value: 120, note: 'Minutes before "Available now" turns off by itself' },
+  AVAILABLE_NOW_MAX_MIN: { value: 480, note: 'Minutes before "Available now" turns off by itself (480 at the least)' },
   NOW_IGNORED_LIMIT: { value: 3, note: 'Now requests ignored in a row before "Available now" turns off' },
   FREE_MAX_RADIUS_MI: { value: 30, note: 'Free search radius cap (miles)' },
   PLUS_MAX_RADIUS_MI: { value: 0, note: 'Plus search radius cap (miles); 0 = no limit' },
@@ -95,6 +95,11 @@ BUSINESS_RULE_DEFAULTS.CREDIT_EXPIRY_REMINDER_DAYS = { value: 30, note: 'Days be
 
 // Added by creator readiness (ADR-0014).
 BUSINESS_RULE_DEFAULTS.CREATOR_MIN_PORTFOLIO = { value: 3, note: 'Portfolio items a creator needs before submitting for review and approval' };
+
+// Added by sign-up areas (ADR-0024).
+BUSINESS_RULE_DEFAULTS.SIGNUP_AREA_LIMIT = { value: true, note: 'New people can use Makora only near a city that is open for sign-up. Off = open everywhere' };
+BUSINESS_RULE_DEFAULTS.CREATOR_AUTO_APPROVE = { value: false, note: 'Creators without a code are approved on their first complete submit, without a review. ID and payouts are still needed to be live' };
+
 
 // Added by reminders and metrics (ADR-0016).
 BUSINESS_RULE_DEFAULTS.PLUS_TRIAL_REMINDER_HOURS = { value: 24, note: 'Hours before a Plus trial ends when the user gets a reminder' };

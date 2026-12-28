@@ -46,8 +46,12 @@ const fields = {
   languages: z.array(z.string().trim().min(1).max(40)).max(10),
   // "What do you make?" level (setup step 2).
   level: z.enum(CREATOR_LEVELS).nullable(),
+  // Older app versions send one gearCamera; newer ones send gearCameras.
   gearCamera: z.nativeEnum(GearCamera),
-  gearModel: z.string().trim().min(1).max(80),
+  gearCameras: z.array(z.nativeEnum(GearCamera)).min(1).max(20).transform((a) => [...new Set(a)]),
+  gearCameraOther: z.string().trim().min(1).max(80).nullable(),
+  // The gear description.
+  gearModel: z.string().trim().min(1).max(200),
   gear: z.array(z.enum(GEAR_EXTRAS)).max(20).transform((a) => [...new Set(a)]),
   travelRadiusMi: z.number().int().min(0).max(100),
   availability: availabilitySchema,
@@ -58,16 +62,22 @@ const fields = {
   genreIds: z.array(z.string().min(1).max(64)).min(1).max(5).refine((a) => new Set(a).size === a.length, 'Genres must be different'),
 };
 
-/** Sending any gear field is the gear step: camera and model are then both required. */
-const gearStep = (b: { gear?: unknown; gearCamera?: unknown; gearModel?: unknown }, ctx: z.RefinementCtx) => {
-  if (b.gear === undefined && b.gearCamera === undefined && b.gearModel === undefined) return;
-  for (const key of ['gearCamera', 'gearModel'] as const) {
-    if (b[key] === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: 'Choose your main camera and enter its model' });
-  }
+type TGearStep = { gear?: unknown; gearCamera?: GearCamera; gearCameras?: GearCamera[]; gearCameraOther?: string | null; gearModel?: string };
+
+/** Sending any gear field is the gear step: a camera and a description are then both required, and OTHER needs its name. */
+const gearStep = (b: TGearStep, ctx: z.RefinementCtx) => {
+  if ([b.gear, b.gearCamera, b.gearCameras, b.gearCameraOther, b.gearModel].every((v) => v === undefined)) return;
+  const fail = (key: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message });
+  const cameras = b.gearCameras ?? (b.gearCamera ? [b.gearCamera] : []);
+  if (cameras.length === 0) fail('gearCameras', 'Choose at least one camera');
+  if (b.gearModel === undefined) fail('gearModel', 'Describe your gear');
+  if (cameras.includes('OTHER') && !b.gearCameraOther) fail('gearCameraOther', 'Enter your other camera');
 };
 
 const create = z.object({ body: z.object(fields).partial().required({ displayName: true }).strict().superRefine(gearStep) });
 const update = z.object({ body: z.object(fields).partial().strict().superRefine(gearStep) });
 const online = z.object({ body: z.object({ online: z.boolean() }).strict() });
 
-export const CreatorProfileValidation = { create, update, online };
+const notifyOnOpen = z.object({ body: z.object({ on: z.boolean() }).strict() });
+
+export const CreatorProfileValidation = { create, update, online, notifyOnOpen };

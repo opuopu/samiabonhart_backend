@@ -36,6 +36,8 @@ import { moderateUploads } from '../Moderation/moderation.service';
 import { DELIVERY_MAX_FILES } from '../Upload/upload.constant';
 import { isOwnMediaUrl } from '../Upload/upload.service';
 import { creatorDistances } from './booking.distance';
+import { assertBookable } from '../CreatorProfile/creatorLive';
+import { assertAreaOpen } from '../SignupArea/signupArea.service';
 
 type Tx = Prisma.TransactionClient;
 const HOUR = 3_600_000;
@@ -459,8 +461,9 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
   if (!whereKind) throw new ZodError([{ code: 'custom', path: ['body', 'whereKind'], message: 'Required' }]);
   if (!remote && whereKind === 'VIDEO_CALL') throw new AppError(httpStatus.BAD_REQUEST, 'Choose where you will meet');
   const creator = await prisma.creatorProfile.findUnique({ where: { id: offer.creatorId } });
-  if (!creator || creator.status !== 'APPROVED') throw new AppError(httpStatus.BAD_REQUEST, 'Creator is not taking bookings');
+  if (!creator) throw new AppError(httpStatus.BAD_REQUEST, 'Creator is not taking bookings');
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot book yourself');
+  assertBookable(creator);
   // CRTR-09: a creator on vacation cannot receive requests.
   if (creator.vacationUntil && creator.vacationUntil.getTime() > now.getTime()) {
     throw new AppError(httpStatus.BAD_REQUEST, 'This creator is on vacation');
@@ -545,6 +548,8 @@ type TPlacement = {
 
 /** Saves a request with its card hold still to be confirmed. `body` is what the payment screen needs. */
 export async function placeRequest(clientId: string, p: TPlacement) {
+  // Every request comes through here, accepted chat offers too (ADR-0024).
+  await assertAreaOpen(clientId);
   const { creator, offer, now } = p;
   const priceCents = offer.priceCents;
   const { platformFeeCents, creatorCents } = splitPrice(priceCents, await feeRate());

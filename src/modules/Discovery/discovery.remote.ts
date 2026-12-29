@@ -12,7 +12,7 @@ type Row = {
   handle: string;
   avatarUrl: string | null;
   blueCheck: boolean;
-  skills: string[];
+  skills: string[] | null;
   city: string | null;
   distanceM: number | null;
   ratingAvg: number | null;

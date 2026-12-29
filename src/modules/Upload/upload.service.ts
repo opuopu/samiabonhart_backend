@@ -75,6 +75,9 @@ const createPresignedUpload = async (
   if (input.purpose === 'cover' && type.kind !== 'image') {
     throw new AppError(httpStatus.BAD_REQUEST, 'Cover must be an image');
   }
+  if (type.kind === 'pdf' && input.purpose !== 'portfolio') {
+    throw new AppError(httpStatus.BAD_REQUEST, 'PDF files can only be added to a portfolio');
+  }
   const max = input.purpose === 'avatar' ? AVATAR_MAX_BYTES : MAX_SIZE_BYTES[type.kind];
   if (!Number.isInteger(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > max) {
     throw new AppError(httpStatus.BAD_REQUEST, `File is too large (max ${Math.floor(max / 1024 / 1024)} MB)`);

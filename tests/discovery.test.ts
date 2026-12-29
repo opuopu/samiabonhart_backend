@@ -145,6 +145,17 @@ describe('map coordinates', () => {
     for (const s of ['38.912345', '77.198765', '39.45', '76.12']) expect(raw).not.toContain(s);
   });
 
+  it('creator who picked no skills gets an empty list, not null', async () => {
+    m.isPlus.mockResolvedValue(true);
+    m.queryRaw.mockResolvedValue([{ ...row('a', 5), skills: null }]);
+    for (const url of [`/creators${near}`, `/search${near}&q=ana`, `/creators/featured${near}`]) {
+      const res = await request(app).get(url);
+      expect(res.status).toBe(200);
+      const list = Array.isArray(res.body.data) ? res.body.data : res.body.data.creators;
+      expect(list[0].skills).toEqual([]);
+    }
+  });
+
   it('creator without stored location gets null coordinates', async () => {
     m.isPlus.mockResolvedValue(true);
     m.queryRaw.mockResolvedValue([{ ...row('n', 3), lat: null, lng: null }]);

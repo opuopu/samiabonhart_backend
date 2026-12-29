@@ -262,6 +262,7 @@ enum StrikeLevel {
 enum PortfolioKind {
   IMAGE
   VIDEO
+  PDF
 }
 
 enum RescheduleStatus {

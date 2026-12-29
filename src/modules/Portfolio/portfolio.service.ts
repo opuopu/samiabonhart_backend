@@ -8,10 +8,14 @@ import { getOwnCreator } from '../CreatorProfile/creatorProfile.service';
 import { isOwnMediaUrl } from '../Upload/upload.service';
 import { moderateUploads, visibleOnly } from '../Moderation/moderation.service';
 
-const add = async (userId: string, input: { mediaUrl: string; kind: 'IMAGE' | 'VIDEO' }) => {
+const add = async (userId: string, input: { mediaUrl: string; kind: 'IMAGE' | 'VIDEO' | 'PDF' }) => {
   const creator = await getOwnCreator(userId);
   if (!isOwnMediaUrl(userId, input.mediaUrl)) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Media must be uploaded through Makora first');
+  }
+  // The kind decides how the app opens the file, so it must match the file we signed.
+  if ((input.kind === 'PDF') !== /^[^?#]+\.pdf$/.test(input.mediaUrl)) {
+    throw new AppError(httpStatus.BAD_REQUEST, 'The file type does not match');
   }
   const count = await prisma.portfolioItem.count({ where: { creatorId: creator.id } });
   if (!(await isPlus(userId))) {

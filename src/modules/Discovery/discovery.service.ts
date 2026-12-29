@@ -31,7 +31,8 @@ type Row = {
   handle: string;
   avatarUrl: string | null;
   blueCheck: boolean;
-  skills: string[];
+  /** NULL in the database until the creator picks one; a raw query does not turn it into []. */
+  skills: string[] | null;
   distanceM: number;
   lat: number | null;
   lng: number | null;
@@ -218,7 +219,7 @@ function toCreator(r: Row) {
     photoUrl: r.avatarUrl,
     // Shield in lists: the creator holds the verified badge.
     verified: r.blueCheck === true,
-    skills: r.skills,
+    skills: r.skills ?? [],
     distanceMi: roundMi(r.distanceM),
     lat: roundCoord(r.lat),
     lng: roundCoord(r.lng),

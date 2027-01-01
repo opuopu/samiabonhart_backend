@@ -8,6 +8,8 @@ vi.hoisted(() => {
 });
 
 const h = vi.hoisted(() => ({ db: {} as Record<string, any> }));
+// Studio has its own tests.
+vi.mock('../src/modules/Studio/studio.account', () => ({ wipeStudio: vi.fn(), forgetStudioClient: vi.fn(), removeStudioFiles: vi.fn() }));
 vi.mock('../src/lib/prisma', () => ({
   prisma: new Proxy({}, { get: (_t, k: string) => h.db[k] }),
 }));

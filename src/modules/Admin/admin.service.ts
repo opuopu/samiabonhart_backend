@@ -8,6 +8,7 @@ import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
 import { cityCounts, cityKey, plusNow } from './admin.gaps';
 import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
+import { assertStudioRule, isStudioRule } from './admin.studioRules';
 import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
 import { tell } from '../../lib/tell';
 import { TRANSITIONS } from '../Booking/booking.constant';
@@ -386,6 +387,7 @@ export const AdminService = {
   listRules: () => prisma.businessRule.findMany({ orderBy: { key: 'asc' } }),
   async setRule(adminId: string, key: string, value: unknown, note?: string) {
     if (isEarningsGoalRule(key)) await assertEarningsGoalRule(key, value);
+    if (isStudioRule(key)) assertStudioRule(key, value);
     if (key === 'REMOTE_SESSIONS_ENABLED' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Remote sessions must be true or false');
     // Nobody should pay for a call that cannot happen (ADR-0023).
     if (key === 'REMOTE_SESSIONS_ENABLED' && value === true && !isDailyConfigured()) throw new AppError(httpStatus.CONFLICT, 'Add the Daily key on the server before switching this on');

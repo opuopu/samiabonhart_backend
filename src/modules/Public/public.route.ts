@@ -1,4 +1,5 @@
 import express from 'express';
+import { StudioContractPublicRoutes } from '../Studio/studioContract.route';
 import { PublicController } from './public.controller';
 
 // No auth: these feed the public web pages. Data is limited in the service.
@@ -8,5 +9,6 @@ router.get('/sitemap', PublicController.sitemap);
 router.get('/creators/:handle', PublicController.creator);
 router.get('/cities', PublicController.cities);
 router.get('/cities/:slug', PublicController.city);
+router.use('/studio/contract', StudioContractPublicRoutes); // the client's sign link (ADR-0026)
 
 export const PublicRoutes = router;

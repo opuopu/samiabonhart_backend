@@ -7,6 +7,7 @@ import { runCallReminders } from './callJobs';
 import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
+import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff } from '../modules/CreatorProfile/availableNow';
 import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
@@ -39,6 +40,7 @@ const JOBS: TJob[] = [
   { name: 'comp-plus-reminder', everyMs: 60 * 60 * 1000, run: () => runCompPlusReminders() },
   { name: 'plus-trial-reminder', everyMs: 60 * 60 * 1000, run: () => runPlusTrialReminders() },
   { name: 'meetup-reminder', everyMs: 5 * 60 * 1000, run: () => runMeetupReminders() },
+  { name: 'studio-contract-expiry', run: () => runStudioContractExpiry() },
   { name: 'trusted-refresh', everyMs: DAY_MS, run: async () => (await runTrustedJob()).changed },
 ];
 

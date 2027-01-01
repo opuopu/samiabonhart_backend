@@ -33,6 +33,9 @@ const LOCK_TX = { maxWait: 10_000, timeout: 90_000 } as const;
 /** Kept in manualNote of a card payment that landed after the invoice was already paid. It never counts as paid. */
 export const OVERPAID_NOTE = 'Paid twice, refunded automatically';
 export const isOverpaid = (p: Pick<StudioPayment, 'method' | 'manualNote'>) => p.method === 'CARD' && p.manualNote === OVERPAID_NOTE;
+/** The part of a deposit that can still go back. Disputed money is with the bank. */
+export const refundableDeposit = (payments: StudioPayment[]): number =>
+  payments.filter((p) => !isOverpaid(p) && (p.status === 'SUCCEEDED' || p.status === 'PARTIALLY_REFUNDED')).reduce((n, p) => n + p.amountCents - p.refundedCents, 0);
 /** Statuses of payments that reached the creator at some point. */
 export const LANDED = ['SUCCEEDED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'DISPUTED'] as const;
 /** Payments that count for an invoice or for earnings. */

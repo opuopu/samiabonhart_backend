@@ -10,6 +10,7 @@ router.get('/calendar', ...canRead, answer('Calendar', (creatorId, req) => S.cal
 router.post('/events', ...canWrite, answer('Event added', (creatorId, req) => S.createEvent(creatorId, V.eventCreate.parse(req.body)), httpStatus.CREATED));
 router.get('/events/:id', ...canRead, answer('Event', (creatorId, req) => S.getEvent(creatorId, req.params.id)));
 router.patch('/events/:id', ...canWrite, answer('Event saved', (creatorId, req) => S.updateEvent(creatorId, req.params.id, V.eventUpdate.parse(req.body))));
-router.delete('/events/:id', ...canWrite, answer('Event removed', (creatorId, req) => S.removeEvent(creatorId, req.params.id)));
+// Also after the plan ended: an old event must not keep a time taken, and a client must get the deposit back.
+router.delete('/events/:id', ...canRead, answer('Event removed', (creatorId, req) => S.removeEvent(creatorId, req.params.id)));
 
 export const StudioCalendarRoutes = router;

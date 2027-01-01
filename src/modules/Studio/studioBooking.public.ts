@@ -8,7 +8,7 @@ import { ruleBool, ruleNumber } from '../../lib/ruleNumber';
 import { lockCreator, StudioTx } from './studio.rules';
 import { addDays, dayStart, DAY_MS, localDay } from './studio.time';
 import { announceRequest, mailRequest } from './studioBooking.notice';
-import { depositPaid, serviceDeposit, statusNow } from './studioBooking.service';
+import { depositPaid, serviceDeposit, statusNow, wasCancelled } from './studioBooking.service';
 import { busyTimes, freeStarts } from './studioBooking.times';
 import type { TBookInput } from './studioBooking.validation';
 import { checkPending } from './studioInvoice.public';
@@ -154,6 +154,8 @@ export async function viewRequest(token: string) {
     businessName: r.creator.studio?.businessName || r.creator.displayName,
     timeZone: r.creator.studio?.timeZone ?? 'America/New_York',
     status,
+    /** With DECLINED: it was accepted before, and the creator cancelled. */
+    cancelled: await wasCancelled(r),
     handle: r.creator.user.handle,
     serviceName: r.serviceName,
     durationMin: r.durationMin,

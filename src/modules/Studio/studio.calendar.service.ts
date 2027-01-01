@@ -1,7 +1,9 @@
 import httpStatus from 'http-status';
-import type { Prisma } from '../../../generated/prisma/client';
+import type { Prisma, StudioEventSource } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
+import { removeBookedEvent } from './studioBooking.service';
+import { refundableDeposit } from './studioPayment.service';
 import { syncMakoraClients } from './studio.clients.service';
 import { notFound, ownClient, studioSettings } from './studio.rules';
 import { addDays, DAY_MS, dayStart, localDay } from './studio.time';
@@ -13,7 +15,7 @@ const MAX_EVENT_DAYS = 31;
 /** More than this in one range is cut off at the end. */
 const MAX_ITEMS = 1000;
 
-const INCLUDE = { client: { select: { name: true } } } satisfies Prisma.StudioEventInclude;
+const INCLUDE = { client: { select: { name: true } }, request: { select: { payments: true } } } satisfies Prisma.StudioEventInclude;
 type TEvent = Prisma.StudioEventGetPayload<{ include: typeof INCLUDE }>;
 
 export type TCalendarItem = {
@@ -26,6 +28,9 @@ export type TCalendarItem = {
   clientId: string | null;
   clientName: string | null;
   status: string | null;
+  /** Own event, or one from the booking link. Null for a Makora booking. */
+  source: StudioEventSource | null;
+  requestId: string | null;
 };
 
 const toEvent = (e: TEvent) => ({
@@ -38,6 +43,9 @@ const toEvent = (e: TEvent) => ({
   place: e.place,
   reminderMin: e.reminderMin,
   source: e.source,
+  requestId: e.requestId,
+  /** What goes back to the client when this event is deleted before it starts. */
+  depositPaidCents: refundableDeposit(e.request?.payments ?? []),
 });
 
 /** Accepted Makora bookings and own events that touch this time, oldest first. */
@@ -45,7 +53,7 @@ export async function calendarItems(creatorId: string, from: Date, to: Date): Pr
   await syncMakoraClients(creatorId);
   const [events, bookings] = await Promise.all([
     prisma.studioEvent.findMany({
-      where: { creatorId, startsAt: { lt: to }, endsAt: { gt: from } }, include: INCLUDE, orderBy: { startsAt: 'asc' }, take: MAX_ITEMS,
+      where: { creatorId, startsAt: { lt: to }, endsAt: { gt: from } }, include: { client: INCLUDE.client }, orderBy: { startsAt: 'asc' }, take: MAX_ITEMS,
     }),
     prisma.booking.findMany({
       where: {
@@ -67,12 +75,12 @@ export async function calendarItems(creatorId: string, from: Date, to: Date): Pr
   const items: TCalendarItem[] = [
     ...events.map((e) => ({
       kind: 'EVENT' as const, id: e.id, title: e.title, startsAt: e.startsAt, endsAt: e.endsAt, place: e.place,
-      clientId: e.clientId, clientName: e.client?.name ?? null, status: null,
+      clientId: e.clientId, clientName: e.client?.name ?? null, status: null, source: e.source, requestId: e.requestId,
     })),
     ...bookings
       .map((b) => ({
         kind: 'BOOKING' as const, id: b.id, title: b.offerTitle, startsAt: b.startsAt, endsAt: new Date(b.startsAt.getTime() + b.durationMin * MINUTE), place: b.placeText,
-        clientId: clientOf.get(b.clientId)?.id ?? null, clientName: clientOf.get(b.clientId)?.name ?? null, status: b.status,
+        clientId: clientOf.get(b.clientId)?.id ?? null, clientName: clientOf.get(b.clientId)?.name ?? null, status: b.status, source: null, requestId: null,
       }))
       .filter((b) => b.endsAt > from),
   ];
@@ -138,8 +146,9 @@ async function updateEvent(creatorId: string, id: string, input: TEventUpdate) {
 }
 
 async function removeEvent(creatorId: string, id: string) {
-  await findOwn(creatorId, id);
-  await prisma.studioEvent.delete({ where: { id } });
+  const row = await findOwn(creatorId, id);
+  if (row.requestId) await removeBookedEvent(id, row.requestId);
+  else await prisma.studioEvent.deleteMany({ where: { id } });
   return { id };
 }
 

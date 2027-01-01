@@ -142,3 +142,28 @@ export async function declineRequest(creatorId: string, id: string) {
   if (first) await mailRequest(id, 'DECLINED', await returnDeposit(id));
   return getRequest(creatorId, id);
 }
+
+/**
+ * Takes an accepted request out of the calendar. Before it starts that cancels the booking: the client hears of
+ * it and gets the deposit back. Afterwards only the event goes. Two calls at once do it once.
+ */
+export async function removeBookedEvent(eventId: string, requestId: string): Promise<void> {
+  const cancelled = await withTarget<boolean>({ requestId }, async (tx) => {
+    const event = await tx.studioEvent.findUnique({ where: { id: eventId }, select: { startsAt: true } });
+    if (!event) return false;
+    const r = await tx.studioBookingRequest.findUniqueOrThrow({ where: { id: requestId }, select: { status: true, startsAt: true } });
+    await tx.studioEvent.delete({ where: { id: eventId } });
+    const now = new Date();
+    // The time the client knows counts too, so moving the event into the past does not keep the deposit.
+    if (r.status !== 'ACCEPTED' || (event.startsAt <= now && r.startsAt <= now)) return false;
+    await tx.studioBookingRequest.update({ where: { id: requestId }, data: { status: 'DECLINED', decidedAt: now } });
+    // The only record that it was accepted first. It has the id of the request.
+    await tx.auditLog.create({ data: { id: requestId, adminId: null, action: 'STUDIO_BOOKING_CANCELLED', target: `studio-request:${requestId}` } });
+    return true;
+  });
+  if (cancelled) await mailRequest(requestId, 'CANCELLED', await returnDeposit(requestId));
+}
+
+/** The creator said yes and cancelled later, instead of declining. */
+export const wasCancelled = async (r: Pick<StudioBookingRequest, 'id' | 'status'>): Promise<boolean> =>
+  r.status === 'DECLINED' && !!(await prisma.auditLog.findUnique({ where: { id: r.id }, select: { id: true } }));

@@ -308,6 +308,77 @@ describe('deposits', () => {
   });
 });
 
+describe('deleting an event that came from the booking link', () => {
+  const accepted = async (m: TMaker) => {
+    const r = await askedAndPaid(m, (await slots(m, m.paid))[0]);
+    expect((await call(m, 'post', `/requests/${r.id}/accept`)).status).toBe(200);
+    await settle();
+    outbox.length = 0;
+    return { ...r, eventId: (await byToken(r.token)).event?.id as string };
+  };
+  const cancelMails = (to: string) => outbox.filter((x) => x.to === to && x.subject.includes('is cancelled'));
+
+  it('before it starts: cancelled and refunded once, also twice at once and after the plan ended', async () => {
+    const m = await newMaker('ruth');
+    const r = await accepted(m);
+    expect((await call(m, 'get', `/events/${r.eventId}`)).body.data).toMatchObject({ source: 'BOOKING_REQUEST', requestId: r.id, depositPaidCents: 5_013 });
+    const own = (await call(m, 'post', '/events', { title: 'Lunch', startsAt: new Date(r.startsAt.getTime() + DAY), endsAt: new Date(r.startsAt.getTime() + DAY + MINUTE) })).body.data;
+    expect(own).toMatchObject({ source: 'OWN', requestId: null, depositPaidCents: 0 });
+    const items = (await call(m, 'get', `/calendar?from=${date}&to=${new Date(r.startsAt.getTime() + 2 * DAY).toISOString().slice(0, 10)}`)).body.data;
+    expect(items.map((i: { source: string; requestId: string | null }) => [i.source, i.requestId])).toEqual([['BOOKING_REQUEST', r.id], ['OWN', null]]);
+    expect((await open(`/request/${r.token}`)).body.data).toMatchObject({ status: 'ACCEPTED', cancelled: false });
+    const other = await newMaker('saul');
+    expect((await call(other, 'delete', `/events/${r.eventId}`)).status).toBe(404);
+
+    await prisma.subscription.updateMany({ where: { userId: m.id }, data: { status: 'EXPIRED' } });
+    const res = await Promise.all([1, 2, 3].map(() => call(m, 'delete', `/events/${r.eventId}`)));
+    for (const x of res) expect([200, 404]).toContain(x.status);
+    expect(res.some((x) => x.status === 200)).toBe(true);
+    await runStudioDepositRefunds();
+    expect(refundsOf(r.url)).toEqual([expect.objectContaining({ amountCents: 5_013 })]);
+    expect(cancelMails(r.email)).toHaveLength(1);
+    expect(cancelMails(r.email)[0].text).toContain('$50.13');
+    expect((await open(`/request/${r.token}`)).body.data).toMatchObject({ status: 'DECLINED', cancelled: true });
+    expect((await call(m, 'delete', `/events/${own.id}`)).status).toBe(200);
+    expect((await call(m, 'get', `/calendar?from=${date}&to=${date}`)).body.data).toEqual([]);
+  });
+
+  it('a refused refund is tried again by the job', async () => {
+    const r = await accepted(maker);
+    studio.refuseRefunds = true;
+    expect((await call(maker, 'delete', `/events/${r.eventId}`)).status).toBe(200);
+    await runStudioDepositRefunds();
+    expect(refundsOf(r.url)).toHaveLength(0);
+    studio.refuseRefunds = false;
+    await runStudioDepositRefunds();
+    await runStudioDepositRefunds();
+    expect(refundsOf(r.url)).toHaveLength(1);
+    expect(cancelMails(r.email)).toHaveLength(1);
+  });
+
+  it('moving it into the past first does not keep the deposit; a past one is only removed', async () => {
+    const past = { startsAt: new Date(Date.now() - DAY), endsAt: new Date(Date.now() - DAY + 90 * MINUTE) };
+    const moved = await accepted(maker);
+    expect((await call(maker, 'patch', `/events/${moved.eventId}`, past)).status).toBe(200);
+    await call(maker, 'delete', `/events/${moved.eventId}`);
+    expect(refundsOf(moved.url)).toHaveLength(1);
+
+    const done = await accepted(maker);
+    await prisma.studioBookingRequest.update({ where: { id: done.id }, data: { startsAt: past.startsAt } });
+    await prisma.studioEvent.update({ where: { id: done.eventId }, data: past });
+    expect((await call(maker, 'delete', `/events/${done.eventId}`)).status).toBe(200);
+    await runStudioDepositRefunds();
+    expect(await byToken(done.token)).toMatchObject({ status: 'ACCEPTED', event: null });
+    expect([refundsOf(done.url).length, outbox.filter((x) => x.to === done.email).length]).toEqual([0, 0]);
+  });
+
+  it('a declined request is not shown as cancelled', async () => {
+    const r = await asked(maker, (await slots(maker))[0]);
+    await call(maker, 'post', `/requests/${r.id}/decline`);
+    expect((await open(`/request/${r.token}`)).body.data).toMatchObject({ status: 'DECLINED', cancelled: false });
+  });
+});
+
 describe('people the creator met on Makora (R1)', () => {
   it('get the same answer as a stranger; only their own mailbox is told, and a deposit goes back', async () => {
     const m = await newMaker('tess');

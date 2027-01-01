@@ -9,7 +9,9 @@ vi.hoisted(() => {
 const db = vi.hoisted(() => ({
   user: { findUnique: vi.fn() },
   creatorProfile: { findUnique: vi.fn(), update: vi.fn() },
-  booking: { findUnique: vi.fn() },
+  booking: { findUnique: vi.fn(), findMany: vi.fn() },
+  $executeRaw: vi.fn(),
+  $transaction: vi.fn(),
 }));
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 
@@ -27,6 +29,8 @@ beforeEach(() => {
   db.creatorProfile.findUnique.mockResolvedValue({ id: 'c1', userId: 'u1', ...LIVE });
   db.creatorProfile.update.mockImplementation(async ({ data }: { data: object }) => ({ id: 'c1', ...data }));
   db.booking.findUnique.mockResolvedValue(null);
+  db.booking.findMany.mockResolvedValue([]);
+  db.$transaction.mockImplementation(async (fn: (tx: typeof db) => Promise<unknown>) => fn(db));
 });
 
 const goOnline = (online: boolean) =>

@@ -134,7 +134,7 @@ export async function giveMoreTime(clientId: string, bookingId: string, input: T
       data: { id, bookingId, by: 'CLIENT', requestedById: clientId, previousDueAt: due, newDueAt, reason: null, status: 'ACCEPTED', createdAt: now, answeredAt: now },
     });
   });
-  tell(creatorUserId, 'booking.more_time_given', { bookingId, extensionId: id, newDueAt: newDueAt.toISOString() }, 'Your client gave you more time',
+  tell(creatorUserId, 'booking.more_time_given', { bookingId, extensionId: id, newDueAt: newDueAt.toISOString(), ...dayNote(newDueAt, day(newDueAt)) }, 'Your client gave you more time',
     `Deliver by ${day(newDueAt)}. After that the client can get a full refund.`);
   await systemNote(bookingId, SYSTEM_TEXT.moreTimeGiven(day(newDueAt)));
   return current(bookingId);

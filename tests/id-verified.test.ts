@@ -5,6 +5,7 @@ const db = vi.hoisted(() => ({
   idVerification: { findFirst: vi.fn() },
   creatorProfile: { findUnique: vi.fn(), update: vi.fn() },
   strike: { count: vi.fn() },
+  booking: { findMany: vi.fn() },
 }));
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 
@@ -57,10 +58,14 @@ describe('one answer to "is the ID verified?"', () => {
   it('the Trusted badge reads the same answer, not the copy on the profile', async () => {
     db.creatorProfile.findUnique.mockResolvedValue({ id: 'c1', userId: 'u1', idStatus: 'VERIFIED', completedCount: 500, uniqueClients: 500, ratingSum: 2500, ratingCount: 500, cancelCount: 0, trusted: false });
     db.strike.count.mockResolvedValue(0);
+    // Two bookings of one client count as one client, which is also saved on the profile.
+    db.booking.findMany.mockResolvedValue([{ clientId: 'a' }, { clientId: 'a' }]);
     const rules = { minBookings: 1, minClients: 1, minRating: 4, maxCancelRate: 1, requiresVerified: true };
     db.user.findUnique.mockResolvedValue(half);
     expect(await refreshTrusted('c1', rules)).toBe(false);
     db.user.findUnique.mockResolvedValue(verified);
     expect(await refreshTrusted('c1', rules)).toBe(true);
+    expect(db.creatorProfile.update).toHaveBeenLastCalledWith({ where: { id: 'c1' }, data: { trusted: true, uniqueClients: 1 } });
+    expect(await refreshTrusted('c1', { ...rules, minClients: 2 })).toBe(false);
   });
 });

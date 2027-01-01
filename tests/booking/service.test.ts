@@ -68,7 +68,7 @@ describe('happy path', () => {
     expect(kinds(booking.id)).toEqual({ CHARGE: 6000, HOLD: 6000, PLATFORM_FEE: 600, TRANSFER: 5400, RELEASE: 6000 });
     expect(bookingBalance(ledger(booking.id)).balanced).toBe(true);
     expect(ledger(booking.id).find((e: any) => e.kind === 'TRANSFER').status).toBe('SCHEDULED');
-    expect(h.db.creatorProfile.rows[0].completedCount).toBe(1);
+    expect(h.db.creatorProfile.rows[0]).toMatchObject({ completedCount: 1, uniqueClients: 1 });
 
     const after = await S.getBooking(CLIENT, booking.id);
     expect(after.deliveries[0].fileUrl).toBe(deliveryUrl());

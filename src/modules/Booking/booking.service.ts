@@ -12,7 +12,8 @@ import { notify } from '../../lib/notify';
 import { tell } from '../../lib/tell';
 import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
-import { isAvailableNow, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
+import { countUniqueClients } from '../Trusted/trusted.service';
+import { hasNowJob, isAvailableNow, lockNowJobs, PAUSED, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
 import { CREATOR_NOT_FREE, studioBusy, studioBusyLocked } from '../Studio/studio.busy';
 import { assertRemoteBookable, assertRemoteOpen, isRemote, OFFER_UNAVAILABLE } from '../Offer/offer.remote';
 import { finishPaidChatOffer, tellChatOfferAccepted } from '../ChatOffer/chatOffer.accept';
@@ -363,7 +364,9 @@ async function finish(
       }).concat(extra.ledger ?? []),
     );
     if (extra.countCancel) await tx.creatorProfile.update({ where: { id: creator.id }, data: { cancelCount: { increment: 1 } } });
-    if (extra.countComplete) await tx.creatorProfile.update({ where: { id: creator.id }, data: { completedCount: { increment: 1 } } });
+    if (extra.countComplete) {
+      await tx.creatorProfile.update({ where: { id: creator.id }, data: { completedCount: { increment: 1 }, uniqueClients: await countUniqueClients(tx, creator.id) } });
+    }
     await extra.inTx?.(tx);
   }, { timeout: REFUND_TX_TIMEOUT_MS });
   if (holdToRelease) await releaseHold(b);
@@ -945,6 +948,12 @@ async function claimAccept(
   }
   const claimedAt = clock();
   await prisma.$transaction(async (tx) => {
+    if (b.kind === 'NOW') {
+      await lockNowJobs(tx, b.creatorId);
+      if (await hasNowJob(tx, b.creatorId, claimedAt, b.id)) {
+        throw codedError(httpStatus.CONFLICT, 'You are already on a Now job. You can take another one when it ends.', 'ON_NOW_JOB');
+      }
+    }
     const mine = await tx.booking.updateMany({
       where: { id: b.id, status: 'REQUESTED', acceptClaimedAt: null, expiresAt: { gt: claimedAt } },
       data: { acceptClaimedAt: claimedAt, arrivalMinutes },
@@ -976,7 +985,7 @@ async function captureClaimed(b: TBookingRow, paymentIntentId: string, claimedAt
 async function finalizeAccept(l: TLoaded, claimedAt: Date, cardCents: number) {
   const { b, creator } = l;
   const startsAt = b.kind === 'NOW' ? new Date(claimedAt.getTime() + (b.arrivalMinutes ?? ARRIVAL_MINUTES.min) * MINUTE) : b.startsAt;
-  const wasOnline = await prisma.$transaction(async (tx) => {
+  const paused = await prisma.$transaction(async (tx) => {
     await transition(
       tx, b, 'ACCEPTED', creator.userId,
       { acceptedAt: claimedAt, acceptClaimedAt: null, startsAt },
@@ -996,13 +1005,14 @@ async function finalizeAccept(l: TLoaded, claimedAt: Date, cardCents: number) {
       { bookingId: b.id, userId: b.clientId, kind: 'CHARGE', amountCents: cardCents, currency: b.currency, providerRef: b.paymentIntentId, idempotencyKey: `${b.id}:charge` },
       { bookingId: b.id, kind: 'HOLD', amountCents: b.priceCents, currency: b.currency, idempotencyKey: `${b.id}:hold` },
     ]);
-    const off = await tx.creatorProfile.updateMany({ where: { id: creator.id, online: true }, data: switchOff('BOOKED') });
+    // Only a job that starts now takes the creator off; a booking for later changes nothing today.
+    const off = b.kind === 'NOW' ? await tx.creatorProfile.updateMany({ where: { id: creator.id, online: true }, data: PAUSED }) : { count: 0 };
     if (off.count === 0) await tx.creatorProfile.updateMany({ where: { id: creator.id }, data: { nowIgnoredCount: 0 } });
     return off.count > 0;
   });
   if (b.chatOfferId) void tellChatOfferAccepted(b.chatOfferId);
   else announce(l, 'ACCEPTED', creator.userId);
-  if (wasOnline) tellSwitchedOff(creator.userId, 'BOOKED');
+  if (paused) tellSwitchedOff(creator.userId, 'BOOKED');
   if (b.groupId) {
     // The win is saved; a failure here is picked up by the minute job.
     await closeSiblings(b.groupId).catch((err) => logger.error({ err, groupId: b.groupId }, 'closing other requests failed, will retry'));
@@ -1464,7 +1474,8 @@ export async function expireBooking(bookingId: string, now = new Date()) {
     // A hold confirmed meanwhile restarts the clock: then this is not due any more.
     guard: { expiresAt: { lte: now } },
     inTx: async (tx) => {
-      if (seen && l.b.kind === 'NOW') switchedOff = await countIgnored(tx, l.creator.id, limit);
+      // On another Now job they cannot accept, so that is not ignoring it.
+      if (seen && l.b.kind === 'NOW' && !(await hasNowJob(tx, l.creator.id, now, l.b.id))) switchedOff = await countIgnored(tx, l.creator.id, limit);
     },
   });
   if (switchedOff) tellSwitchedOff(l.creator.userId, 'IGNORED');

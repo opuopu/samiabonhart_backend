@@ -12,7 +12,7 @@ import { runStudioContractExpiry, runStudioSignedCopies } from './studioContract
 import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './studioInvoiceJobs';
 import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
-import { runAvailableNowOff } from '../modules/CreatorProfile/availableNow';
+import { runAvailableNowOff, runAvailableNowResume } from '../modules/CreatorProfile/availableNow';
 import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
 import { runAcceptRecovery, runAutoRelease, runAutoReleaseReminders, runDeliveryReminders, runExpiry, runNoDeliveryRefunds, runPayouts, runTakenCleanup, runVoidRetries } from './bookingJobs';
 
@@ -22,6 +22,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const JOBS: TJob[] = [
   { name: 'available-now-off', run: () => runAvailableNowOff() },
+  { name: 'available-now-resume', run: () => runAvailableNowResume() },
   { name: 'booking-accept-recovery', run: () => runAcceptRecovery() },
   { name: 'booking-taken-cleanup', run: () => runTakenCleanup() },
   { name: 'booking-void-retry', run: () => runVoidRetries() },

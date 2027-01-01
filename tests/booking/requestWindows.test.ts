@@ -14,7 +14,7 @@ import { notify, pushDelivery } from '../../src/lib/notify';
 import * as S from '../../src/modules/Booking/booking.service';
 import { BookingValidation, windowQuery } from '../../src/modules/Booking/booking.validation';
 import { quoteWindow, TWindowRules, windowFor } from '../../src/modules/Booking/booking.window';
-import { isAvailableNow, runAvailableNowOff } from '../../src/modules/CreatorProfile/availableNow';
+import { isAvailableNow, runAvailableNowOff, runAvailableNowResume } from '../../src/modules/CreatorProfile/availableNow';
 import { CreatorProfileService } from '../../src/modules/CreatorProfile/creatorProfile.service';
 import { getCreatorStats } from '../../src/modules/CreatorProfile/creatorProfile.stats';
 import { creditBalance } from '../../src/modules/Credit/credit.service';
@@ -605,11 +605,71 @@ describe('"Available now" switch', () => {
     expect(told(user(1), 'creator.available_off')[0][2]).toEqual({ reason: 'EXPIRED' });
   });
 
-  it('turns off when a booking is accepted', async () => {
+  it('pauses for a Now job and keeps its end time', async () => {
+    const until = creatorRow(1).availableUntil;
     const a = await askNow(1);
     await acceptNow(1, a.id);
-    expect(creatorRow(1)).toMatchObject({ online: false, availableUntil: null, onlineOffReason: 'BOOKED' });
+    expect(creatorRow(1)).toMatchObject({ online: false, availableUntil: until, onlineOffReason: 'BOOKED' });
     expect(told(user(1), 'creator.available_off')[0][2]).toEqual({ reason: 'BOOKED' });
+    await expect(askNow(1)).rejects.toThrow();
+  });
+
+  it('a booking for later does not take the creator off', async () => {
+    const until = creatorRow(1).availableUntil;
+    const s = (await schedule(at(21 * 24 * 60))).booking;
+    await hold(s.id);
+    await S.accept(user(1), s.id);
+    expect(row(s.id).status).toBe('ACCEPTED');
+    expect(creatorRow(1)).toMatchObject({ online: true, availableUntil: until, onlineOffReason: null });
+    expect(told(user(1), 'creator.available_off')).toHaveLength(0);
+  });
+
+  it('comes back when the session is over, not before, and only once', async () => {
+    creatorRow(1).availableUntil = at(480);
+    const a = await askNow(1);
+    await acceptNow(1, a.id);
+    expect(await runAvailableNowResume()).toBe(0);
+    Object.assign(row(a.id), { status: 'STARTED', startsAt: at(0), startedAt: at(0), durationMin: 30 });
+    expect(await runAvailableNowResume(at(29))).toBe(0);
+    expect(await runAvailableNowResume(at(31))).toBe(1);
+    expect(await runAvailableNowResume(at(31))).toBe(0);
+    expect(creatorRow(1)).toMatchObject({ online: true, onlineOffReason: null });
+    expect(told(user(1), 'creator.available_on')).toHaveLength(1);
+  });
+
+  it('comes back after a delivery or a cancelled job', async () => {
+    const a = await askNow(1);
+    await acceptNow(1, a.id);
+    await S.cancelByCreator(user(1), a.id);
+    expect(await runAvailableNowResume()).toBe(1);
+    const b = await askNow(1);
+    await acceptNow(1, b.id);
+    row(b.id).status = 'DELIVERED';
+    expect(await runAvailableNowResume()).toBe(1);
+  });
+
+  it('stays off when the time is over, when switched off by hand, or when not live any more', async () => {
+    for (const n of [1, 2, 3]) Object.assign(creatorRow(n), { online: false, onlineOffReason: 'BOOKED', availableUntil: at(60) });
+    creatorRow(1).availableUntil = at(-1);
+    await CreatorProfileService.setOnline(user(2), false);
+    creatorRow(3).status = 'SUSPENDED';
+    expect(await runAvailableNowResume()).toBe(0);
+    expect([1, 2, 3].map((n) => creatorRow(n).online)).toEqual([false, false, false]);
+  });
+
+  it('never two Now jobs at once: no second accept, no switching on, and a missed request is not counted', async () => {
+    const other = 'client-2';
+    await h.db.user.create({ data: { id: other, email: 'c2@x.io', stripeCustomerId: 'cus_2' } });
+    const a = await askNow(1);
+    const second = (await S.requestBooking(other, { ...base, kind: 'NOW', offerId: 'offer-1' } as any)).booking as any;
+    await hold(second.id);
+    const results = await Promise.allSettled([acceptNow(1, a.id), acceptNow(1, second.id)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { code: 'ON_NOW_JOB' } });
+    expect(calls('capture')).toHaveLength(1);
+    await expect(CreatorProfileService.setOnline(user(1), true)).rejects.toMatchObject({ code: 'ON_NOW_JOB' });
+    await runExpiry(at(21));
+    expect(creatorRow(1).nowIgnoredCount).toBe(0);
   });
 
   it('turns off after 3 ignored Now requests in a row', async () => {

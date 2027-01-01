@@ -85,6 +85,32 @@ describe('idempotency middleware', () => {
     expect(calls).toBe(1);
   });
 
+  it('a retry right after the answer is replayed, also when saving is slow', async () => {
+    const a = app();
+    const { prisma } = await import('../src/lib/prisma');
+    vi.mocked(prisma.idempotencyKey.update).mockImplementationOnce((async ({ where, data }: Row) => {
+      await new Promise((r) => setTimeout(r, 50));
+      return Object.assign(h.rows.find((r) => r.id === where.id)!, data);
+    }) as never);
+    const send = () => request(a).post('/pay').set('Idempotency-Key', 'key-00000007').send({});
+    const first = await send();
+    const second = await send();
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect(second.headers['idempotent-replayed']).toBe('true');
+    expect(second.body).toEqual(first.body);
+    expect(calls).toBe(1);
+  });
+
+  it('still answers when saving fails, and does not run the action again', async () => {
+    const a = app();
+    const { prisma } = await import('../src/lib/prisma');
+    vi.mocked(prisma.idempotencyKey.update).mockRejectedValueOnce(new Error('db down'));
+    const send = () => request(a).post('/pay').set('Idempotency-Key', 'key-00000008').send({});
+    expect((await send()).status).toBe(201);
+    expect((await send()).status).toBe(409);
+    expect(calls).toBe(1);
+  });
+
   it('a parallel double tap gets 409 REQUEST_IN_PROGRESS', async () => {
     const a = app();
     const [x, y] = await Promise.all([

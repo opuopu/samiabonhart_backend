@@ -76,23 +76,27 @@ export const idempotency = catchAsync(async (req: Request, res: Response, next: 
       logger.warn({ err, key }, 'idempotency key release failed');
     });
 
+  const save = (status: number, body: unknown) =>
+    prisma.idempotencyKey
+      .update({
+        where: { id: rowId },
+        data: { statusCode: status, responseBody: (body ?? null) as Prisma.InputJsonValue },
+      })
+      .catch((err: unknown) => logger.warn({ err, key }, 'idempotency response save failed'));
+
+  // The answer leaves only after the key is saved or freed, so a retry right after it is never told "in progress".
   const json = res.json.bind(res);
   res.json = (body: unknown) => {
-    if (!settled) {
-      settled = true;
-      const status = res.statusCode;
-      if (shouldStore(status)) {
-        void prisma.idempotencyKey
-          .update({
-            where: { id: rowId },
-            data: { statusCode: status, responseBody: (body ?? null) as Prisma.InputJsonValue },
-          })
-          .catch((err: unknown) => logger.warn({ err, key }, 'idempotency response save failed'));
-      } else {
-        void release();
-      }
-    }
-    return json(body);
+    if (settled) return res;
+    settled = true;
+    const status = res.statusCode;
+    void Promise.resolve(shouldStore(status) ? save(status, body) : release())
+      .then(() => {
+        res.json = json;
+        if (!res.headersSent) res.status(status).json(body);
+      })
+      .catch(next);
+    return res;
   };
   // Response ended without a JSON body (or the client went away): free the key for a retry.
   res.on('close', () => {

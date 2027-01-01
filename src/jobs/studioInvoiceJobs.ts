@@ -59,7 +59,7 @@ export async function runStudioReminders(now: Date = new Date()): Promise<number
       where: {
         status: { in: ['SENT', 'PARTIAL'] }, refundedCents: 0, ...(after ? { id: { gt: after } } : {}),
         dueDate: { gte: new Date(now.getTime() - WINDOW_DAYS * DAY_MS), lte: new Date(now.getTime() + WINDOW_DAYS * DAY_MS) },
-        creator: { studio: { remindersOn: true }, user: { deletedAt: null, suspendedAt: null } },
+        creator: { status: { notIn: ['LEFT', 'SUSPENDED'] }, studio: { remindersOn: true }, user: { deletedAt: null, suspendedAt: null } },
       },
       include: INCLUDE, orderBy: { id: 'asc' }, take: BATCH,
     }),

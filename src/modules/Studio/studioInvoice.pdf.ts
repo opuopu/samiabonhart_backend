@@ -11,6 +11,7 @@ export type TInvoicePdf = {
   number: string | null;
   business: string;
   address: string | null;
+  taxId: string | null;
   logo: Buffer | null;
   client: { name: string; company: string | null; email: string | null };
   sentAt: string | null;
@@ -102,7 +103,7 @@ export async function invoicePdf(inv: TInvoicePdf): Promise<Buffer> {
     });
     return y;
   };
-  const a = party('From', MARGIN, [inv.business, inv.address]);
+  const a = party('From', MARGIN, [inv.business, inv.address, inv.taxId && `Tax ID: ${inv.taxId}`]);
   const b = party('To', MARGIN + half + 20, [inv.client.name, inv.client.company, inv.client.email]);
   y = Math.min(a, b) - 26;
   left([inv.sentAt && `Date: ${inv.sentAt}`, inv.dueDate && `Due: ${inv.dueDate}`].filter(Boolean).join('     '), MARGIN);

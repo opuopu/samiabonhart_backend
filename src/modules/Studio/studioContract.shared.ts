@@ -10,7 +10,7 @@ export const INCLUDE = {
   client: { select: { id: true, name: true, company: true, email: true, source: true, makoraUserId: true, archivedAt: true } },
   creator: {
     select: {
-      id: true, userId: true, displayName: true, studio: { select: { businessName: true, timeZone: true } },
+      id: true, userId: true, displayName: true, status: true, studio: { select: { businessName: true, timeZone: true } },
       user: { select: { email: true, deletedAt: true, suspendedAt: true } },
     },
   },

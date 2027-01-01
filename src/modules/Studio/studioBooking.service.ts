@@ -22,7 +22,7 @@ export function serviceDeposit(s: { priceCents: number; depositPct: number }, ac
   return account && cents >= MIN_CARD_CENTS ? cents : null;
 }
 
-const PAYOUT = { payoutReady: true, payoutAccountRef: true, user: { select: { handle: true, deletedAt: true, suspendedAt: true } } } satisfies Prisma.CreatorProfileSelect;
+const PAYOUT = { status: true, payoutReady: true, payoutAccountRef: true, user: { select: { handle: true, deletedAt: true, suspendedAt: true } } } satisfies Prisma.CreatorProfileSelect;
 
 export async function bookingLink(creatorId: string) {
   const [settings, c] = await Promise.all([studioSettings(creatorId), prisma.creatorProfile.findUniqueOrThrow({ where: { id: creatorId }, select: PAYOUT })]);

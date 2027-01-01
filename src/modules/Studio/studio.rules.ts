@@ -1,5 +1,5 @@
 import httpStatus from 'http-status';
-import type { Prisma, StudioClient, StudioProfile } from '../../../generated/prisma/client';
+import type { CreatorStatus, Prisma, StudioClient, StudioProfile } from '../../../generated/prisma/client';
 import { codedError } from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
 import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
@@ -7,6 +7,14 @@ import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 export type StudioTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 export const notFound = (what: string) => codedError(httpStatus.NOT_FOUND, `${what} not found.`, 'STUDIO_NOT_FOUND');
+
+/**
+ * What a client's own link (invoice, contract) may still do. GONE: the account was deleted. PAUSED: suspended or
+ * removed by Makora, so it can be read but not paid or signed. A plan that ended, leaving Makora or Studio being
+ * switched off changes nothing for what was already sent.
+ */
+export const linkState = (c: { status: CreatorStatus; user: { deletedAt: Date | null; suspendedAt: Date | null } }): 'OPEN' | 'PAUSED' | 'GONE' =>
+  c.user.deletedAt ? 'GONE' : c.user.suspendedAt || c.status === 'SUSPENDED' ? 'PAUSED' : 'OPEN';
 
 /** One thing at a time for this creator, until the transaction ends. */
 export const lockCreator = (tx: StudioTx, creatorId: string, what: 'clients' | 'files' | 'services' | 'times') =>

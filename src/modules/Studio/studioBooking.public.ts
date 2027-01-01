@@ -33,9 +33,9 @@ async function loadLink(rawHandle: string) {
   const handle = rawHandle.toLowerCase();
   if (!HANDLE.test(handle) || !(await ruleBool('STUDIO_ENABLED'))) throw gone();
   const c = await prisma.creatorProfile.findFirst({
-    where: { user: { handle, deletedAt: null, suspendedAt: null }, status: { not: 'SUSPENDED' }, studio: { bookingLinkOn: true } },
+    where: { user: { handle, deletedAt: null, suspendedAt: null }, status: { notIn: ['SUSPENDED', 'LEFT'] }, studio: { bookingLinkOn: true } },
     select: {
-      id: true, userId: true, displayName: true, payoutReady: true, payoutAccountRef: true,
+      id: true, userId: true, displayName: true, status: true, payoutReady: true, payoutAccountRef: true,
       user: { select: { handle: true, deletedAt: true, suspendedAt: true } }, studio: { select: { businessName: true, timeZone: true } },
     },
   });

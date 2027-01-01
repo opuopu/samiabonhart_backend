@@ -27,11 +27,11 @@ export async function runStudioEventReminders(now = new Date()): Promise<number>
   let sent = 0;
   for (const { id } of due) {
     try {
-      const e = await prisma.studioEvent.findUnique({ where: { id }, include: { client: { select: { name: true } }, creator: { select: { id: true, userId: true } } } });
+      const e = await prisma.studioEvent.findUnique({ where: { id }, include: { client: { select: { name: true } }, creator: { select: { id: true, userId: true, status: true } } } });
       if (!e) continue;
       // The start is part of the claim: an event moved in this moment is looked at again next time.
       const claimed = await prisma.studioEvent.updateMany({ where: { id, reminderSentAt: null, startsAt: e.startsAt, reminderMin: e.reminderMin }, data: { reminderSentAt: now } });
-      if (!claimed.count || !(await isStudio(e.creator.userId, now))) continue;
+      if (!claimed.count || e.creator.status === 'LEFT' || !(await isStudio(e.creator.userId, now))) continue;
       const { timeZone } = await studioSettings(e.creator.id);
       const details = [localTimeText(e.startsAt, timeZone), e.client ? `with ${e.client.name}` : null, e.place].filter(Boolean).join(', ');
       await notify(e.creator.userId, 'studio.event_reminder', { eventId: e.id }, {
@@ -82,7 +82,7 @@ export async function runStudioPlanEnded(now = new Date()): Promise<number> {
         AND s."status" IN ('TRIAL', 'ACTIVE', 'GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > ${since}::timestamp))`;
   const ended = await prisma.$queryRaw<{ userId: string }[]>`
     SELECT u."id" AS "userId" FROM "users" u JOIN "creator_profiles" c ON c."userId" = u."id"
-    WHERE u."deletedAt" IS NULL
+    WHERE u."deletedAt" IS NULL AND c."status" <> 'LEFT'
       AND (EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND s."tier" = 'STUDIO')
         OR EXISTS (SELECT 1 FROM "studio_profiles" p WHERE p."creatorId" = c."id"))
       AND NOT EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND s."tier" = 'STUDIO'

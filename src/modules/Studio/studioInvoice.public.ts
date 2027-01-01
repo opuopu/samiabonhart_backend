@@ -2,11 +2,11 @@ import httpStatus from 'http-status';
 import { codedError } from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
-import { ruleBool } from '../../lib/ruleNumber';
 import { tell } from '../../lib/tell';
 import { studioFileUrl } from './studio.files.service';
+import { linkState } from './studio.rules';
 import { localDay, toDateOnly } from './studio.time';
-import { balanceOf, invoiceByToken, logoFile, overdueDays, partiesOf, zoneOf } from './studioInvoice.service';
+import { balanceOf, invoiceByToken, logoFile, overdueDays, partiesOf, taxIdOf, zoneOf } from './studioInvoice.service';
 import { cardAccount, isOverpaid, LANDED, startStudioCheckout, syncStudioPayment, TPart } from './studioPayment.service';
 
 // The client's own link, no login. Only what is printed on the invoice: no ids, emails or phone numbers.
@@ -14,10 +14,10 @@ import { cardAccount, isOverpaid, LANDED, startStudioCheckout, syncStudioPayment
 const TOKEN = /^[A-Za-z0-9_-]{32,128}$/;
 const gone = () => codedError(httpStatus.NOT_FOUND, 'This link does not work.', 'STUDIO_LINK_INVALID');
 
+/** Also while Studio is switched off: what was sent can still be opened and paid, like a contract. */
 async function load(token: string) {
-  if (!TOKEN.test(token) || !(await ruleBool('STUDIO_ENABLED'))) throw gone();
-  const inv = await invoiceByToken(token);
-  if (!inv || inv.status === 'DRAFT') throw gone();
+  const inv = TOKEN.test(token) ? await invoiceByToken(token) : null;
+  if (!inv || inv.status === 'DRAFT' || linkState(inv.creator) === 'GONE') throw gone();
   return inv;
 }
 
@@ -64,6 +64,7 @@ export async function viewInvoice(token: string) {
     overdue: overdueDays(inv, localDay(new Date(), zoneOf(inv))) > 0,
     logoUrl,
     address: p.address,
+    taxId: taxIdOf(inv),
     clientName: p.clientName,
     lines: inv.lines.map((l) => ({ description: l.description, qty: l.qty, unitPriceCents: l.unitPriceCents })),
     subtotalCents: inv.subtotalCents,

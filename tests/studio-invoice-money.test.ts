@@ -1,3 +1,4 @@
+import { inflateSync } from 'zlib';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/lib/prisma', () => ({ prisma: {} }));
@@ -103,10 +104,19 @@ describe('Studio invoice email and PDF', () => {
 
   it('makes a PDF with many lines and characters the font does not have', async () => {
     const pdf = await invoicePdf({
-      number: 'A-0001', business: 'Łódź স্টুডিও', address: '1 Main St\nDC', logo: Buffer.from('not an image'), client: { name: 'Ann 🎥', company: null, email: null },
+      number: 'A-0001', business: 'Łódź স্টুডিও', address: '1 Main St\nDC', taxId: '12-3456789', logo: Buffer.from('not an image'), client: { name: 'Ann 🎥', company: null, email: null },
       sentAt: '2027-03-01', dueDate: '2027-03-10', lines: Array.from({ length: 100 }, () => ({ description: 'word '.repeat(50), qty: 2, unitPriceCents: 1_000 })),
       subtotalCents: 200_000, discountCents: 100, taxBp: 825, taxCents: 1, totalCents: 1, depositCents: 1, paidCents: 1, balanceCents: 1, refundedCents: 1, notes: 'n\n'.repeat(80), isVoid: false,
     });
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    // Text sits in packed page streams, as hex.
+    const pages = pdf.toString('latin1').split(/stream\r?\n/).flatMap((s) => {
+      try {
+        return [inflateSync(Buffer.from(s, 'latin1')).toString('latin1')];
+      } catch {
+        return [];
+      }
+    }).join('');
+    expect(pages).toContain(Buffer.from('Tax ID: 12-3456789').toString('hex').toUpperCase());
   });
 });

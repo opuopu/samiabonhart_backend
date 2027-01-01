@@ -232,6 +232,19 @@ describe('signing', () => {
     expect((await pub('post', `${token}/sign`, signBody(hash))).status).toBe(200);
   });
 
+  it('a suspended creator: can be read but not signed; a deleted one: gone', async () => {
+    const { token, hash } = await sent();
+    const anna = h.db.user.rows.find((u: any) => u.id === 'anna');
+    expect((await pub('get', token)).body.data.canSign).toBe(true);
+    anna.suspendedAt = new Date();
+    expect((await pub('get', token)).body.data).toMatchObject({ status: 'SENT', canSign: false });
+    const r = await pub('post', `${token}/sign`, signBody(hash));
+    expect([r.status, r.body.code]).toEqual([409, 'STUDIO_CREATOR_PAUSED']);
+    Object.assign(anna, { suspendedAt: null, deletedAt: new Date() });
+    expect((await pub('get', token)).status).toBe(404);
+    expect((await pub('post', `${token}/sign`, signBody(hash))).status).toBe(404);
+  });
+
   it('keeps the signature when the PDF or an email fails, and the job finishes it without mailing twice', async () => {
     const { id, token, hash } = await sent();
     h.sendEmail.mockClear();

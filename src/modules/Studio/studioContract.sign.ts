@@ -5,6 +5,7 @@ import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
 import { readStoredObject } from '../Upload/upload.service';
+import { linkState } from './studio.rules';
 import { putStudioObject } from './studio.storage';
 import { mailSignedCopy } from './studioContract.mail';
 import { signedPdf } from './studioContract.pdf';
@@ -22,7 +23,7 @@ export type TSigner = { ip: string; device: string };
 
 async function byToken(token: string): Promise<TContract> {
   const c = TOKEN.test(token) ? await prisma.studioContract.findUnique({ where: { publicToken: token }, include: INCLUDE }) : null;
-  if (!c || c.creator.user.deletedAt || c.creator.user.suspendedAt) throw contractNotFound();
+  if (!c || linkState(c.creator) === 'GONE') throw contractNotFound();
   return c;
 }
 
@@ -36,6 +37,8 @@ function publicView(c: TContract) {
     timeZone: timeZoneOf(c),
     title: c.title,
     status,
+    /** False while Makora has suspended the creator. */
+    canSign: status === 'SENT' && linkState(c.creator) === 'OPEN',
     clientName,
     bodyText: readable && c.templateKey !== OWN_PDF ? c.bodyText : null,
     /** Through our own address: a storage link would show internal ids. */
@@ -67,6 +70,9 @@ async function sign(token: string, input: { fullName: string; hash: string }, si
   const c = await withContract(id, async (tx, fresh) => {
     const now = new Date();
     assertOpen(fresh, now);
+    if (linkState(fresh.creator) !== 'OPEN') {
+      throw codedError(httpStatus.CONFLICT, 'This contract cannot be signed right now. Please try again later.', 'STUDIO_CREATOR_PAUSED');
+    }
     if (!fresh.bodyHash || input.hash !== fresh.bodyHash) {
       throw codedError(httpStatus.CONFLICT, 'This is not the contract that was sent to you. Please reload the page and read it again.', 'STUDIO_CONTRACT_CHANGED');
     }

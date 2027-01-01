@@ -10,7 +10,7 @@ import { tell } from '../../lib/tell';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { getPaymentProvider, isDefiniteRejection } from '../Payment/payment.provider';
 import type { StudioCheckoutState } from '../Payment/studioCheckout.provider';
-import { isMakoraClient, lockCreator } from './studio.rules';
+import { isMakoraClient, linkState, lockCreator } from './studio.rules';
 import { announceRequest, mailRequest } from './studioBooking.notice';
 import { busyTimes } from './studioBooking.times';
 import { cardFeeNow, MIN_CARD_CENTS, usd } from './studioInvoice.money';
@@ -142,8 +142,8 @@ async function room(tx: Tx, t: TTarget, paidAt: Date): Promise<number> {
     if (inv.status !== 'SENT' && inv.status !== 'PARTIAL') return 0;
     return Math.max(0, inv.totalCents - (await paidSoFar(tx, t)));
   }
-  const req = await tx.studioBookingRequest.findUniqueOrThrow({ where: { id: t.requestId }, include: { creator: { select: { user: { select: { deletedAt: true } } } } } });
-  if (req.status !== 'AWAITING_DEPOSIT' || req.expiresAt <= paidAt || req.creator.user.deletedAt) return 0;
+  const req = await tx.studioBookingRequest.findUniqueOrThrow({ where: { id: t.requestId }, include: { creator: { select: { status: true, user: { select: { deletedAt: true } } } } } });
+  if (req.status !== 'AWAITING_DEPOSIT' || req.expiresAt <= paidAt || req.creator.status === 'LEFT' || req.creator.user.deletedAt) return 0;
   // R1: no deposit from somebody this creator met on Makora.
   if (await isMakoraClient(req.creatorId, { source: 'OWN', email: req.email, makoraUserId: null })) return 0;
   await lockCreator(tx, req.creatorId, 'times');
@@ -246,13 +246,13 @@ export async function closeCheckouts(tx: Tx, t: TTarget, news: TNews[], keep?: (
 }
 
 const CREATOR = {
-  select: { displayName: true, payoutAccountRef: true, payoutReady: true, user: { select: { deletedAt: true, suspendedAt: true } }, studio: { select: { businessName: true } } },
+  select: { displayName: true, status: true, payoutAccountRef: true, payoutReady: true, user: { select: { deletedAt: true, suspendedAt: true } }, studio: { select: { businessName: true } } },
 } as const;
 type TCreatorPay = Prisma.CreatorProfileGetPayload<typeof CREATOR>;
 
 /** The account that takes card money for this creator now, or null. */
-export const cardAccount = (c: Pick<TCreatorPay, 'payoutAccountRef' | 'payoutReady' | 'user'>): string | null =>
-  c.payoutReady && !c.user.deletedAt && !c.user.suspendedAt ? c.payoutAccountRef : null;
+export const cardAccount = (c: Pick<TCreatorPay, 'status' | 'payoutAccountRef' | 'payoutReady' | 'user'>): string | null =>
+  c.payoutReady && linkState(c) === 'OPEN' ? c.payoutAccountRef : null;
 
 type TDue = TWanted & { title: string };
 

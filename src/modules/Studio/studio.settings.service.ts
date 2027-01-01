@@ -12,9 +12,10 @@ import { TSettingsInput } from './studio.validation';
 
 /** For every signed-in user. Clients, and creators without a profile, simply do not have Studio. */
 async function access(userId: string) {
-  const [enabled, creator] = await Promise.all([ruleBool('STUDIO_ENABLED'), prisma.creatorProfile.findUnique({ where: { userId }, select: { id: true } })]);
+  const [enabled, creator] = await Promise.all([ruleBool('STUDIO_ENABLED'), prisma.creatorProfile.findUnique({ where: { userId }, select: { id: true, status: true } })]);
   if (!creator) return { enabled, isStudio: false, readOnly: false, welcomeSeen: false };
-  const [active, had, settings] = await Promise.all([isStudio(userId), hadStudio(userId, creator.id), studioSettings(creator.id)]);
+  const [plan, had, settings] = await Promise.all([isStudio(userId), hadStudio(userId, creator.id), studioSettings(creator.id)]);
+  const active = plan && creator.status !== 'LEFT';
   return { enabled, isStudio: active, readOnly: !active && had, welcomeSeen: !!settings.welcomeSeenAt };
 }
 

@@ -7,6 +7,7 @@ import { logger } from '../../lib/logger';
 import type { Page } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { readStoredObject } from '../Upload/upload.service';
+import { decryptTaxId } from './studio.crypto';
 import { isMakoraClient, makoraClientError, notFound, ownClient, ownProject, studioSettings } from './studio.rules';
 import { downloadLink } from './studio.files.storage';
 import { STUDIO_FILE_URL_SECONDS } from './studio.fileTypes';
@@ -26,7 +27,7 @@ const INCLUDE = {
   payments: { orderBy: { createdAt: 'asc' } },
   reminders: { orderBy: { sentAt: 'asc' } },
   files: { where: { status: 'READY', deletedAt: null }, orderBy: { createdAt: 'asc' } },
-  creator: { select: { userId: true, displayName: true, payoutReady: true, payoutAccountRef: true, user: { select: { email: true, deletedAt: true, suspendedAt: true } }, studio: true } },
+  creator: { select: { userId: true, displayName: true, status: true, payoutReady: true, payoutAccountRef: true, user: { select: { email: true, deletedAt: true, suspendedAt: true } }, studio: true } },
 } satisfies Prisma.StudioInvoiceInclude;
 export type TInvoice = Prisma.StudioInvoiceGetPayload<{ include: typeof INCLUDE }>;
 
@@ -47,6 +48,15 @@ export function partiesOf(inv: TInvoice): TParties {
     ...from,
     ...to,
   };
+}
+
+/**
+ * The tax id printed on the invoice: the one it was sent with, or today's for a draft. Only ever kept encrypted,
+ * so it is opened here and not in partiesOf.
+ */
+export function taxIdOf(inv: TInvoice): string | null {
+  const from = inv.fromSnapshot as { taxIdEnc?: string | null } | null;
+  return decryptTaxId(inv.creatorId, from ? (from.taxIdEnc ?? null) : (inv.creator.studio?.taxIdEnc ?? null));
 }
 
 export const payUrlOf = (token: string | null) => (token ? `${config.site_url}/pay/${token}` : null);
@@ -272,7 +282,7 @@ export async function sendInvoice(creatorId: string, id: string) {
       where: { id },
       data: {
         ...totals, depositCents, status: 'SENT', number: await nextNumber(tx, creatorId), sentAt: new Date(), publicToken: randomBytes(32).toString('base64url'),
-        fromSnapshot: { businessName: p.businessName, address: p.address, logoFileId: p.logoFileId },
+        fromSnapshot: { businessName: p.businessName, address: p.address, logoFileId: p.logoFileId, taxIdEnc: inv.creator.studio?.taxIdEnc ?? null },
         toSnapshot: { clientName: p.clientName, clientCompany: p.clientCompany, clientEmail: p.clientEmail },
       },
     });
@@ -376,7 +386,7 @@ async function pdfOf(inv: TInvoice): Promise<Buffer> {
   const file = await logoFile(inv.creatorId, p.logoFileId);
   const logo = file ? await readStoredObject(file.storageKey, LOGO_MAX_BYTES).catch(() => null) : null;
   return invoicePdf({
-    number: inv.number, business: p.businessName, address: p.address, logo: logo?.bytes ?? null,
+    number: inv.number, business: p.businessName, address: p.address, taxId: taxIdOf(inv), logo: logo?.bytes ?? null,
     client: { name: p.clientName, company: p.clientCompany, email: p.clientEmail },
     sentAt: inv.sentAt ? localDay(inv.sentAt, zone) : null, dueDate: toDateOnly(inv.dueDate), lines: inv.lines,
     subtotalCents: inv.subtotalCents, discountCents: inv.discountCents, taxBp: inv.taxBp, taxCents: inv.taxCents, totalCents: inv.totalCents,

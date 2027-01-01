@@ -2,7 +2,7 @@ import httpStatus from 'http-status';
 import type { Offer, Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
-import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
+import { contactBlocked, firstBlockedField } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { isLive } from '../CreatorProfile/creatorLive';
@@ -23,7 +23,7 @@ const blockContact = async (userId: string, fields: Record<string, string | unde
 };
 
 const checkStandard = async (userId: string, input: Partial<TStandardOffer>) => {
-  await blockContact(userId, { title: input.title }, CONTACT_BLOCKED_MESSAGE);
+  await blockContact(userId, { title: input.title }, contactBlocked('in an offer'));
   if (input.priceCents !== undefined) {
     const min = await getBusinessRule<number>('MIN_OFFER_PRICE_CENTS');
     if (input.priceCents < min) throw bad(`Minimum price is ${min} cents`);

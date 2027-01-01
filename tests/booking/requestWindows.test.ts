@@ -34,7 +34,7 @@ const told = (user: string, type: string) => vi.mocked(notify).mock.calls.filter
 const user = (n: number) => `creator-user-${n}`;
 
 async function addCreator(n: number) {
-  await h.db.user.create({ data: { id: user(n), email: `k${n}@x.io`, idStatus: 'VERIFIED' } });
+  await h.db.user.create({ data: { id: user(n), email: `k${n}@x.io`, idStatus: 'VERIFIED', blueCheck: true } });
   await h.db.creatorProfile.create({ data: { id: `creator-${n}`, userId: user(n), displayName: `C${n}`, status: 'APPROVED', payoutReady: true, payoutAccountRef: `acct_${n}`, online: true, availableUntil: at(120) } });
   await h.db.offer.create({ data: { id: `offer-${n}`, creatorId: `creator-${n}`, title: `Offer ${n}`, mode: 'FORME', priceCents: 6000, currency: 'usd', active: true } });
 }

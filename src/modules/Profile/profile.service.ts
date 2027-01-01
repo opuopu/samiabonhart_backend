@@ -1,7 +1,7 @@
 import httpStatus from 'http-status';
 import type { DistanceUnit, MapVisibility } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
-import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
+import { contactBlocked, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
 import { TNotificationPrefs } from '../../lib/notificationPrefs';
 import { areaVisible } from '../../lib/mapVisibility';
@@ -83,7 +83,7 @@ const updateMe = async (userId: string, input: TUpdateMe) => {
   });
   if (bad) {
     await recordViolation(userId, bad === 'displayName' ? 'NAME' : 'BIO', bad);
-    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in your profile'));
   }
 
   const { lat, lng, genreIds, ...rest } = input;
@@ -223,7 +223,7 @@ const addInspiration = async (userId: string, input: { key: string; caption?: st
   }
   if (firstBlockedField({ caption: input.caption })) {
     await recordViolation(userId, 'BIO', 'caption');
-    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a caption'));
   }
   if ((await prisma.inspirationItem.count({ where: { userId } })) >= INSPIRATION_LIMIT) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Your inspiration board is full');

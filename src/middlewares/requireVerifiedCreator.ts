@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import httpStatus from 'http-status';
 import AppError from '../errors/AppError';
+import { isIdVerified } from '../lib/idVerified';
 import { prisma } from '../lib/prisma';
 import catchAsync from '../utils/catchAsync';
 
@@ -19,7 +20,7 @@ const requireVerifiedCreator = catchAsync(async (req: Request, res: Response, ne
   if (!user || (user.role !== 'CREATOR' && user.role !== 'BOTH')) {
     throw new AppError(httpStatus.FORBIDDEN, 'Only creators can do this.');
   }
-  if (user.idStatus !== 'VERIFIED' || !user.blueCheck) {
+  if (!isIdVerified(user)) {
     throw new AppError(httpStatus.FORBIDDEN, 'Finish setup to get booked: verify your ID first.');
   }
   next();

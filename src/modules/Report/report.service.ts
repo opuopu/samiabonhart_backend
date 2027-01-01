@@ -1,6 +1,6 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
-import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { classifyReportLater } from '../AiTools/aiTools.service';
 
@@ -28,7 +28,7 @@ async function reportReview(reporterId: string, input: { reviewId: string; reaso
   const review = await prisma.review.findUnique({ where: { id: input.reviewId }, select: { id: true, authorId: true, bookingId: true } });
   if (!review) throw new AppError(httpStatus.NOT_FOUND, 'Review not found');
   if (review.authorId === reporterId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot report your own review');
-  if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a report'));
   const open = await prisma.report.findFirst({ where: { reporterId, reviewId: review.id, status: { in: ['OPEN', 'REVIEWING'] } } });
   if (open) return open;
   const report = await prisma.report.create({
@@ -62,7 +62,7 @@ export const ReportService = {
     if (!(await canReport(reporterId, targetUserId, input.bookingId))) {
       throw new AppError(httpStatus.FORBIDDEN, 'You can only report people you booked or messaged');
     }
-    if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a report'));
     // The question after a call may be answered more than once for the same booking.
     if (input.bookingId && !input.details) {
       const same = await prisma.report.findFirst({

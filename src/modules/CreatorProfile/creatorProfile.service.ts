@@ -3,7 +3,7 @@ import type { GearCamera } from '../../../generated/prisma/client';
 import AppError, { codedError } from '../../errors/AppError';
 import { canReapplyAt } from '../CreatorAccess/creatorAccess.service';
 import { REAPPLY_TOO_SOON } from '../CreatorAccess/creatorAccess.constant';
-import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
+import { contactBlocked, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { prisma } from '../../lib/prisma';
@@ -62,7 +62,7 @@ const checkText = async (userId: string, input: TUpdate) => {
   });
   if (bad) {
     await recordViolation(userId, bad === 'displayName' ? 'NAME' : 'BIO', bad);
-    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in your profile'));
   }
 };
 

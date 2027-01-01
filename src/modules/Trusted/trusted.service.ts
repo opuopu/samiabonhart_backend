@@ -1,4 +1,5 @@
 import { getBusinessRule } from '../../lib/businessRules';
+import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 
 export type TrustedStats = {
@@ -47,9 +48,10 @@ export async function refreshTrusted(creatorId: string, rules?: TrustedRules): P
   const c = await prisma.creatorProfile.findUnique({ where: { id: creatorId } });
   if (!c) return false;
   const r = rules ?? (await loadTrustedRules());
-  const lossStrikes = await prisma.strike.count({
-    where: { userId: c.userId, level: { in: ['TRUSTED_LOSS', 'REMOVAL'] } },
-  });
+  const [lossStrikes, user] = await Promise.all([
+    prisma.strike.count({ where: { userId: c.userId, level: { in: ['TRUSTED_LOSS', 'REMOVAL'] } } }),
+    prisma.user.findUnique({ where: { id: c.userId }, select: { idStatus: true, blueCheck: true } }),
+  ]);
   const trusted = meetsTrusted(
     {
       completedCount: c.completedCount,
@@ -57,7 +59,7 @@ export async function refreshTrusted(creatorId: string, rules?: TrustedRules): P
       ratingSum: c.ratingSum,
       ratingCount: c.ratingCount,
       cancelCount: c.cancelCount,
-      idVerified: c.idStatus === 'VERIFIED',
+      idVerified: isIdVerified(user),
       hasTrustedLossStrike: lossStrikes > 0,
     },
     r,

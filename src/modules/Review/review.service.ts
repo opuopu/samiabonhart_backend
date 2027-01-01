@@ -1,6 +1,6 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
-import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
 import { refreshTrusted } from '../Trusted/trusted.service';
@@ -10,7 +10,7 @@ const clean = async (userId: string, text?: string | null) => {
   const check = checkContact(text);
   if (!check.blocked) return;
   await recordViolation(userId, 'REVIEW_REPLY', check.reasons);
-  throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a review'));
 };
 
 // One review per side per booking (ADR-0006). The client reviews the creator (counts toward the

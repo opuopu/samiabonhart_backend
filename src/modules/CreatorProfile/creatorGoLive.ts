@@ -1,5 +1,6 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
+import { idStatusOf } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { missingFor, SUBMIT_NEEDS } from '../CreatorSetup/creatorSetup.readiness';
 import { isAreaLimited } from '../SignupArea/signupArea.service';
@@ -25,7 +26,7 @@ async function approvedBy(creatorId: string): Promise<TApprovedBy> {
 
 export async function getGoLive(userId: string) {
   const [user, creator, redemption, cities, limited, { readiness, missing }] = await Promise.all([
-    prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true, lat: true, lng: true, homeCity: true } }),
+    prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true, blueCheck: true, lat: true, lng: true, homeCity: true } }),
     prisma.creatorProfile.findUnique({ where: { userId } }),
     prisma.creatorAccessRedemption.findUnique({ where: { userId }, select: { code: { select: { code: true } } } }),
     prisma.city.findMany({ select: { name: true, label: true, lat: true, lng: true, signupRadiusMi: true, signupOpen: true } }),
@@ -36,9 +37,9 @@ export async function getGoLive(userId: string) {
 
   const city = creator?.city?.trim() || user.homeCity?.trim() || null;
   const market = marketOf({ lat: user.lat, lng: user.lng, homeCity: city }, cities);
-  const idStatus = creator?.idStatus ?? user.idStatus;
+  const idStatus = idStatusOf(user);
   const approved = creator?.status === 'APPROVED';
-  const live = !!creator && isLive(creator);
+  const live = !!creator && isLive({ ...creator, idStatus });
   const open = creator ? creator.marketOpen : !limited || !!market?.signupOpen;
   return {
     /** A code holder without a profile yet has a draft; null for someone who has neither. */

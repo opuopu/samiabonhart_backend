@@ -7,7 +7,7 @@ import { onceForEvent } from '../lib/webhookEvent';
 import { removeObjects } from '../modules/Studio/studio.files.storage';
 import { studioOn } from '../modules/Studio/studio.access';
 import { studioSettings } from '../modules/Studio/studio.rules';
-import { localTimeText } from '../modules/Studio/studio.time';
+import { localTimeText, timeNote } from '../modules/Studio/studio.time';
 
 const BATCH = 200;
 const HOUR = 3_600_000;
@@ -35,8 +35,9 @@ export async function runStudioEventReminders(now = new Date()): Promise<number>
       const claimed = await prisma.studioEvent.updateMany({ where: { id, reminderSentAt: null, startsAt: e.startsAt, reminderMin: e.reminderMin }, data: { reminderSentAt: now } });
       if (!claimed.count || e.creator.status === 'LEFT' || !(await isStudio(e.creator.userId, now))) continue;
       const { timeZone } = await studioSettings(e.creator.id);
-      const details = [localTimeText(e.startsAt, timeZone), e.client ? `with ${e.client.name}` : null, e.place].filter(Boolean).join(', ');
-      await notify(e.creator.userId, 'studio.event_reminder', { eventId: e.id }, {
+      const when = localTimeText(e.startsAt, timeZone);
+      const details = [when, e.client ? `with ${e.client.name}` : null, e.place].filter(Boolean).join(', ');
+      await notify(e.creator.userId, 'studio.event_reminder', { eventId: e.id, ...timeNote(e.startsAt, when, timeZone) }, {
         title: `Coming up: ${e.title}`, body: `${details}.`, urgent: true, expiresAt: e.startsAt,
       });
       sent++;

@@ -161,7 +161,7 @@ export const AdminService = {
         const code = r.user.creatorAccessRedemption?.code;
         const readiness = readinessOf({
           avatarUrl: r.user.avatarUrl, bio: r.bio, portfolioCount: r.portfolio?.length ?? 0,
-          idStatus: r.user.idStatus, blueCheck: r.user.blueCheck, payoutReady: r.payoutReady,
+          user: r.user, payoutReady: r.payoutReady,
         }, min);
         return { ...r, genres: tagsOf(r.genres), agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null, readiness, cityOpen: r.marketOpen, samples: r.portfolio?.length ?? 0 };
       }),

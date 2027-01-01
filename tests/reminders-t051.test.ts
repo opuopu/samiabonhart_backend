@@ -61,8 +61,8 @@ describe('Plus trial ending reminder', () => {
 
 describe('Meetup RSVP and reminder', () => {
   beforeEach(async () => {
-    await h.db.user.create({ data: { id: 'host', email: 'h@x.io', handle: 'host', displayName: 'Hana Host', idStatus: 'VERIFIED', role: 'CREATOR', blueCheck: false } });
-    await h.db.user.create({ data: { id: 'guest', email: 'g@x.io', handle: 'guest', displayName: 'Gus Guest', idStatus: 'VERIFIED', role: 'CLIENT', blueCheck: false } });
+    await h.db.user.create({ data: { id: 'host', email: 'h@x.io', handle: 'host', displayName: 'Hana Host', idStatus: 'VERIFIED', blueCheck: true, role: 'CREATOR' } });
+    await h.db.user.create({ data: { id: 'guest', email: 'g@x.io', handle: 'guest', displayName: 'Gus Guest', idStatus: 'VERIFIED', blueCheck: true, role: 'CLIENT' } });
   });
 
   it('tells the host (push only) when someone RSVPs, not again on a repeat RSVP', async () => {

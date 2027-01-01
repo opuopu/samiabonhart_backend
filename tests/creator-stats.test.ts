@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
+  user: { findUnique: vi.fn(async () => ({ idStatus: 'VERIFIED', blueCheck: true })) },
   creatorProfile: { findUnique: vi.fn() },
   profileView: { count: vi.fn() },
   booking: { count: vi.fn(), aggregate: vi.fn() },

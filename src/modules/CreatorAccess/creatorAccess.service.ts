@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import httpStatus from 'http-status';
 import AppError, { codedError } from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
-import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
+import { contactBlocked, firstBlockedField } from '../../lib/contactBlocker';
 import { sendEmail } from '../../lib/email';
 import { logger } from '../../lib/logger';
 import { Page, str } from '../../lib/pagination';
@@ -184,7 +184,7 @@ const REQUEST_RECEIVED = { status: 'PENDING' as const };
 async function createRequest(userId: string | undefined, input: TRequestInput) {
   const note = input.whatYouCreate ?? input.note ?? null;
   const socialUrl = input.workUrl ?? input.socialUrl ?? null;
-  if (firstBlockedField({ name: input.name, note })) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (firstBlockedField({ name: input.name, note })) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a request'));
 
   const user = userId
     ? await prisma.user.findUnique({ where: { id: userId }, select: { email: true, creatorAccessAt: true } })

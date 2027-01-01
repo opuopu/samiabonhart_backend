@@ -296,7 +296,7 @@ export function makeProvider(): PaymentProvider & {
 export async function seed(db: FakeDb, opts: { priceCents?: number; mode?: string; verified?: boolean } = {}) {
   const client = await db.user.create({ data: { id: 'client-1', email: 'c@x.io', idStatus: 'NONE' } });
   const creatorUser = await db.user.create({
-    data: { id: 'creator-user-1', email: 'k@x.io', idStatus: opts.verified === false ? 'NONE' : 'VERIFIED' },
+    data: { id: 'creator-user-1', email: 'k@x.io', idStatus: opts.verified === false ? 'NONE' : 'VERIFIED', blueCheck: opts.verified !== false },
   });
   const creator = await db.creatorProfile.create({
     data: { id: 'creator-1', userId: creatorUser.id, status: 'APPROVED', payoutReady: true, payoutAccountRef: 'acct_1' },

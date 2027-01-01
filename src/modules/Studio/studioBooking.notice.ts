@@ -4,7 +4,7 @@ import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
 import { isMakoraClient } from './studio.rules';
-import { localTimeText } from './studio.time';
+import { localTimeText, timeNote } from './studio.time';
 import { usd } from './studioInvoice.money';
 
 // What the visitor and the creator hear about a booking request (ADR-0026).
@@ -92,9 +92,10 @@ export async function announceRequest(requestId: string, depositCents: number): 
   const r = await load(requestId);
   if (!r || r.creator.user.deletedAt) return;
   const makora = await isMakoraClient(r.creatorId, { source: 'OWN', email: r.email, makoraUserId: null });
-  const when = localTimeText(r.startsAt, r.creator.studio?.timeZone ?? 'America/New_York');
+  const timeZone = r.creator.studio?.timeZone ?? 'America/New_York';
+  const when = localTimeText(r.startsAt, timeZone);
   tell(
-    r.creator.userId, 'studio.booking_request', { requestId }, 'New booking request',
+    r.creator.userId, 'studio.booking_request', { requestId, ...timeNote(r.startsAt, when, timeZone) }, 'New booking request',
     makora ? `${r.name} asked for ${r.serviceName} on ${when}. They booked you on Makora before, so they need to book there.` : `${r.name} asked for ${r.serviceName} on ${when}.`,
   );
   await mailVisitor(makora ? 'USE_MAKORA' : 'RECEIVED', mailOf(r, depositCents, 'RECEIVED'));

@@ -4,12 +4,13 @@ import { ZodError } from 'zod';
 import type { OfferFormat, Prisma } from '../../../generated/prisma/client';
 import AppError, { codedError } from '../../errors/AppError';
 import config from '../../config';
-import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { sendEmail } from '../../lib/email';
 import { fmtTimeLeft } from '../../lib/duration';
 import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
 import { tell } from '../../lib/tell';
+import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { isAvailableNow, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
 import { CREATOR_NOT_FREE, studioBusy, studioBusyLocked } from '../Studio/studio.busy';
@@ -485,7 +486,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
   }
   if (checkContact(input.brief).blocked || checkContact(input.placeText).blocked) {
     await recordViolation(clientId, 'NOTE', [...checkContact(input.brief).reasons, ...checkContact(input.placeText).reasons]);
-    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a booking'));
   }
 
   const notFree = () => new AppError(httpStatus.CONFLICT, CREATOR_NOT_FREE);
@@ -737,7 +738,7 @@ export async function approve(clientId: string, bookingId: string) {
  * The money stays held and nothing releases on its own until the creator delivers again.
  */
 export async function requestChange(clientId: string, bookingId: string, input: TChangeInput, now = new Date()) {
-  if (checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a change request'));
   const l = await load(bookingId);
   asClient(l, clientId);
   if (l.b.status !== 'DELIVERED') throw new AppError(httpStatus.CONFLICT, 'You can ask for a change only while a delivery waits for your review');
@@ -787,7 +788,7 @@ function emailSupportOfReport(l: TLoaded, actorId: string | null, reason: string
 
 /** BOOK-11: report a problem. Pauses payment until an admin decides. */
 export async function openDispute(actorId: string | null, bookingId: string, reason: string, opts: { asClientId?: string; now?: Date } = {}) {
-  if (opts.asClientId && checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (opts.asClientId && checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a report'));
   const l = await load(bookingId);
   if (opts.asClientId) asClient(l, opts.asClientId);
   assertTransition(l.b.status, 'DISPUTED');
@@ -809,7 +810,7 @@ export async function openDispute(actorId: string | null, bookingId: string, rea
 
 export async function assertCreatorCanWork(userId: string, creator: TCreatorRow) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user || user.idStatus !== 'VERIFIED') throw new AppError(httpStatus.FORBIDDEN, 'Verify your ID before accepting bookings');
+  if (!isIdVerified(user)) throw new AppError(httpStatus.FORBIDDEN, 'Verify your ID before accepting bookings');
   if (!creator.payoutReady || !creator.payoutAccountRef) {
     throw new AppError(httpStatus.FORBIDDEN, 'Add payout details before accepting bookings');
   }
@@ -1223,7 +1224,7 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   const contact = checkContact(note);
   if (contact.blocked) {
     await recordViolation(creatorUserId, 'NOTE', contact.reasons);
-    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a note'));
   }
   // A delivery after a change request is a new round; `deliveredAt` moves, so the auto-release clock starts again.
   const redo = l.b.status === 'CHANGES_REQUESTED';

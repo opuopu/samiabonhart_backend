@@ -364,6 +364,8 @@ describe('who counts as a creator for the area', () => {
 
 describe('GET /creator/me/go-live', () => {
   const goLive = async () => (await call('maker', 'get', '/creator/me/go-live').expect(200)).body.data;
+  /** As the Persona webhook writes it. */
+  const idChecked = () => Object.assign(h.db.user.rows.find((u: any) => u.id === 'maker'), { idStatus: 'VERIFIED', blueCheck: true });
   const setUp = async (profile: object = {}, items = 3) => {
     await h.db.user.create({ data: { id: 'maker', role: 'CREATOR', avatarUrl: 'x', idStatus: 'NONE', homeCity: null, ...MIAMI } });
     await h.db.creatorProfile.create({ data: { id: 'cp', userId: 'maker', displayName: 'Ana', city: 'Miami', status: 'DRAFT', idStatus: 'NONE', payoutReady: false, marketOpen: true, notifyOnOpen: true, openToldAt: null, ...profile } });
@@ -397,6 +399,7 @@ describe('GET /creator/me/go-live', () => {
     ['CREATOR_AUTO_APPROVED', { reason: 'RULE' }, 'RULE'], ['CREATOR_AUTO_APPROVED', {}, 'AGENCY'],
   ])('live by itself once every step is done; approved with %s %o', async (action, meta, by) => {
     await setUp(LIVE);
+    idChecked();
     await h.db.auditLog.create({ data: { action, target: 'creator:cp', meta } });
     expect(await goLive()).toMatchObject({ live: true, approvedBy: by, steps: { profile: true, samples: true, approved: true, id: true, payout: true } });
   });
@@ -409,6 +412,7 @@ describe('GET /creator/me/go-live', () => {
     creator().marketOpen = false;
     expect((await goLive()).justOpened).toBe(false);
     Object.assign(creator(), LIVE);
+    idChecked();
     expect(await goLive()).toMatchObject({ live: true, justOpened: false });
     // Was live since: payouts lost a year later.
     Object.assign(creator(), { payoutReady: false, openToldAt: OPENING_SETTLED });

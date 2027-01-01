@@ -8,6 +8,7 @@ import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import { CREATOR_NOT_FREE, studioBusyLocked } from '../Studio/studio.busy';
 import { currentUserId } from './booking.controller';
+import { timeNote } from '../Studio/studio.time';
 import { fmtWhen, SYSTEM_TEXT, systemNote } from './booking.system';
 
 // BOOK-10: either side proposes a new start; the other side accepts or declines.
@@ -77,7 +78,7 @@ export async function propose(userId: string, bookingId: string, proposedStart: 
 
   const when = fmtWhen(proposedStart);
   await systemNote(bookingId, SYSTEM_TEXT.rescheduleProposed(when));
-  tell(otherId, 'booking.reschedule_requested', { bookingId, requestId: created.id }, 'New time proposed', `A new time was proposed: ${when}. Accept or decline it in the booking.`);
+  tell(otherId, 'booking.reschedule_requested', { bookingId, requestId: created.id, ...timeNote(proposedStart, when) }, 'New time proposed', `A new time was proposed: ${when}. Accept or decline it in the booking.`);
   return created;
 }
 
@@ -112,7 +113,7 @@ export async function respond(userId: string, bookingId: string, answer: 'accept
   const p = { bookingId, requestId: r.id };
   if (answer === 'accept') {
     await systemNote(bookingId, SYSTEM_TEXT.rescheduleAccepted(when));
-    tell(r.requestedById, 'booking.reschedule_accepted', p, 'New time accepted', `Your booking is now at ${when}.`);
+    tell(r.requestedById, 'booking.reschedule_accepted', { ...p, ...timeNote(r.proposedStart, when) }, 'New time accepted', `Your booking is now at ${when}.`);
   } else {
     await systemNote(bookingId, SYSTEM_TEXT.rescheduleDeclined);
     tell(r.requestedById, 'booking.reschedule_declined', p, 'New time declined', 'The booking keeps its original time.');

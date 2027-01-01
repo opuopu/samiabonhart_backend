@@ -60,8 +60,8 @@ async function seed() {
   db.workshop = table('workshop', () => ({ cancelledAt: null }));
   db.workshopEnrolment = table('workshopEnrolment', () => ({ paymentStatus: 'FREE', amountCents: 0, paymentIntentId: null, updatedAt: new Date() }));
   h.db = db;
-  await db.user.create({ data: { id: 'host', role: 'CREATOR', idStatus: 'VERIFIED' } });
-  for (const id of ['u1', 'u2', 'u3']) await db.user.create({ data: { id, role: 'CLIENT', idStatus: 'VERIFIED' } });
+  await db.user.create({ data: { id: 'host', role: 'CREATOR', idStatus: 'VERIFIED', blueCheck: true } });
+  for (const id of ['u1', 'u2', 'u3']) await db.user.create({ data: { id, role: 'CLIENT', idStatus: 'VERIFIED', blueCheck: true } });
   await db.creatorProfile.create({ data: { id: 'cp-host', userId: 'host', payoutReady: true, payoutAccountRef: 'acct_host' } });
   await db.meetup.create({ data: { id: 'm1', hostId: 'host', title: 'Reel jam', approved: true, startsAt: inH(72), capacity: 2, priceCents: PRICE } });
   await db.meetup.create({ data: { id: 'free', hostId: 'host', title: 'Coffee', approved: true, startsAt: inH(72), capacity: 5, priceCents: 0 } });

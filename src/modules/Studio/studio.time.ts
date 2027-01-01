@@ -29,6 +29,12 @@ export const dayStart = (day: string, timeZone: string): Date => zonedToUtc(day,
 export const toDateOnly = (d: Date | null): string | null => (d ? d.toISOString().slice(0, 10) : null);
 export const fromDateOnly = (day: string): Date => new Date(`${day}T00:00:00.000Z`);
 
-/** "Mon, Jan 4, 3:00 PM" in this zone. */
+/** "Mon, Jan 4, 3:00 PM" in this zone. The server cannot know the phone's clock and date style: see timeNote. */
 export const localTimeText = (at: Date, timeZone: string): string =>
   new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(at);
+
+/**
+ * Goes in the payload of a notification whose text holds a time: the app then shows that time the way the phone does.
+ * `text` is the exact part of the body to replace. Without a zone it is shown in the phone's own time.
+ */
+export const timeNote = (at: Date, text: string, timeZone?: string) => ({ when: { at: at.toISOString(), text, ...(timeZone ? { timeZone } : {}) } });

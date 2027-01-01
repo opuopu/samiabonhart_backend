@@ -1,6 +1,6 @@
 import { PDFDocument, PDFFont, rgb, StandardFonts } from 'pdf-lib';
 import { toPrintable } from './studioContract.pdf';
-import { usd } from './studioInvoice.money';
+import { allRefunded, usd } from './studioInvoice.money';
 
 const SIZE: [number, number] = [612, 792]; // US Letter
 const MARGIN = 50;
@@ -88,7 +88,7 @@ export async function invoicePdf(inv: TInvoicePdf): Promise<Buffer> {
     page.drawImage(logo, { x: RIGHT - box.width, y: SIZE[1] - MARGIN - box.height + 10, ...box });
   }
   y -= 12;
-  left(inv.isVoid ? 'Invoice (cancelled)' : inv.number ? 'Invoice' : 'Invoice (draft)', MARGIN, 22, bold);
+  left(inv.isVoid ? 'Invoice (cancelled)' : allRefunded(inv) ? 'Invoice (refunded)' : inv.number ? 'Invoice' : 'Invoice (draft)', MARGIN, 22, bold);
   y -= 20;
   if (inv.number) left(show(inv.number), MARGIN, 11, normal, GREY);
   y -= 36;

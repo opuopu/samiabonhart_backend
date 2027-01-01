@@ -31,7 +31,7 @@ const refund = z.object({ paymentId: id, amountCents: z.number().int().min(1).ma
 const pay = z.object({ part: z.enum(['DEPOSIT', 'BALANCE', 'FULL']) });
 
 const list = z.object({
-  filter: z.enum(['all', 'draft', 'sent', 'overdue', 'paid', 'void']).default('all'),
+  filter: z.enum(['all', 'draft', 'sent', 'overdue', 'paid', 'refunded', 'void']).default('all'),
   clientId: z.string().max(64).optional(),
   projectId: z.string().max(64).optional(),
 });

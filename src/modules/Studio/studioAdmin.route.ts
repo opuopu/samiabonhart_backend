@@ -7,6 +7,7 @@ import { ruleBool } from '../../lib/ruleNumber';
 import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
 import sendResponse from '../../utils/sendResponse';
+import { paidWhere } from './studioInvoice.service';
 import { COUNTED } from './studioPayment.service';
 
 // Admin numbers for Makora Studio (ADR-0026). Counts and plan state only: never a client's details, a file or contract text.
@@ -28,7 +29,7 @@ async function overview() {
     prisma.studioClient.count({ where: { archivedAt: null } }),
     prisma.studioProject.count(),
     prisma.studioInvoice.count({ where: { sentAt: { not: null } } }),
-    prisma.studioInvoice.count({ where: { status: 'PAID' } }),
+    prisma.studioInvoice.count({ where: paidWhere() }),
     prisma.studioContract.count({ where: { sentAt: { not: null } } }),
     prisma.studioContract.count({ where: { status: 'SIGNED' } }),
     prisma.studioFile.count({ where: { status: 'READY', deletedAt: null } }),

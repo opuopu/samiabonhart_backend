@@ -71,6 +71,13 @@ export const waitingWhere = () => ({
   status: { in: ['SENT', 'PARTIAL'] }, NOT: { paidCents: { gt: 0 }, refundedCents: { gte: prisma.studioInvoice.fields.paidCents } },
 }) satisfies Prisma.StudioInvoiceWhereInput;
 
+/** Invoices whose payments all went back to the client. Their saved status stays what it was: SENT, PARTIAL or PAID. */
+export const refundedWhere = () => ({
+  status: { in: ['SENT', 'PARTIAL', 'PAID'] }, paidCents: { gt: 0 }, refundedCents: { gte: prisma.studioInvoice.fields.paidCents },
+}) satisfies Prisma.StudioInvoiceWhereInput;
+/** Paid, and not given back in full. */
+export const paidWhere = () => ({ status: 'PAID', NOT: refundedWhere() }) satisfies Prisma.StudioInvoiceWhereInput;
+
 /** Overdue from the day after the due date, in the creator's time zone. */
 export function overdueDays(i: { status: string; dueDate: Date | null; paidCents: number; refundedCents: number }, today: string): number {
   if (!i.dueDate || (i.status !== 'SENT' && i.status !== 'PARTIAL') || allRefunded(i)) return 0;
@@ -82,7 +89,7 @@ export function invoiceRow(i: TRowSource, today: string) {
   const late = overdueDays(i, today);
   return {
     id: i.id, number: i.number, clientId: i.clientId, clientName: i.client.name, status: i.status, overdue: late > 0, overdueDays: late,
-    totalCents: i.totalCents, paidCents: i.paidCents, balanceCents: balanceOf(i), dueDate: toDateOnly(i.dueDate), sentAt: i.sentAt, paidAt: i.paidAt,
+    totalCents: i.totalCents, paidCents: i.paidCents, refundedCents: i.refundedCents, balanceCents: balanceOf(i), dueDate: toDateOnly(i.dueDate), sentAt: i.sentAt, paidAt: i.paidAt,
   };
 }
 
@@ -117,7 +124,7 @@ function detail(inv: TInvoice) {
     projectId: inv.projectId,
     lines: inv.lines.map((l) => ({ description: l.description, qty: l.qty, unitPriceCents: l.unitPriceCents })),
     subtotalCents: inv.subtotalCents, discountCents: inv.discountCents, taxBp: inv.taxBp, taxCents: inv.taxCents,
-    depositCents: inv.depositCents, deposit: savedDeposit(inv), refundedCents: inv.refundedCents, notes: inv.notes,
+    depositCents: inv.depositCents, deposit: savedDeposit(inv), notes: inv.notes,
     files: inv.files.map((f) => ({
       id: f.id, name: f.name, mime: f.mime, sizeBytes: f.sizeBytes, clientId: f.clientId, projectId: f.projectId, invoiceId: f.invoiceId, contractId: f.contractId, createdAt: f.createdAt,
     })),
@@ -144,9 +151,8 @@ export async function listInvoices(creatorId: string, q: TInvoiceList, page: Pag
   const { timeZone } = await studioSettings(creatorId);
   const today = localDay(new Date(), timeZone);
   const scope = { creatorId, clientId: q.clientId, projectId: q.projectId } satisfies Prisma.StudioInvoiceWhereInput;
-  const open = { in: ['SENT' as const, 'PARTIAL' as const] };
   const filters: Record<TInvoiceList['filter'], Prisma.StudioInvoiceWhereInput> = {
-    all: {}, draft: { status: 'DRAFT' }, sent: { status: open }, overdue: { ...waitingWhere(), dueDate: { lt: fromDateOnly(today) } }, paid: { status: 'PAID' }, void: { status: 'VOID' },
+    all: {}, draft: { status: 'DRAFT' }, sent: waitingWhere(), overdue: { ...waitingWhere(), dueDate: { lt: fromDateOnly(today) } }, paid: paidWhere(), refunded: refundedWhere(), void: { status: 'VOID' },
   };
   const where = { ...scope, ...filters[q.filter] };
   const [rows, total, waiting, paid] = await Promise.all([

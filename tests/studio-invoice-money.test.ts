@@ -143,5 +143,6 @@ describe('Studio invoice email and PDF', () => {
     expect([has('Balance due'), has('Still due')]).toEqual([true, false]);
     expect(has('Date: Mar 1, 2027     Due: Mar 10, 2027')).toBe(true);
     expect([has('Salon Verde'), has('salon verde')]).toEqual([true, false]);
+    expect(has('Invoice (refunded)')).toBe(true); // 1 cent paid, 1 cent back
   });
 });

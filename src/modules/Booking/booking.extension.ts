@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import httpStatus from 'http-status';
 import { z } from 'zod';
 import AppError, { codedError } from '../../errors/AppError';
-import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
 import catchAsync from '../../utils/catchAsync';
@@ -45,7 +45,7 @@ async function current(bookingId: string) {
  */
 export async function requestExtension(creatorUserId: string, bookingId: string, input: TExtensionInput, now = new Date()) {
   const reason = input.reason.trim();
-  if (checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in the reason'));
   const { b, clientId } = await loadParty(bookingId, creatorUserId, 'creator');
   const due = b.deliveryDueAt;
   if (!awaitsDelivery(b) || !due) throw new AppError(httpStatus.CONFLICT, 'You can ask for more time only while a delivery is due');

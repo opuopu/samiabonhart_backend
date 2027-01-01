@@ -1974,6 +1974,8 @@ model StudioInvoice {
   taxCents      Int                 @default(0)
   totalCents    Int                 @default(0)
   depositCents  Int                 @default(0)
+  /// Set when the deposit is a percent: then depositCents follows the total while this is a draft.
+  depositPct    Int?
   paidCents     Int                 @default(0)
   refundedCents Int                 @default(0)
   dueDate       DateTime?           @db.Date

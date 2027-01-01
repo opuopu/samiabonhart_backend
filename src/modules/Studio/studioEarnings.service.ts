@@ -6,7 +6,7 @@ import { studioSettings } from './studio.rules';
 import { studioKeyPrefix } from './studio.storage';
 import { addDays, DAY_MS, dayStart, localDay } from './studio.time';
 import { percentOf } from './studioInvoice.money';
-import { storeAndLink } from './studioInvoice.service';
+import { storeAndLink, waitingWhere } from './studioInvoice.service';
 import { COUNTED } from './studioPayment.service';
 
 // Earnings (ADR-0026). Makora: the creator's share from our ledger, after the Makora fee.
@@ -40,7 +40,7 @@ export async function studioEarnings(creatorId: string, q: { period: 'week' | 'm
   const [makora, byMethod, waiting] = await Promise.all([
     prisma.ledgerEntry.aggregate({ where: makoraWhere(await userIdOf(creatorId), range), _sum: { amountCents: true } }),
     prisma.studioPayment.groupBy({ by: ['method'], where: earnedWhere(creatorId, range), _sum: { netCents: true, refundedCents: true } }),
-    prisma.studioInvoice.aggregate({ where: { creatorId, status: { in: ['SENT', 'PARTIAL'] } }, _sum: { totalCents: true, paidCents: true }, _count: { _all: true } }),
+    prisma.studioInvoice.aggregate({ where: { creatorId, ...waitingWhere() }, _sum: { totalCents: true, paidCents: true }, _count: { _all: true } }),
   ]);
   const net = (method: string) => {
     const g = byMethod.find((x) => x.method === method);

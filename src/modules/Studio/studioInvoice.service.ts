@@ -53,9 +53,16 @@ export const payUrlOf = (token: string | null) => (token ? `${config.site_url}/p
 export const zoneOf = (inv: TInvoice) => inv.creator.studio?.timeZone ?? 'America/New_York';
 export const balanceOf = (i: { status: string; totalCents: number; paidCents: number }) => (i.status === 'VOID' ? 0 : Math.max(0, i.totalCents - i.paidCents));
 
+/** Everything that was paid went back to the client: nothing is waited for, and the invoice can be voided. */
+const allRefunded = (i: { paidCents: number; refundedCents: number }) => i.paidCents > 0 && i.refundedCents >= i.paidCents;
+/** Invoices that still wait for money. */
+export const waitingWhere = () => ({
+  status: { in: ['SENT', 'PARTIAL'] }, NOT: { paidCents: { gt: 0 }, refundedCents: { gte: prisma.studioInvoice.fields.paidCents } },
+}) satisfies Prisma.StudioInvoiceWhereInput;
+
 /** Overdue from the day after the due date, in the creator's time zone. */
-export function overdueDays(i: { status: string; dueDate: Date | null }, today: string): number {
-  if (!i.dueDate || (i.status !== 'SENT' && i.status !== 'PARTIAL')) return 0;
+export function overdueDays(i: { status: string; dueDate: Date | null; paidCents: number; refundedCents: number }, today: string): number {
+  if (!i.dueDate || (i.status !== 'SENT' && i.status !== 'PARTIAL') || allRefunded(i)) return 0;
   return Math.max(0, Math.round((fromDateOnly(today).getTime() - i.dueDate.getTime()) / DAY_MS));
 }
 
@@ -82,6 +89,11 @@ function trailOf(inv: TInvoice) {
   return trail.sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
+/** The deposit as the creator entered it. */
+const savedDeposit = (i: { depositPct: number | null; depositCents: number }) =>
+  i.depositPct ? { type: 'PERCENT' as const, value: i.depositPct } : i.depositCents ? { type: 'AMOUNT' as const, value: i.depositCents } : null;
+const pctOf = (d: TInvoiceInput['deposit']) => (d?.type === 'PERCENT' ? d.value : null);
+
 const landed = (p: { status: string }) => (LANDED as readonly string[]).includes(p.status);
 
 function detail(inv: TInvoice) {
@@ -90,7 +102,7 @@ function detail(inv: TInvoice) {
     projectId: inv.projectId,
     lines: inv.lines.map((l) => ({ description: l.description, qty: l.qty, unitPriceCents: l.unitPriceCents })),
     subtotalCents: inv.subtotalCents, discountCents: inv.discountCents, taxBp: inv.taxBp, taxCents: inv.taxCents,
-    depositCents: inv.depositCents, refundedCents: inv.refundedCents, notes: inv.notes,
+    depositCents: inv.depositCents, deposit: savedDeposit(inv), refundedCents: inv.refundedCents, notes: inv.notes,
     files: inv.files.map((f) => ({
       id: f.id, name: f.name, mime: f.mime, sizeBytes: f.sizeBytes, clientId: f.clientId, projectId: f.projectId, invoiceId: f.invoiceId, contractId: f.contractId, createdAt: f.createdAt,
     })),
@@ -119,13 +131,13 @@ export async function listInvoices(creatorId: string, q: TInvoiceList, page: Pag
   const scope = { creatorId, clientId: q.clientId, projectId: q.projectId } satisfies Prisma.StudioInvoiceWhereInput;
   const open = { in: ['SENT' as const, 'PARTIAL' as const] };
   const filters: Record<TInvoiceList['filter'], Prisma.StudioInvoiceWhereInput> = {
-    all: {}, draft: { status: 'DRAFT' }, sent: { status: open }, overdue: { status: open, dueDate: { lt: fromDateOnly(today) } }, paid: { status: 'PAID' },
+    all: {}, draft: { status: 'DRAFT' }, sent: { status: open }, overdue: { ...waitingWhere(), dueDate: { lt: fromDateOnly(today) } }, paid: { status: 'PAID' },
   };
   const where = { ...scope, ...filters[q.filter] };
   const [rows, total, waiting, paid] = await Promise.all([
     prisma.studioInvoice.findMany({ where, include: { client: { select: { name: true } } }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], skip: page.skip, take: page.limit }),
     prisma.studioInvoice.count({ where }),
-    prisma.studioInvoice.aggregate({ where: { ...scope, status: open }, _sum: { totalCents: true, paidCents: true } }),
+    prisma.studioInvoice.aggregate({ where: { ...scope, ...waitingWhere() }, _sum: { totalCents: true, paidCents: true } }),
     prisma.studioInvoice.aggregate({ where: scope, _sum: { paidCents: true, refundedCents: true } }),
   ]);
   return {
@@ -159,7 +171,7 @@ export async function createInvoice(creatorId: string, input: TInvoiceCreate) {
   const row = await prisma.studioInvoice.create({
     data: {
       creatorId, clientId: input.clientId, projectId: input.projectId ?? null, ...totals, discountCents, taxBp,
-      depositCents: depositOf(totals.totalCents, input.deposit ?? null),
+      depositCents: depositOf(totals.totalCents, input.deposit ?? null), depositPct: pctOf(input.deposit),
       dueDate: input.dueDate ? fromDateOnly(input.dueDate) : null,
       notes: input.notes ?? settings.defaultTerms,
       lines: { create: lineRows(lines) },
@@ -185,13 +197,13 @@ export async function updateInvoice(creatorId: string, id: string, input: TInvoi
     const discountCents = input.discountCents ?? inv.discountCents;
     const taxBp = input.taxBp ?? inv.taxBp;
     const totals = invoiceTotals(lines, discountCents, taxBp);
-    // Not sent again: the deposit stays the same amount.
-    const deposit = input.deposit !== undefined ? input.deposit : inv.depositCents ? { type: 'AMOUNT' as const, value: inv.depositCents } : null;
+    // Not sent by the app: an amount stays the same, a percent follows the new total.
+    const deposit = input.deposit !== undefined ? input.deposit : savedDeposit(inv);
     if (input.lines) await tx.studioInvoiceLine.deleteMany({ where: { invoiceId: id } });
     await tx.studioInvoice.update({
       where: { id },
       data: {
-        clientId, projectId, ...totals, discountCents, taxBp, depositCents: depositOf(totals.totalCents, deposit),
+        clientId, projectId, ...totals, discountCents, taxBp, depositCents: depositOf(totals.totalCents, deposit), depositPct: pctOf(deposit),
         ...(input.dueDate !== undefined ? { dueDate: input.dueDate ? fromDateOnly(input.dueDate) : null } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
         ...(input.lines ? { lines: { create: lineRows(input.lines) } } : {}),
@@ -214,10 +226,10 @@ export async function deleteInvoice(creatorId: string, id: string) {
 export async function duplicateInvoice(creatorId: string, id: string) {
   const inv = await own(creatorId, id);
   await checkParties(creatorId, inv.clientId, null);
-  const { clientId, projectId, subtotalCents, discountCents, taxBp, taxCents, totalCents, depositCents, notes } = inv;
+  const { clientId, projectId, subtotalCents, discountCents, taxBp, taxCents, totalCents, depositCents, depositPct, notes } = inv;
   const row = await prisma.studioInvoice.create({
     data: {
-      creatorId, clientId, projectId, subtotalCents, discountCents, taxBp, taxCents, totalCents, depositCents, notes,
+      creatorId, clientId, projectId, subtotalCents, discountCents, taxBp, taxCents, totalCents, depositCents, depositPct, notes,
       lines: { create: inv.lines.map(({ description, qty, unitPriceCents, sort }) => ({ description, qty, unitPriceCents, sort })) },
     },
   });
@@ -253,12 +265,13 @@ export async function sendInvoice(creatorId: string, id: string) {
     if (!inv.lines.length) return codedError(httpStatus.BAD_REQUEST, 'Add at least one line.', 'STUDIO_INVOICE_EMPTY');
     // Worked out once more from the saved lines: this is what the client will pay.
     const totals = invoiceTotals(inv.lines, inv.discountCents, inv.taxBp);
-    assertPayable(totals.totalCents, inv.depositCents);
+    const depositCents = inv.depositPct ? depositOf(totals.totalCents, savedDeposit(inv)) : inv.depositCents;
+    assertPayable(totals.totalCents, depositCents);
     const p = partiesOf(inv);
     await tx.studioInvoice.update({
       where: { id },
       data: {
-        ...totals, status: 'SENT', number: await nextNumber(tx, creatorId), sentAt: new Date(), publicToken: randomBytes(32).toString('base64url'),
+        ...totals, depositCents, status: 'SENT', number: await nextNumber(tx, creatorId), sentAt: new Date(), publicToken: randomBytes(32).toString('base64url'),
         fromSnapshot: { businessName: p.businessName, address: p.address, logoFileId: p.logoFileId },
         toSnapshot: { clientName: p.clientName, clientCompany: p.clientCompany, clientEmail: p.clientEmail },
       },
@@ -329,9 +342,11 @@ export async function voidInvoice(creatorId: string, id: string) {
   await withTarget<void>({ invoiceId: id }, async (tx, news) => {
     await closeCheckouts(tx, { invoiceId: id }, news);
     const inv = await tx.studioInvoice.findUniqueOrThrow({ where: { id }, select: { status: true } });
-    if (await tx.studioPayment.count({ where: { invoiceId: id, ...COUNTED } })) return conflict('Something was already paid on this invoice, so it cannot be voided.', 'STUDIO_INVOICE_PAID');
+    // Money that went back in full no longer stands in the way.
+    const kept = await tx.studioPayment.count({ where: { AND: [COUNTED, { invoiceId: id, status: { not: 'REFUNDED' } }] } });
+    if (kept) return conflict('Something was already paid on this invoice, so it cannot be voided.', 'STUDIO_INVOICE_PAID');
     if (inv.status === 'DRAFT') return conflict('This is a draft. Delete it instead.', 'STUDIO_INVOICE_DRAFT');
-    if (inv.status !== 'SENT') return notOpen();
+    if (inv.status === 'VOID') return notOpen();
     await tx.studioInvoice.update({ where: { id }, data: { status: 'VOID', voidedAt: new Date() } });
   });
   return getInvoice(creatorId, id);

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { StudioBookingRoutes } from './studioBooking.route';
 import { StudioCalendarRoutes } from './studio.calendar.route';
 import { StudioClientRoutes } from './studio.clients.route';
 import { StudioFileRoutes } from './studio.files.route';
@@ -19,5 +20,6 @@ router.use(StudioServiceRoutes);
 router.use(StudioFileRoutes);
 router.use(StudioContractRoutes);
 router.use(StudioInvoiceRoutes); // invoices, earnings
+router.use(StudioBookingRoutes); // booking link, requests
 
 export const StudioRoutes = router;

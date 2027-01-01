@@ -26,7 +26,7 @@ const CHECK_MS = 4_000;
 const lastCheck = new Map<string, number>();
 
 /** Back from Stripe the webhook may still be on its way, so an unfinished payment is read at Stripe. */
-async function checkPending(payments: { id: string; method: string; status: string }[]): Promise<boolean> {
+export async function checkPending(payments: { id: string; method: string; status: string }[]): Promise<boolean> {
   let changed = false;
   for (const p of payments.filter((x) => x.method === 'CARD' && x.status === 'PENDING')) {
     const now = Date.now();

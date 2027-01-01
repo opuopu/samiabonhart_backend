@@ -3,6 +3,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import httpStatus from 'http-status';
 import config from '../../config';
 import { str } from '../../lib/pagination';
+import { idempotency } from '../../middlewares/idempotency';
 import validateRequest from '../../middlewares/validateRequest';
 import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
@@ -17,7 +18,7 @@ const router = express.Router();
 router.get('/contract-templates', canRead, answer('Contract templates', async () => listTemplates()));
 router.get('/contracts', canRead, answerList('Contracts', (creatorId, page, req) =>
   S.list(creatorId, page, { status: str(req.query.status), clientId: str(req.query.clientId) })));
-router.post('/contracts', canWrite, validateRequest(V.create), answer('Contract saved', (creatorId, req) => S.create(creatorId, req.body), httpStatus.CREATED));
+router.post('/contracts', canWrite, idempotency, validateRequest(V.create), answer('Contract saved', (creatorId, req) => S.create(creatorId, req.body), httpStatus.CREATED));
 router.get('/contracts/:id', canRead, answer('Contract', (creatorId, req) => S.get(creatorId, req.params.id)));
 router.patch('/contracts/:id', canWrite, validateRequest(V.update), answer('Contract saved', (creatorId, req) => S.update(creatorId, req.params.id, req.body)));
 router.delete('/contracts/:id', canWrite, answer('Contract deleted', (creatorId, req) => S.remove(creatorId, req.params.id)));

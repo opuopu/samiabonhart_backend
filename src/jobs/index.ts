@@ -7,6 +7,7 @@ import { runCallReminders } from './callJobs';
 import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
+import { runStudioDepositRefunds, runStudioRequestExpiry } from './studioBookingJobs';
 import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
 import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './studioInvoiceJobs';
 import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
@@ -42,6 +43,8 @@ const JOBS: TJob[] = [
   { name: 'comp-plus-reminder', everyMs: 60 * 60 * 1000, run: () => runCompPlusReminders() },
   { name: 'plus-trial-reminder', everyMs: 60 * 60 * 1000, run: () => runPlusTrialReminders() },
   { name: 'meetup-reminder', everyMs: 5 * 60 * 1000, run: () => runMeetupReminders() },
+  { name: 'studio-request-expiry', run: () => runStudioRequestExpiry() },
+  { name: 'studio-deposit-refund', everyMs: 5 * 60 * 1000, run: () => runStudioDepositRefunds() },
   { name: 'studio-contract-expiry', run: () => runStudioContractExpiry() },
   { name: 'studio-signed-copies', run: () => runStudioSignedCopies() },
   { name: 'studio-event-reminder', run: () => runStudioEventReminders() },

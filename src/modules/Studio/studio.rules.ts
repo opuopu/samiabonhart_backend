@@ -9,7 +9,7 @@ export type StudioTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 export const notFound = (what: string) => codedError(httpStatus.NOT_FOUND, `${what} not found.`, 'STUDIO_NOT_FOUND');
 
 /** One thing at a time for this creator, until the transaction ends. */
-export const lockCreator = (tx: StudioTx, creatorId: string, what: 'clients' | 'files' | 'services') =>
+export const lockCreator = (tx: StudioTx, creatorId: string, what: 'clients' | 'files' | 'services' | 'times') =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`studio:${what}:${creatorId}`}))`;
 
 /** Bookings that make someone a Makora client in Studio: accepted once, whatever came after. */

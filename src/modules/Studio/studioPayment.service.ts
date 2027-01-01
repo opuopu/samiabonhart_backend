@@ -7,8 +7,12 @@ import AppError, { codedError } from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
+import { ruleNumber } from '../../lib/ruleNumber';
 import { getPaymentProvider, isDefiniteRejection } from '../Payment/payment.provider';
 import type { StudioCheckoutState } from '../Payment/studioCheckout.provider';
+import { isMakoraClient, lockCreator } from './studio.rules';
+import { announceRequest, mailRequest } from './studioBooking.notice';
+import { busyTimes } from './studioBooking.times';
 import { cardFeeNow, MIN_CARD_CENTS, usd } from './studioInvoice.money';
 
 // Card payments for Studio invoices and booking deposits (ADR-0026).
@@ -83,6 +87,12 @@ async function announce(n: TNews): Promise<void> {
         request: { select: { id: true, name: true, serviceName: true, creator: { select: { userId: true } } } },
       },
     });
+    if (p?.requestId && n.kind !== 'DISPUTED') {
+      // The creator first hears of a request when its deposit is paid. One that came too late goes back to the visitor.
+      if (n.kind === 'PAID') await announceRequest(p.requestId, p.amountCents);
+      else await mailRequest(p.requestId, 'EXPIRED', p.amountCents);
+      return;
+    }
     const userId = p?.invoice?.creator.userId ?? p?.request?.creator.userId;
     if (!p || !userId) return;
     const payload = p.invoice ? { invoiceId: p.invoice.id } : { requestId: p.request?.id };
@@ -90,7 +100,7 @@ async function announce(n: TNews): Promise<void> {
     const what = p.invoice ? `invoice ${p.invoice.number}` : `the deposit for ${p.request?.serviceName}`;
     const amount = usd(p.amountCents);
     if (n.kind === 'PAID') {
-      if (p.invoice) tell(userId, 'studio.invoice_paid', payload, 'You got paid', `${who} paid ${amount} for ${what}.`);
+      tell(userId, 'studio.invoice_paid', payload, 'You got paid', `${who} paid ${amount} for ${what}.`);
     } else if (n.kind === 'OVERPAID') {
       tell(userId, 'studio.invoice_paid', { ...payload, refunded: true }, 'Extra payment refunded',
         `${who} paid ${amount} for ${what}, but nothing was due any more. We are sending that payment back to them.`);
@@ -129,9 +139,30 @@ async function room(tx: Tx, t: TTarget, paidAt: Date): Promise<number> {
     if (inv.status !== 'SENT' && inv.status !== 'PARTIAL') return 0;
     return Math.max(0, inv.totalCents - (await paidSoFar(tx, t)));
   }
-  const req = await tx.studioBookingRequest.findUniqueOrThrow({ where: { id: t.requestId }, select: { status: true, depositCents: true, expiresAt: true } });
-  if (req.status !== 'AWAITING_DEPOSIT' || req.expiresAt <= paidAt) return 0;
+  const req = await tx.studioBookingRequest.findUniqueOrThrow({ where: { id: t.requestId }, include: { creator: { select: { user: { select: { deletedAt: true } } } } } });
+  if (req.status !== 'AWAITING_DEPOSIT' || req.expiresAt <= paidAt || req.creator.user.deletedAt) return 0;
+  // R1: no deposit from somebody this creator met on Makora.
+  if (await isMakoraClient(req.creatorId, { source: 'OWN', email: req.email, makoraUserId: null })) return 0;
+  await lockCreator(tx, req.creatorId, 'times');
+  const now = new Date();
+  if (req.expiresAt <= now) {
+    // Paid in time, but we hear of it late: the time may be somebody else's by now.
+    const endsAt = new Date(req.startsAt.getTime() + req.durationMin * 60_000);
+    if (req.startsAt <= now || (await busyTimes(tx, req.creatorId, req.startsAt, endsAt, now, req.id)).length) return 0;
+  }
   return Math.max(0, req.depositCents - (await paidSoFar(tx, t)));
+}
+
+/** The deposit came in: now the creator has the usual time to answer, never longer than the start. Or it came too late. */
+async function settleRequest(tx: Tx, id: string, paid: boolean): Promise<void> {
+  const req = await tx.studioBookingRequest.findUniqueOrThrow({ where: { id }, select: { status: true, startsAt: true } });
+  if (req.status !== 'AWAITING_DEPOSIT') return;
+  const now = new Date();
+  const answerMs = Math.max(1, await ruleNumber('STUDIO_REQUEST_EXPIRY_HOURS')) * 3_600_000;
+  await tx.studioBookingRequest.update({
+    where: { id },
+    data: paid ? { status: 'PENDING', expiresAt: new Date(Math.min(now.getTime() + answerMs, req.startsAt.getTime())) } : { status: 'EXPIRED', decidedAt: now },
+  });
 }
 
 /** Bring one payment in line with what Stripe says. The invoice must be locked. Returns true when something changed. */
@@ -160,7 +191,7 @@ async function applyState(tx: Tx, p: StudioPayment, s: StudioCheckoutState, news
     },
   });
   if ('invoiceId' in target) await refreshInvoice(tx, target.invoiceId);
-  else if (first && !extra) await tx.studioBookingRequest.updateMany({ where: { id: target.requestId, status: 'AWAITING_DEPOSIT' }, data: { status: 'PENDING' } });
+  else if (first) await settleRequest(tx, target.requestId, !extra);
 
   if (first) news.push({ kind: extra ? 'OVERPAID' : 'PAID', paymentId: p.id });
   if (status === 'DISPUTED' && p.status !== 'DISPUTED') news.push({ kind: 'DISPUTED', paymentId: p.id });
@@ -347,19 +378,32 @@ export async function refundStudioPayment(invoiceId: string, paymentId: string, 
   });
 }
 
+/** Deposits of requests that ended without a booking, still to be sent back. */
+export const CLOSED_DEPOSIT = {
+  AND: [COUNTED, { method: 'CARD', status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED'] }, request: { status: { in: ['DECLINED', 'EXPIRED'] } } }],
+} satisfies Prisma.StudioPaymentWhereInput;
+
 /** Send back a payment that landed when nothing was due. The fee goes back too: the creator did nothing wrong. */
-export async function refundOverpaid(paymentId: string): Promise<boolean> {
+export const refundOverpaid = (paymentId: string) => refundAll(paymentId, { returnFee: true, due: async (_tx, p) => isOverpaid(p) });
+
+/** Send back the deposit of a request that was declined or ran out. The card fee stays, as with any refund. */
+export const refundClosedDeposit = (paymentId: string) =>
+  refundAll(paymentId, { returnFee: false, due: async (tx, p) => (await tx.studioPayment.count({ where: { AND: [CLOSED_DEPOSIT, { id: p.id }] } })) > 0 });
+
+/** Everything that is left of a payment goes back, once: Stripe's own total is read first, while the row is locked. */
+async function refundAll(paymentId: string, o: { returnFee: boolean; due: (tx: Tx, p: StudioPayment) => Promise<boolean> }): Promise<boolean> {
   const found = await prisma.studioPayment.findUnique({ where: { id: paymentId } });
   if (!found) return false;
   return withTarget(targetOf(found), async (tx, news) => {
     const p = await tx.studioPayment.findUniqueOrThrow({ where: { id: paymentId } });
-    if (!isOverpaid(p) || !p.paymentIntentId || p.status === 'REFUNDED') return false;
+    if (!p.paymentIntentId || p.status === 'REFUNDED' || !(await o.due(tx, p))) return false;
     const now = await readAtStripe(p);
     const left = p.amountCents - now.refundedCents;
     if (left > 0 && now.dispute === 'NONE') {
       await studioProvider().refund({
-        accountId: p.stripeAccountId as string, paymentIntentId: p.paymentIntentId, amountCents: left, returnFee: true,
-        idempotencyKey: `studio-overpaid:${p.id}:${now.refundedCents}`,
+        accountId: p.stripeAccountId as string, paymentIntentId: p.paymentIntentId, amountCents: left, returnFee: o.returnFee,
+        // Stripe repeats a refusal for the same key, so a later try gets a new one. It never returns more than was paid.
+        idempotencyKey: `studio-return:${p.id}:${now.refundedCents}:${Math.floor(Date.now() / 3_600_000)}`,
       });
     }
     return applyState(tx, p, await readAtStripe(p), news);

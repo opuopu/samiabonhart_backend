@@ -408,6 +408,55 @@ describe('refunds, void and the ended plan', () => {
   });
 });
 
+describe('money that went back in full', () => {
+  it('no longer counts as waiting, and the invoice can be voided', async () => {
+    const m = await newMaker('ines');
+    for (const part of ['DEPOSIT', 'FULL']) {
+      const i = await sent(m, 10_000, { deposit: { type: 'AMOUNT', value: 4_000 }, dueDate: '2026-01-05' });
+      await payNow(m, i, part);
+      const p = (await row(i.id)).payments[0];
+      await call(m, 'post', `/invoices/${i.id}/refund`, { paymentId: p.id, amountCents: 1_000 });
+      expect((await call(m, 'post', `/invoices/${i.id}/void`)).body.code).toBe('STUDIO_INVOICE_PAID');
+      if (part === 'DEPOSIT') expect((await studioEarnings(m.creatorId, { period: 'month' })).waitingCents).toBe(6_000);
+      await call(m, 'post', `/invoices/${i.id}/refund`, { paymentId: p.id, amountCents: p.amountCents - 1_000 });
+      expect(await studioEarnings(m.creatorId, { period: 'month' })).toMatchObject({ waitingCents: 0, waitingCount: 0 });
+      expect((await call(m, 'get', '/invoices')).body.meta.totals.waitingCents).toBe(0);
+      expect((await call(m, 'get', '/summary')).body.data).toMatchObject({ waitingCents: 0, overdue: [] });
+      const v = await call(m, 'post', `/invoices/${i.id}/void`);
+      expect(v.body.data, JSON.stringify(v.body)).toMatchObject({ status: 'VOID', balanceCents: 0, refundedCents: p.amountCents });
+    }
+  });
+});
+
+describe('a percent deposit stays a percent', () => {
+  it('follows the total of the draft, also in a copy; an amount stays the same', async () => {
+    const d = (await call(maker, 'post', '/invoices', { clientId: maker.clientId, lines: lines(10_000), deposit: { type: 'PERCENT', value: 30 } })).body.data;
+    expect(d).toMatchObject({ depositCents: 3_000, deposit: { type: 'PERCENT', value: 30 } });
+    const edit = async (id: string, body: object) => (await call(maker, 'patch', `/invoices/${id}`, body)).body.data;
+    expect(await edit(d.id, { lines: lines(25_005) })).toMatchObject({ depositCents: 7_502, deposit: { type: 'PERCENT', value: 30 } });
+    expect(await edit(d.id, { discountCents: 5_005 })).toMatchObject({ totalCents: 20_000, depositCents: 6_000 });
+    expect(await edit(d.id, { lines: [], discountCents: 0 })).toMatchObject({ depositCents: 0, deposit: { type: 'PERCENT', value: 30 } });
+    await edit(d.id, { lines: lines(20_000) });
+    const s = (await call(maker, 'post', `/invoices/${d.id}/send`)).body.data;
+    expect(s).toMatchObject({ status: 'SENT', depositCents: 6_000 });
+    const copy = (await call(maker, 'post', `/invoices/${d.id}/duplicate`)).body.data;
+    expect(copy).toMatchObject({ depositCents: 6_000, deposit: { type: 'PERCENT', value: 30 } });
+    expect(await edit(copy.id, { lines: lines(1_000) })).toMatchObject({ depositCents: 300 });
+    expect(await edit(copy.id, { deposit: { type: 'AMOUNT', value: 400 } })).toMatchObject({ deposit: { type: 'AMOUNT', value: 400 } });
+    expect(await edit(copy.id, { lines: lines(2_000) })).toMatchObject({ depositCents: 400, deposit: { type: 'AMOUNT', value: 400 } });
+    expect(await edit(copy.id, { deposit: null })).toMatchObject({ depositCents: 0, deposit: null });
+  });
+
+  it('a repeated contract or invoice draft with the same key is made once', async () => {
+    const body = { clientId: maker.clientId, title: 'Content shoot', templateKey: 'CONTENT_SHOOT', fields: {} };
+    const send = () => call(maker, 'post', '/contracts', body).set('Idempotency-Key', 'contract-draft-0001');
+    const [a, b] = [await send(), await send()];
+    expect(a.status, JSON.stringify(a.body)).toBe(201);
+    expect(b.body.data.id).toBe(a.body.data.id);
+    expect(await prisma.studioContract.count({ where: { creatorId: maker.creatorId } })).toBe(1);
+  });
+});
+
 describe('booking deposits use the same checkout', () => {
   it('takes the amount from the request, and a payment after it closed is sent back', async () => {
     const service = await prisma.studioService.create({ data: { creatorId: maker.creatorId, name: 'Portrait', durationMin: 60, priceCents: 20_000, depositPct: 25 } });
@@ -491,6 +540,9 @@ describe('jobs and earnings', () => {
     expect(csv).toHaveLength(4);
     expect(csv.join('\n')).toContain(`"'=cmd()",100.00,3.20,10.00,86.80`);
     expect((await call(m, 'get', '/earnings?period=year')).body.data.totalCents).toBe(19_680);
+    const s = (await call(m, 'get', '/summary')).body.data;
+    expect([s.monthCents, s.waitingCents, s.waitingCount]).toEqual([e.totalCents, e.waitingCents, e.waitingCount]);
+    expect(s.monthCents).toBe((await call(m, 'get', '/earnings?period=month')).body.data.totalCents);
     const l = await call(m, 'get', '/invoices?filter=sent');
     expect(l.body.meta.totals).toEqual({ waitingCents: 5_000, paidCents: 11_000 });
   });

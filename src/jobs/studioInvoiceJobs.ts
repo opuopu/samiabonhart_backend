@@ -5,7 +5,7 @@ import { ruleBool } from '../lib/ruleNumber';
 import { tell } from '../lib/tell';
 import { addDays, DAY_MS, fromDateOnly, localDay, toDateOnly } from '../modules/Studio/studio.time';
 import { usd } from '../modules/Studio/studioInvoice.money';
-import { balanceOf, overdueDays, remindOnce } from '../modules/Studio/studioInvoice.service';
+import { balanceOf, overdueDays, remindOnce, waitingWhere } from '../modules/Studio/studioInvoice.service';
 import { OVERPAID_NOTE, refundOverpaid, syncStudioPayment } from '../modules/Studio/studioPayment.service';
 
 const BATCH = 200;
@@ -82,7 +82,7 @@ export async function runStudioReminders(now: Date = new Date()): Promise<number
 export async function runStudioOverdue(now: Date = new Date()): Promise<number> {
   return eachInvoice(
     (after) => prisma.studioInvoice.findMany({
-      where: { status: { in: ['SENT', 'PARTIAL'] }, overdueToldAt: null, dueDate: { lt: now }, ...(after ? { id: { gt: after } } : {}) },
+      where: { ...waitingWhere(), overdueToldAt: null, dueDate: { lt: now }, ...(after ? { id: { gt: after } } : {}) },
       include: { client: { select: { name: true } }, creator: { select: { userId: true, studio: { select: { timeZone: true } } } } }, orderBy: { id: 'asc' }, take: BATCH,
     }),
     async (inv) => {

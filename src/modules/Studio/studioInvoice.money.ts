@@ -32,7 +32,8 @@ export function invoiceTotals(lines: TLineInput[], discountCents: number, taxBp:
 
 /** The deposit in cents. It always leaves something for the balance. */
 export function depositOf(totalCents: number, deposit: TDepositInput): number {
-  if (!deposit) return 0;
+  // A percent of a draft without lines yet is nothing so far.
+  if (!deposit || (deposit.type === 'PERCENT' && totalCents === 0)) return 0;
   const cents = deposit.type === 'PERCENT' ? percentOf(totalCents, deposit.value) : deposit.value;
   if (cents <= 0 || cents >= totalCents) throw bad('The deposit must be lower than the total.');
   return cents;

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { CODE_LENGTH, CODE_PURPOSE, PASSWORD_MIN_LENGTH, PHONE_REGEX, SELF_ROLES } from './auth.constant';
 
-const email = z.string({ required_error: 'Email is required.' }).trim().email().max(254);
+const email = z.string({ required_error: 'Email is required.' }).trim().email('Enter a valid email address.').max(254);
 const password = z
   .string({ required_error: 'Password is required.' })
   .min(PASSWORD_MIN_LENGTH, `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`)

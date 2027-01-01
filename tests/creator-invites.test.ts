@@ -168,11 +168,11 @@ describe('POST /creator-access/requests (login optional)', () => {
     expect(db.creatorAccessRequest.create).not.toHaveBeenCalled();
   });
 
-  it('a guest needs an email; contact details in "what you create" are blocked', async () => {
+  it('a guest needs an email; contact details in the name are blocked', async () => {
     const { email: _e, ...noEmail } = body;
     void _e;
     await guest.post('/creator-access/requests', noEmail).expect(400);
-    await guest.post('/creator-access/requests', { ...body, whatYouCreate: 'text me on 202-555-0143' }).expect(400);
+    await guest.post('/creator-access/requests', { ...body, name: 'text me on 202-555-0143' }).expect(400);
     expect(db.creatorAccessRequest.create).not.toHaveBeenCalled();
   });
 

@@ -1,12 +1,12 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
-import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { classifyReportLater } from '../AiTools/aiTools.service';
 
 /**
- * You can only report people you booked or messaged (messages only exist inside bookings),
- * so a shared booking in either direction is the test.
+ * You can report people you can come across in the app: someone you booked or wrote with (either direction), a creator,
+ * or the host of a meetup or workshop. With a booking, only the other side of that booking. Never yourself or staff.
+ * The answer is the same for a stranger and for an id that does not exist.
  */
 export async function canReport(reporterId: string, targetId: string, bookingId?: string): Promise<boolean> {
   if (reporterId === targetId) return false;
@@ -17,7 +17,17 @@ export async function canReport(reporterId: string, targetId: string, bookingId?
   const n = await prisma.booking.count({
     where: { OR: pair, ...(bookingId ? { id: bookingId } : {}) },
   });
-  return n > 0;
+  if (n > 0) return true;
+  if (bookingId) return false;
+  const target = await prisma.user.findUnique({ where: { id: targetId }, select: { role: true, deletedAt: true } });
+  if (!target || target.deletedAt || target.role === 'ADMIN') return false;
+  const found = await Promise.all([
+    prisma.creatorProfile.count({ where: { userId: targetId } }),
+    prisma.conversation.count({ where: { OR: pair } }),
+    prisma.meetup.count({ where: { hostId: targetId, approved: true } }),
+    prisma.workshop.count({ where: { hostId: targetId } }),
+  ]);
+  return found.some((c) => c > 0);
 }
 
 /**
@@ -28,7 +38,6 @@ async function reportReview(reporterId: string, input: { reviewId: string; reaso
   const review = await prisma.review.findUnique({ where: { id: input.reviewId }, select: { id: true, authorId: true, bookingId: true } });
   if (!review) throw new AppError(httpStatus.NOT_FOUND, 'Review not found');
   if (review.authorId === reporterId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot report your own review');
-  if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a report'));
   const open = await prisma.report.findFirst({ where: { reporterId, reviewId: review.id, status: { in: ['OPEN', 'REVIEWING'] } } });
   if (open) return open;
   const report = await prisma.report.create({
@@ -60,16 +69,16 @@ export const ReportService = {
     if (!input.targetUserId && !input.bookingId) throw new AppError(httpStatus.BAD_REQUEST, 'Give targetUserId, bookingId or reviewId');
     const targetUserId = input.targetUserId ?? (await otherSide(reporterId, input.bookingId as string));
     if (!(await canReport(reporterId, targetUserId, input.bookingId))) {
-      throw new AppError(httpStatus.FORBIDDEN, 'You can only report people you booked or messaged');
+      throw new AppError(httpStatus.FORBIDDEN, 'You cannot report this person');
     }
-    if (input.details && checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a report'));
-    // The question after a call may be answered more than once for the same booking.
-    if (input.bookingId && !input.details) {
-      const same = await prisma.report.findFirst({
-        where: { reporterId, targetUserId, bookingId: input.bookingId, reason: input.reason, reviewId: null, status: { in: ['OPEN', 'REVIEWING'] } },
-      });
-      if (same) return same;
-    }
+    // The same words sent twice, or the question after a call answered again, stay one open report.
+    const same = await prisma.report.findFirst({
+      where: {
+        reporterId, targetUserId, bookingId: input.bookingId ?? null, reason: input.reason, reviewId: null, status: { in: ['OPEN', 'REVIEWING'] },
+        ...(input.details || !input.bookingId ? { details: input.details ?? null } : {}),
+      },
+    });
+    if (same) return same;
     const report = await prisma.report.create({
       data: {
         reporterId,

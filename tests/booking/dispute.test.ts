@@ -39,7 +39,8 @@ async function disputed() {
   await S.accept(CREATOR, booking.id);
   await S.checkIn(CREATOR, booking.id, row(booking.id).sessionCode);
   await S.deliver(CREATOR, booking.id, { files: [{ fileUrl: deliveryUrl() }] });
-  await S.openDispute(CLIENT, booking.id, 'Not as agreed', { asClientId: CLIENT });
+  // Read by Makora only, so quoting contact details is fine.
+  await S.openDispute(CLIENT, booking.id, 'Not as agreed, and wrote: text me on 202-555-0143', { asClientId: CLIENT });
   return booking.id;
 }
 

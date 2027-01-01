@@ -182,10 +182,11 @@ describe('POST /creator-access/requests', () => {
     expect((await as(u).post('/creator-access/requests', body).expect(409)).body.code).toBe('ALREADY_GRANTED');
   });
 
-  it('runs the contact blocker on the note', async () => {
+  it('the note for staff may hold contact details, the name may not', async () => {
     const u = userRow('q-contact');
-    await as(u).post('/creator-access/requests', { ...body, note: 'text me on 202-555-0143' }).expect(400);
+    await as(u).post('/creator-access/requests', { ...body, name: 'text me on 202-555-0143' }).expect(400);
     expect(db.creatorAccessRequest.create).not.toHaveBeenCalled();
+    await as(u).post('/creator-access/requests', { ...body, note: 'text me on 202-555-0143' }).expect(201);
   });
 
   it('400 on missing city or a bad social link', async () => {

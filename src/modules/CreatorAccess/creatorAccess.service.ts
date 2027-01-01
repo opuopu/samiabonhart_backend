@@ -184,7 +184,8 @@ const REQUEST_RECEIVED = { status: 'PENDING' as const };
 async function createRequest(userId: string | undefined, input: TRequestInput) {
   const note = input.whatYouCreate ?? input.note ?? null;
   const socialUrl = input.workUrl ?? input.socialUrl ?? null;
-  if (firstBlockedField({ name: input.name, note })) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a request'));
+  // The note is read by Makora staff only, so it may hold contact details. The name is used in the invitation.
+  if (firstBlockedField({ name: input.name })) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a name'));
 
   const user = userId
     ? await prisma.user.findUnique({ where: { id: userId }, select: { email: true, creatorAccessAt: true } })

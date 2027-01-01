@@ -10,7 +10,8 @@ type Fn = ReturnType<typeof vi.fn>;
 const db = vi.hoisted(() => {
   const m: Record<string, Record<string, ReturnType<typeof vi.fn>>> = {};
   const model = (...fns: string[]) => Object.fromEntries(fns.map((f) => [f, vi.fn()]));
-  m.user = model('findUnique');
+  m.user = model('findUnique', 'update');
+  m.violation = model('create');
   m.adminUser = model('findUnique');
   m.auditLog = model('create');
   m.aiLog = model('aggregate', 'create', 'count', 'findMany', 'findUnique');
@@ -201,11 +202,17 @@ describe('handoff and support tickets', () => {
     expect(tell).toHaveBeenCalledWith(ME, 'support.received', { ticketId: 't1' }, expect.any(String), 'We got it and will reply within 1 business day.');
   });
 
-  it('refuses contact details in a new ticket (R8) without a strike', async () => {
-    const res = await request(app).post('/api/v1/support/tickets').set('Authorization', token('CLIENT')).send({ subject: 'Help', message: 'call me on 415 555 0199' });
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe('CONTACT_BLOCKED');
-    expect(db.supportTicket.create).not.toHaveBeenCalled();
+  it('takes contact details in text for support: new ticket, reply and handoff, and counts no violation', async () => {
+    const post = (path: string, body: object) => request(app).post(`/api/v1${path}`).set('Authorization', token('CLIENT')).send(body);
+    const message = 'Can you email me the receipt? call me on 415 555 0199';
+    expect((await post('/support/tickets', { subject: 'Email me', message })).status).toBe(201);
+    expect(db.supportTicket.create.mock.calls[0][0].data.messages.create[0].body).toBe(message);
+    expect((await post('/assistant/handoff', { message })).status).toBe(201);
+    db.supportTicket.findUnique.mockResolvedValue({ id: 't1', userId: ME, messages: [] });
+    db.supportMessage.create.mockResolvedValue({ id: 'sm1', from: 'USER', body: message, createdAt: new Date() });
+    expect((await post('/support/tickets/t1/messages', { text: message })).status).toBe(201);
+    expect(db.user.update).not.toHaveBeenCalled();
+    expect(db.violation.create).not.toHaveBeenCalled();
   });
 
   it('creates a ticket and sends the receipt', async () => {

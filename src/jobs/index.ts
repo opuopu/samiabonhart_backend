@@ -8,6 +8,7 @@ import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
 import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
+import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff } from '../modules/CreatorProfile/availableNow';
 import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
@@ -41,6 +42,10 @@ const JOBS: TJob[] = [
   { name: 'plus-trial-reminder', everyMs: 60 * 60 * 1000, run: () => runPlusTrialReminders() },
   { name: 'meetup-reminder', everyMs: 5 * 60 * 1000, run: () => runMeetupReminders() },
   { name: 'studio-contract-expiry', run: () => runStudioContractExpiry() },
+  { name: 'studio-signed-copies', run: () => runStudioSignedCopies() },
+  { name: 'studio-event-reminder', run: () => runStudioEventReminders() },
+  { name: 'studio-file-cleanup', everyMs: 60 * 60 * 1000, run: () => runStudioFileCleanup() },
+  { name: 'studio-plan-ended', everyMs: 60 * 60 * 1000, run: () => runStudioPlanEnded() },
   { name: 'trusted-refresh', everyMs: DAY_MS, run: async () => (await runTrustedJob()).changed },
 ];
 

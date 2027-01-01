@@ -41,6 +41,7 @@ import { SupportRoutes } from '../modules/Support/support.route';
 import { GenreRoutes } from '../modules/Genre/genre.route';
 import { SignupAreaRoutes } from '../modules/SignupArea/signupArea.route';
 import { AgencyLeadRoutes } from '../modules/AgencyLead/agencyLead.route';
+import { StudioRoutes } from '../modules/Studio/studio.route';
 
 type TModuleRoutes = {
   path: string;
@@ -98,6 +99,7 @@ const moduleRoutes: TModuleRoutes[] = [
   { path: '/support', route: SupportRoutes },
   { path: '/genres', route: GenreRoutes },
   { path: '/signup-area', route: SignupAreaRoutes },
+  { path: '/studio', route: StudioRoutes },
   { path: '/agency', route: AgencyLeadRoutes },
 ];
 

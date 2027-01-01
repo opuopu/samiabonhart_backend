@@ -17,6 +17,12 @@ async function load(userId: string): Promise<TStudioCtx> {
   return { creatorId: creator.id, userId, active: await isStudio(userId) };
 }
 
+/** True when this creator had Studio before: what they made stays readable after the plan ended. */
+export async function hadStudio(userId: string, creatorId: string): Promise<boolean> {
+  const sub = await prisma.subscription.findFirst({ where: { userId, tier: 'STUDIO' }, select: { id: true } });
+  return !!(sub ?? (await prisma.studioProfile.findUnique({ where: { creatorId }, select: { creatorId: true } })));
+}
+
 /** Use after auth(). For everything that creates, changes or sends: an active Studio plan is needed. */
 export const requireStudio = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const ctx = await load(req.user.id);
@@ -28,10 +34,8 @@ export const requireStudio = catchAsync(async (req: Request, res: Response, next
 /** Use after auth(). For reading and downloading: an active plan, or one that ended (read-only). */
 export const requireStudioRead = catchAsync(async (req: Request, res: Response, next: NextFunction) => {
   const ctx = await load(req.user.id);
-  if (!ctx.active) {
-    const had = await prisma.subscription.findFirst({ where: { userId: ctx.userId, tier: 'STUDIO' }, select: { id: true } });
-    const profile = had ?? (await prisma.studioProfile.findUnique({ where: { creatorId: ctx.creatorId }, select: { creatorId: true } }));
-    if (!profile) throw codedError(httpStatus.FORBIDDEN, 'You need Makora Studio for this.', 'STUDIO_REQUIRED');
+  if (!ctx.active && !(await hadStudio(ctx.userId, ctx.creatorId))) {
+    throw codedError(httpStatus.FORBIDDEN, 'You need Makora Studio for this.', 'STUDIO_REQUIRED');
   }
   res.locals.studio = ctx;
   next();

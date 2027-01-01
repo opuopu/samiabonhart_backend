@@ -22,9 +22,10 @@ export function channelsFor(prefs: TNotificationPrefs, type: string, opts: Notif
   const topic = topicOf(type);
   const muted = (prefs.muted ?? []).includes(type) || (!!topic && prefs[topic] === false);
   const allowed = mandatory || !muted;
+  const on = (channel: 'push' | 'email') => mandatory || !(prefs.muted ?? []).includes(`${channel}:${type}`);
   return {
-    push: allowed && (opts.push ?? true) && (mandatory || prefs.push !== false),
-    email: allowed && (opts.email ?? !type.startsWith('chat.')) && (mandatory || (prefs.email !== false && prefs.emailUpdates !== false)),
+    push: allowed && (opts.push ?? true) && (mandatory || prefs.push !== false) && on('push'),
+    email: allowed && (opts.email ?? !type.startsWith('chat.')) && (mandatory || (prefs.email !== false && prefs.emailUpdates !== false)) && on('email'),
   };
 }
 

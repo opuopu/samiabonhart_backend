@@ -9,7 +9,7 @@ vi.hoisted(() => {
 vi.mock('../src/lib/prisma', async () => ({ prisma: (await import('./helpers/fakePrisma')).fakePrisma }));
 
 import app from '../src/app';
-import { isPlus } from '../src/lib/plus';
+import { isPlus, isStudio } from '../src/lib/plus';
 import { RevenueCatClient } from '../src/modules/Plus/plus.revenuecat';
 import { fakePrisma, resetFake } from './helpers/fakePrisma';
 
@@ -165,6 +165,53 @@ describe('GET /plus/status and POST /plus/sync', () => {
     const spy = vi.spyOn(RevenueCatClient, 'fetchSubscriber').mockResolvedValue({});
     const res = await request(app).post('/api/v1/plus/sync').set('Authorization', `Bearer ${token()}`);
     expect(res.body.data.isPlus).toBe(false);
+    spy.mockRestore();
+  });
+});
+
+describe('Makora Studio tier (ADR-0026)', () => {
+  const token = () => jwt.sign({ id: userId, email: 'p@x.io', role: 'CLIENT' }, 'test-access-secret');
+  const STUDIO = { product_id: 'makora_studio_monthly' };
+  const state = async () => [fakePrisma.subscription.rows[0].tier, await isStudio(userId), await isPlus(userId)];
+
+  it('buying Studio gives Studio and Plus; buying Plus gives no Studio', async () => {
+    await send(ev('INITIAL_PURCHASE', STUDIO));
+    expect(await state()).toEqual(['STUDIO', true, true]);
+    resetFake();
+    userId = (await fakePrisma.user.create({ data: { email: 'q@x.io', handle: 'q', role: 'CLIENT' } })).id;
+    await send(ev('INITIAL_PURCHASE'));
+    expect(await state()).toEqual(['PLUS', false, true]);
+  });
+
+  it('Plus to Studio starts at once', async () => {
+    await send(ev('INITIAL_PURCHASE'));
+    await send(ev('PRODUCT_CHANGE', { new_product_id: 'makora_studio_annual' }));
+    expect(await state()).toEqual(['STUDIO', true, true]);
+    expect(fakePrisma.subscription.rows).toHaveLength(1);
+  });
+
+  it('Studio to Plus keeps Studio until the renewal', async () => {
+    await send(ev('INITIAL_PURCHASE', STUDIO));
+    await send(ev('PRODUCT_CHANGE', { ...STUDIO, new_product_id: 'makora_plus_monthly' }));
+    expect(await state()).toEqual(['STUDIO', true, true]);
+    await send(ev('RENEWAL', { product_id: 'makora_plus_monthly' }));
+    expect(await state()).toEqual(['PLUS', false, true]);
+  });
+
+  it('sync with both entitlements picks Studio, or Plus when Studio ended', async () => {
+    const at = (days: number) => new Date(Date.now() + days * DAY).toISOString();
+    const both = (studioDays: number) => ({
+      entitlements: {
+        plus: { product_identifier: 'makora_plus_monthly', expires_date: at(20) },
+        studio: { product_identifier: 'makora_studio_monthly', expires_date: at(studioDays) },
+      },
+      subscriptions: { makora_plus_monthly: { store: 'app_store', period_type: 'normal' }, makora_studio_monthly: { store: 'app_store', period_type: 'normal' } },
+    });
+    const spy = vi.spyOn(RevenueCatClient, 'fetchSubscriber').mockResolvedValue(both(5));
+    const sync = async () => (await request(app).post('/api/v1/plus/sync').set('Authorization', `Bearer ${token()}`)).body.data;
+    expect(await sync()).toMatchObject({ isPlus: true, isStudio: true, tier: 'STUDIO' });
+    spy.mockResolvedValue(both(-1));
+    expect(await sync()).toMatchObject({ isPlus: true, isStudio: false, tier: 'PLUS' });
     spy.mockRestore();
   });
 });

@@ -9,6 +9,7 @@ import { consumeCode, issueCode } from '../Auth/auth.service';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { assertCanLeave, leftColumns, removeCreatorPerks } from '../CreatorProfile/creatorProfile.leave';
 import { deleteStripeCustomer } from '../Payment/payment.customer';
+import { forgetStudioClient, removeStudioFiles, wipeStudio } from '../Studio/studio.account';
 import { deleteUserObjects } from '../Upload/upload.service';
 import { DELETE_ACCOUNT_CODES as CODES, OPEN_BOOKING_STATUSES } from './user.constant';
 
@@ -120,7 +121,9 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
     await tx.creatorAccessRequest.deleteMany({ where: { userId } });
     await tx.userGenre.deleteMany({ where: { userId } });
     await tx.signupWaitlist.deleteMany({ where: { userId } });
+    await forgetStudioClient(tx, userId);
     if (profile) {
+      await wipeStudio(tx, profile.id, now);
       await tx.creatorProfile.update({
         where: { id: profile.id },
         data: {
@@ -153,6 +156,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
   // Reason is kept in the log for product feedback only.
   logger.info({ reason: input.reason?.slice(0, 200) ?? null }, 'account deleted');
   await removeUserMedia(userId);
+  if (profile) await removeStudioFiles(profile.id);
   // Saved cards go with the account (T-060). Money records keep only the payment intent ids.
   await deleteStripeCustomer(userId, user.stripeCustomerId);
   return { deleted: true, hasActiveSubscription };

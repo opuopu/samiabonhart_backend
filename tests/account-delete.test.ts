@@ -37,6 +37,9 @@ vi.mock('../src/modules/Upload/upload.service', () => storage);
 const plus = vi.hoisted(() => ({ isPlus: vi.fn() }));
 vi.mock('../src/lib/plus', () => plus);
 
+const studio = vi.hoisted(() => ({ wipeStudio: vi.fn(), forgetStudioClient: vi.fn(), removeStudioFiles: vi.fn() }));
+vi.mock('../src/modules/Studio/studio.account', () => studio);
+
 const mail = vi.hoisted(() => ({ sendEmail: vi.fn() }));
 vi.mock('../src/lib/email', () => mail);
 

@@ -173,6 +173,28 @@ describe('sending', () => {
   });
 });
 
+describe('a copy', () => {
+  it('of an expired contract is a new draft that can be sent, and the old one stays', async () => {
+    const a = await sent();
+    row(a.id).expiresAt = new Date(Date.now() - 1000);
+    const copy = await as('anna', 'post', `/contracts/${a.id}/duplicate`);
+    expect(copy.status).toBe(201);
+    expect(copy.body.data).toMatchObject({ status: 'DRAFT', title: 'Beach shoot', clientId: CLIENT, fields: FIELDS, signUrl: null, sentAt: null });
+    expect(copy.body.data.id).not.toBe(a.id);
+    expect((await as('anna', 'post', `/contracts/${copy.body.data.id}/send`)).status).toBe(200);
+    expect(row(a.id).publicToken).toBe(a.token);
+    expect((await as('bea', 'post', `/contracts/${a.id}/duplicate`)).status).toBe(404);
+    expect((await as('free', 'post', `/contracts/${a.id}/duplicate`)).status).toBe(403);
+  });
+
+  it('keeps the own PDF, or asks for a new one when it was deleted', async () => {
+    const id = (await make(ownPdf)).body.data.id;
+    expect((await as('anna', 'post', `/contracts/${id}/duplicate`)).body.data.fileId).toBe(FILE);
+    h.db.studioFile.rows[0].deletedAt = new Date();
+    expect((await as('anna', 'post', `/contracts/${id}/duplicate`)).body.data.fileId).toBeNull();
+  });
+});
+
 describe('signing', () => {
   it('shows the contract without internal ids and is not stored or indexed', async () => {
     const { id, token, hash } = await sent();

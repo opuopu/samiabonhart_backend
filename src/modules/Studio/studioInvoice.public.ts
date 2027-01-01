@@ -74,6 +74,7 @@ export async function viewInvoice(token: string) {
     totalCents: inv.totalCents,
     depositCents: inv.depositCents,
     paidCents: inv.paidCents,
+    refundedCents: inv.refundedCents,
     balanceCents: balanceOf(inv),
     dueDate: toDateOnly(inv.dueDate),
     notes: inv.notes,

@@ -31,6 +31,9 @@ export type TInvoicePdf = {
 };
 
 const show = (v: string) => toPrintable(v).text;
+/** "2027-01-20" as "Jan 20, 2027". */
+const day = (v: string) => new Date(`${v}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' });
+const same = (a: string | null, b: string | null) => a?.trim().toLowerCase() === b?.trim().toLowerCase();
 
 function wrap(text: string, font: PDFFont, size: number, width: number): string[] {
   const out: string[] = [];
@@ -104,9 +107,9 @@ export async function invoicePdf(inv: TInvoicePdf): Promise<Buffer> {
     return y;
   };
   const a = party('From', MARGIN, [inv.business, inv.address, inv.taxId && `Tax ID: ${inv.taxId}`]);
-  const b = party('To', MARGIN + half + 20, [inv.client.name, inv.client.company, inv.client.email]);
+  const b = party('To', MARGIN + half + 20, [inv.client.name, same(inv.client.company, inv.client.name) ? null : inv.client.company, inv.client.email]);
   y = Math.min(a, b) - 26;
-  left([inv.sentAt && `Date: ${inv.sentAt}`, inv.dueDate && `Due: ${inv.dueDate}`].filter(Boolean).join('     '), MARGIN);
+  left([inv.sentAt && `Date: ${day(inv.sentAt)}`, inv.dueDate && `Due: ${day(inv.dueDate)}`].filter(Boolean).join('     '), MARGIN);
   y -= 26;
 
   const col = { qty: 390, price: 475, amount: RIGHT };

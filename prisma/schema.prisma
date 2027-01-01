@@ -2030,6 +2030,8 @@ model StudioPayment {
   feeCents          Int                   @default(0)
   netCents          Int                   @default(0)
   refundedCents     Int                   @default(0)
+  /// Each refund with its date: [{ at, amountCents }]. refundedCents is the total that counts.
+  refundLog         Json                  @default("[]")
   manualNote        String?               @db.VarChar(200)
   /// Stripe account the money went to, kept so refunds still work if the creator changes it.
   stripeAccountId   String?

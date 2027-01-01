@@ -368,7 +368,11 @@ describe('refunds, void and the ended plan', () => {
     const both = await Promise.all([refund(4_000), refund(4_000)]);
     expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(s.refundedCents).toBe(8_000);
-    expect((await refund(2_000)).body.data.payments[0].status).toBe('REFUNDED');
+    const last = (await refund(2_000)).body.data;
+    expect(last.payments[0].status).toBe('REFUNDED');
+    expect(last.trail.filter((t: { kind: string }) => t.kind === 'REFUND').map((t: { amountCents: number }) => t.amountCents)).toEqual([4_000, 4_000, 2_000]);
+    // The client sees it too.
+    expect((await view((await row(i.id)).publicToken as string)).body.data).toMatchObject({ status: 'PAID', refundedCents: 10_000 });
     expect((await refund(1)).status).toBe(409);
     // Plan ended: sending stops, the client can still pay.
     expect((await call(m, 'post', `/invoices/${j.id}/remind`)).status).toBe(403);
@@ -399,12 +403,25 @@ describe('refunds, void and the ended plan', () => {
     expect((await call(maker, 'post', `/invoices/${i.id}/void`)).body.data).toMatchObject({ status: 'VOID', balanceCents: 0 });
     expect(studio.byUrl(url).open).toBe(false);
     expect((await pay(i)).body.code).toBe('STUDIO_INVOICE_CLOSED');
+    expect((await call(maker, 'post', `/invoices/${i.id}/mark-paid`, { amountCents: 100 })).body.message).toContain('voided');
     const j = await sent(maker, 10_000);
     await call(maker, 'post', `/invoices/${j.id}/mark-paid`, { amountCents: 100 });
     expect((await call(maker, 'post', `/invoices/${j.id}/void`)).body.code).toBe('STUDIO_INVOICE_PAID');
     const manual = (await row(j.id)).payments[0];
     expect((await call(maker, 'post', `/invoices/${j.id}/refund`, { paymentId: manual.id, amountCents: 100 })).body.code).toBe('STUDIO_REFUND_CARD_ONLY');
     expect((await call(maker, 'post', `/invoices/${j.id}/mark-paid`, { amountCents: 9_901 })).body.code).toBe('STUDIO_AMOUNT_TOO_HIGH');
+  });
+});
+
+describe('letters the PDF cannot show', () => {
+  it('stop the sending with a clear message, and no number is used up', async () => {
+    const m = await newMaker('rosa');
+    const d = (await call(m, 'post', '/invoices', { clientId: m.clientId, lines: [{ description: 'Reel 🎥', qty: 1, unitPriceCents: 9_000 }] })).body.data;
+    const r = await call(m, 'post', `/invoices/${d.id}/send`);
+    expect([r.status, r.body.code]).toEqual([400, 'STUDIO_INVOICE_TEXT']);
+    expect(r.body.message).toContain('🎥');
+    await call(m, 'patch', `/invoices/${d.id}`, { lines: lines(9_000) });
+    expect((await call(m, 'post', `/invoices/${d.id}/send`)).body.data.number).toMatch(/0*1$/);
   });
 });
 

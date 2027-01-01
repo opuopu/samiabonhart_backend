@@ -13,7 +13,7 @@ import type { StudioCheckoutState } from '../Payment/studioCheckout.provider';
 import { isMakoraClient, linkState, lockCreator } from './studio.rules';
 import { announceRequest, mailRequest } from './studioBooking.notice';
 import { busyTimes } from './studioBooking.times';
-import { cardFeeNow, MIN_CARD_CENTS, usd } from './studioInvoice.money';
+import { cardFeeNow, MIN_CARD_CENTS, nextRefundLog, usd } from './studioInvoice.money';
 
 // Card payments for Studio invoices and booking deposits (ADR-0026).
 // A webhook is only a signal: every change is read from Stripe while the invoice is locked, so events that
@@ -190,6 +190,7 @@ async function applyState(tx: Tx, p: StudioPayment, s: StudioCheckoutState, news
     where: { id: p.id },
     data: {
       status, refundedCents, paymentIntentId: s.paymentIntentId,
+      ...(refundedCents !== p.refundedCents ? { refundLog: nextRefundLog(p.refundLog, p.refundedCents, refundedCents) } : {}),
       ...(first ? { paidAt: s.paidAt ?? new Date(), manualNote: extra ? OVERPAID_NOTE : null } : {}),
     },
   });
@@ -332,6 +333,7 @@ export async function addManualPayment(tx: Tx, invoiceId: string, amountCents: n
   await closeCheckouts(tx, { invoiceId }, news);
   const inv = await tx.studioInvoice.findUniqueOrThrow({ where: { id: invoiceId } });
   if (inv.status === 'PAID') return conflict('This invoice is already paid.', 'STUDIO_ALREADY_PAID');
+  if (inv.status === 'VOID') return conflict('This invoice was voided, so it cannot be marked as paid.', 'STUDIO_INVOICE_NOT_OPEN');
   if (inv.status !== 'SENT' && inv.status !== 'PARTIAL') return conflict('Send the invoice first.', 'STUDIO_INVOICE_NOT_OPEN');
   const left = inv.totalCents - inv.paidCents;
   if (amountCents > left) return conflict(`Only ${usd(left)} is still due.`, 'STUDIO_AMOUNT_TOO_HIGH');

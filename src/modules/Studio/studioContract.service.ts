@@ -118,6 +118,22 @@ async function create(creatorId: string, input: TContractCreate) {
   return view(await own(creatorId, row.id));
 }
 
+/** A new draft with the same content, for one that expired, was declined or is needed again. */
+async function duplicate(creatorId: string, id: string) {
+  const c = await own(creatorId, id);
+  await checkClient(creatorId, c.clientId);
+  const fileId = fileIdOf(c);
+  // The uploaded PDF may be deleted by now: then the draft asks for a new one.
+  const gone = fileId && !(await prisma.studioFile.findFirst({ where: { id: fileId, creatorId, status: 'READY', deletedAt: null } }));
+  const row = await prisma.studioContract.create({
+    data: {
+      creatorId, clientId: c.clientId, projectId: c.projectId, title: c.title, templateKey: c.templateKey,
+      fields: gone ? {} : (c.fields as Prisma.InputJsonValue),
+    },
+  });
+  return view(await own(creatorId, row.id));
+}
+
 async function update(creatorId: string, id: string, input: TContractUpdate) {
   const c = await own(creatorId, id);
   if (c.status !== 'DRAFT') throw notDraft();
@@ -251,6 +267,6 @@ async function pdf(creatorId: string, id: string) {
 }
 
 export const StudioContractService = {
-  list, create, update, remove, send, resend, pdf, void: voidContract,
+  list, create, duplicate, update, remove, send, resend, pdf, void: voidContract,
   get: async (creatorId: string, id: string) => view(await own(creatorId, id)),
 };

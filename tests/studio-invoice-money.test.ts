@@ -11,7 +11,7 @@ vi.mock('resend', () => ({
 
 import { reminderDue } from '../src/jobs/studioInvoiceJobs';
 import { sendInvoiceMail } from '../src/modules/Studio/studioInvoice.email';
-import { assertPayable, cardFee, depositOf, invoiceTotals, share } from '../src/modules/Studio/studioInvoice.money';
+import { assertPayable, cardFee, depositOf, invoiceTotals, nextRefundLog, share } from '../src/modules/Studio/studioInvoice.money';
 import { invoicePdf } from '../src/modules/Studio/studioInvoice.pdf';
 import { csvCell, periodDays } from '../src/modules/Studio/studioEarnings.service';
 
@@ -52,6 +52,17 @@ describe('Studio totals', () => {
     expect(cardFee(10_000, { cardRate: 0.029, cardFixedCents: 30, makoraRate: 0 })).toEqual({ feeCents: 320, netCents: 9_680 });
     expect(cardFee(10_000, { cardRate: 0.029, cardFixedCents: 30, makoraRate: 0.01 })).toEqual({ feeCents: 420, netCents: 9_580 });
     expect(cardFee(50, { cardRate: 1, cardFixedCents: 30, makoraRate: 0 })).toEqual({ feeCents: 49, netCents: 1 });
+  });
+});
+
+describe('refund log', () => {
+  it('keeps each refund apart, and takes back one that failed', () => {
+    const at = (d: string) => new Date(`2027-01-0${d}T10:00:00Z`);
+    const one = nextRefundLog([], 0, 5_000, at('1'));
+    const two = nextRefundLog(one, 5_000, 6_000, at('2'));
+    expect(two).toEqual([{ at: at('1').toISOString(), amountCents: 5_000 }, { at: at('2').toISOString(), amountCents: 1_000 }]);
+    expect(nextRefundLog(two, 6_000, 4_500)).toEqual([{ at: at('1').toISOString(), amountCents: 4_500 }]);
+    expect(nextRefundLog(two, 6_000, 0)).toEqual([]);
   });
 });
 
@@ -104,7 +115,7 @@ describe('Studio invoice email and PDF', () => {
 
   it('makes a PDF with many lines and characters the font does not have', async () => {
     const pdf = await invoicePdf({
-      number: 'A-0001', business: 'Łódź স্টুডিও', address: '1 Main St\nDC', taxId: '12-3456789', logo: Buffer.from('not an image'), client: { name: 'Ann 🎥', company: null, email: null },
+      number: 'A-0001', business: 'Łódź স্টুডিও', address: '1 Main St\nDC', taxId: '12-3456789', logo: Buffer.from('not an image'), client: { name: 'Salon Verde', company: 'salon verde', email: null },
       sentAt: '2027-03-01', dueDate: '2027-03-10', lines: Array.from({ length: 100 }, () => ({ description: 'word '.repeat(50), qty: 2, unitPriceCents: 1_000 })),
       subtotalCents: 200_000, discountCents: 100, taxBp: 825, taxCents: 1, totalCents: 1, depositCents: 1, paidCents: 1, balanceCents: 1, refundedCents: 1, notes: 'n\n'.repeat(80), isVoid: false,
     });
@@ -117,6 +128,9 @@ describe('Studio invoice email and PDF', () => {
         return [];
       }
     }).join('');
-    expect(pages).toContain(Buffer.from('Tax ID: 12-3456789').toString('hex').toUpperCase());
+    const has = (t: string) => pages.includes(Buffer.from(t).toString('hex').toUpperCase());
+    expect(has('Tax ID: 12-3456789')).toBe(true);
+    expect(has('Date: Mar 1, 2027     Due: Mar 10, 2027')).toBe(true);
+    expect([has('Salon Verde'), has('salon verde')]).toEqual([true, false]);
   });
 });

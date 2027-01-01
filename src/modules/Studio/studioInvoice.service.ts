@@ -14,7 +14,8 @@ import { STUDIO_FILE_URL_SECONDS } from './studio.fileTypes';
 import { putStudioObject, studioKeyPrefix } from './studio.storage';
 import { DAY_MS, fromDateOnly, localDay, toDateOnly } from './studio.time';
 import { sendInvoiceMail } from './studioInvoice.email';
-import { assertPayable, depositOf, invoiceTotals } from './studioInvoice.money';
+import { assertPayable, depositOf, invoiceTotals, TRefundEntry } from './studioInvoice.money';
+import { toPrintable } from './studioContract.pdf';
 import { invoicePdf } from './studioInvoice.pdf';
 import type { TInvoiceCreate, TInvoiceInput, TInvoiceList } from './studioInvoice.validation';
 import { addManualPayment, closeCheckouts, COUNTED, isOverpaid, LANDED, refundStudioPayment, withTarget } from './studioPayment.service';
@@ -92,7 +93,11 @@ function trailOf(inv: TInvoice) {
   for (const r of inv.reminders) trail.push({ kind: 'REMINDED', at: r.sentAt });
   for (const p of inv.payments.filter((x) => x.paidAt)) {
     trail.push({ kind: 'PAYMENT', at: p.paidAt as Date, amountCents: p.amountCents });
-    if (p.refundedCents > 0) trail.push({ kind: 'REFUND', at: p.updatedAt, amountCents: p.refundedCents });
+    const refunds = (Array.isArray(p.refundLog) ? p.refundLog : []) as TRefundEntry[];
+    for (const r of refunds) trail.push({ kind: 'REFUND', at: new Date(r.at), amountCents: r.amountCents });
+    // Refunds from before the log was kept.
+    const older = p.refundedCents - refunds.reduce((n, r) => n + r.amountCents, 0);
+    if (older > 0) trail.push({ kind: 'REFUND', at: p.updatedAt, amountCents: older });
     if (p.status === 'DISPUTED') trail.push({ kind: 'DISPUTE', at: p.updatedAt, amountCents: p.amountCents });
   }
   if (inv.voidedAt) trail.push({ kind: 'VOID', at: inv.voidedAt });
@@ -278,6 +283,10 @@ export async function sendInvoice(creatorId: string, id: string) {
     const depositCents = inv.depositPct ? depositOf(totals.totalCents, savedDeposit(inv)) : inv.depositCents;
     assertPayable(totals.totalCents, depositCents);
     const p = partiesOf(inv);
+    const { unsupported } = toPrintable([inv.creator.studio?.invoicePrefix, p.businessName, p.address, p.clientName, p.clientCompany, inv.notes, ...inv.lines.map((l) => l.description)].join('\n'));
+    if (unsupported.length) {
+      return codedError(httpStatus.BAD_REQUEST, `Please remove these characters, they cannot be shown in the PDF: ${unsupported.slice(0, 10).join(' ')}`, 'STUDIO_INVOICE_TEXT');
+    }
     await tx.studioInvoice.update({
       where: { id },
       data: {

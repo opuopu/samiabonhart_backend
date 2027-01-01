@@ -24,6 +24,7 @@ router.patch('/contracts/:id', canWrite, validateRequest(V.update), answer('Cont
 router.delete('/contracts/:id', canWrite, answer('Contract deleted', (creatorId, req) => S.remove(creatorId, req.params.id)));
 router.post('/contracts/:id/send', canWrite, answer('Contract sent', (creatorId, req) => S.send(creatorId, req.params.id)));
 router.post('/contracts/:id/resend', canWrite, answer('Contract sent again', (creatorId, req) => S.resend(creatorId, req.params.id)));
+router.post('/contracts/:id/duplicate', canWrite, idempotency, answer('Contract copied', (creatorId, req) => S.duplicate(creatorId, req.params.id), httpStatus.CREATED));
 router.post('/contracts/:id/void', canWrite, answer('Contract cancelled', (creatorId, req) => S.void(creatorId, req.params.id)));
 router.get('/contracts/:id/pdf', canRead, answer('Contract PDF', (creatorId, req) => S.pdf(creatorId, req.params.id)));
 export const StudioContractRoutes = router;

@@ -70,3 +70,18 @@ export async function cardFeeNow(amountCents: number) {
 /** $1,234.50 */
 export const usd = (cents: number) =>
   `${cents < 0 ? '-' : ''}$${(Math.abs(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export type TRefundEntry = { at: string; amountCents: number };
+/** The refunds of a payment after Stripe's total went from `before` to `after`. A refund that failed later is taken out again. */
+export function nextRefundLog(saved: unknown, before: number, after: number, now = new Date()): TRefundEntry[] {
+  const log = (Array.isArray(saved) ? saved : []) as TRefundEntry[];
+  if (after > before) return [...log, { at: now.toISOString(), amountCents: after - before }];
+  let back = before - after;
+  const out: TRefundEntry[] = [];
+  for (const e of [...log].reverse()) {
+    const off = Math.min(back, e.amountCents);
+    back -= off;
+    if (e.amountCents > off) out.unshift({ ...e, amountCents: e.amountCents - off });
+  }
+  return out;
+}

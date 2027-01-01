@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 /* eslint-disable no-unused-vars */
+import { hideLinkToken } from '../lib/logUrl';
 import { ErrorRequestHandler } from 'express';
 import { ZodError } from 'zod';
 import { Prisma } from '../../generated/prisma/client';
@@ -71,7 +72,7 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
   else if (isProviderError(err)) {
     const e = err as { type?: string; code?: string; requestId?: string; statusCode?: number; message?: string };
     logger.error(
-      { providerType: e.type, providerCode: e.code, providerRequestId: e.requestId, providerStatus: e.statusCode, detail: e.message, path: req.originalUrl },
+      { providerType: e.type, providerCode: e.code, providerRequestId: e.requestId, providerStatus: e.statusCode, detail: e.message, path: hideLinkToken(req.originalUrl) },
       'payment provider error',
     );
     statusCode = 502;

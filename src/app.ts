@@ -10,6 +10,7 @@ import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import { logger } from './lib/logger';
+import { hideLinkToken } from './lib/logUrl';
 import * as Sentry from '@sentry/node';
 import { registerDisputeExecutor } from './modules/Booking/booking.dispute';
 
@@ -19,7 +20,13 @@ const app: Application = express();
 
 app.set('trust proxy', 1);
 app.use(helmet());
-app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url?.endsWith('/health') ?? false } }));
+app.use(
+  pinoHttp({
+    logger,
+    autoLogging: { ignore: (req) => req.url?.endsWith('/health') ?? false },
+    serializers: { req: (req) => ({ ...req, url: hideLinkToken(String(req.url ?? '')), params: undefined }) },
+  }),
+);
 
 //parsers
 // Keep the raw body on webhook routes so vendor signatures can be checked.

@@ -1,7 +1,7 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
-import { isPlus } from '../../lib/plus';
+import { isPlus, isStudio } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { onceForEvent } from '../../lib/webhookEvent';
@@ -10,6 +10,8 @@ import {
   RC_DEFAULT_ENTITLEMENT,
   RC_REFUND_REASONS,
   RC_STORE_MAP,
+  RC_STUDIO_ENTITLEMENT,
+  tierFromProduct,
   TSubPeriod,
   TSubStatus,
   TSubStore,
@@ -71,11 +73,14 @@ export function mapRevenueCatEvent(ev: TRcEvent, existing: TExisting, now = new 
         existing && ACTIVE_SUB_STATUSES.includes(existing.status as TSubStatus)
           ? (existing.status as TSubStatus)
           : activeStatus;
+      const to = ev.new_product_id ?? product;
+      // A move from Studio down to Plus starts at the next renewal, so Studio stays until then.
+      const later = !!existing && tierFromProduct(existing.product) === 'STUDIO' && tierFromProduct(to) === 'PLUS';
       return {
         status: keep,
         trial: keep === 'TRIAL',
         periodEnd: expiresAt ?? existing?.periodEnd ?? null,
-        product: ev.new_product_id ?? product,
+        product: later ? existing.product : to,
       };
     }
     case 'CANCELLATION':
@@ -145,6 +150,7 @@ const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
     ...next,
     ...trialMarks(existing, next),
     period: periodFromProduct(next.product),
+    tier: tierFromProduct(next.product),
     rcAppUserId: ev.app_user_id ?? null,
     lastEventId: ev.id,
   };
@@ -167,6 +173,8 @@ const getStatus = async (userId: string) => {
   });
   return {
     isPlus: await isPlus(userId),
+    isStudio: await isStudio(userId),
+    tier: sub?.tier ?? null,
     status: sub?.status ?? null,
     product: sub?.product ?? null,
     period: sub?.period ?? null,
@@ -182,7 +190,11 @@ const getStatus = async (userId: string) => {
 const sync = async (userId: string, now = new Date()) => {
   const subscriber = await RevenueCatClient.fetchSubscriber(userId);
   const entitlementId = process.env.REVENUECAT_ENTITLEMENT_ID || RC_DEFAULT_ENTITLEMENT;
-  const ent = subscriber.entitlements?.[entitlementId];
+  const live = (e?: { expires_date?: string | null }) => !!e && (!e.expires_date || new Date(e.expires_date) > now);
+  const studio = subscriber.entitlements?.[RC_STUDIO_ENTITLEMENT];
+  const plus = subscriber.entitlements?.[entitlementId];
+  // Studio includes Plus, so it wins unless it ended and Plus did not.
+  const ent = live(studio) || !live(plus) ? (studio ?? plus) : plus;
   const productId = ent?.product_identifier;
   const sub = productId ? subscriber.subscriptions?.[productId] : undefined;
   const store: TSubStore | undefined = sub?.store ? RC_STORE_MAP[sub.store] : undefined;
@@ -210,6 +222,7 @@ const sync = async (userId: string, now = new Date()) => {
   const data = {
     product: productId,
     period: periodFromProduct(productId),
+    tier: tierFromProduct(productId),
     status,
     trial: status === 'TRIAL',
     periodEnd,

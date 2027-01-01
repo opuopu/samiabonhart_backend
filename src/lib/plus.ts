@@ -18,3 +18,17 @@ export async function isPlus(userId: string, now: Date = new Date()): Promise<bo
   });
   return sub !== null;
 }
+
+/** True when the user has Makora Studio right now (ADR-0026). Studio also counts as Plus. */
+export async function isStudio(userId: string, now: Date = new Date()): Promise<boolean> {
+  const sub = await prisma.subscription.findFirst({
+    where: {
+      userId,
+      tier: 'STUDIO',
+      status: { in: [...ACTIVE_STATUSES] },
+      OR: [{ periodEnd: null }, { periodEnd: { gt: now } }],
+    },
+    select: { id: true },
+  });
+  return sub !== null;
+}

@@ -140,3 +140,14 @@ BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_NOTE = { value: 'Illustrative only, not gua
 // Added by creator referral codes (ADR-0021). Whole cents, 0 or more.
 BUSINESS_RULE_DEFAULTS.REFERRAL_DISCOUNT_CENTS = { value: 1000, note: 'Creator referral code: discount (cents) on the first booking with that creator, paid by Makora. 0 = off' };
 BUSINESS_RULE_DEFAULTS.REFERRAL_MIN_BOOKING_CENTS = { value: 4000, note: 'Creator referral code: lowest booking price (cents) that gets the discount' };
+
+// Added by Makora Studio (ADR-0026). Fee, storage and contract days still need the client's yes.
+BUSINESS_RULE_DEFAULTS.STUDIO_ENABLED = { value: false, note: 'Makora Studio is shown in the app and can be used. Off = hidden for everyone' };
+BUSINESS_RULE_DEFAULTS.STUDIO_TRIAL_DAYS = { value: 3, note: 'Free trial length for Makora Studio (the stores decide the real one)' };
+BUSINESS_RULE_DEFAULTS.STUDIO_INVOICE_FEE_RATE = { value: 0, note: 'Makora fee on Studio invoices and booking deposits (0 = none)' };
+BUSINESS_RULE_DEFAULTS.STUDIO_CARD_FEE_RATE = { value: 0.029, note: 'Card processing fee taken from a Studio payment: share of the amount' };
+BUSINESS_RULE_DEFAULTS.STUDIO_CARD_FEE_FIXED_CENTS = { value: 30, note: 'Card processing fee taken from a Studio payment: fixed part (cents)' };
+BUSINESS_RULE_DEFAULTS.STUDIO_STORAGE_GB = { value: 10, note: 'File storage for each Studio creator (GB)' };
+BUSINESS_RULE_DEFAULTS.STUDIO_CONTRACT_EXPIRY_DAYS = { value: 30, note: 'Days a client has to sign a contract' };
+BUSINESS_RULE_DEFAULTS.STUDIO_REQUEST_EXPIRY_HOURS = { value: 48, note: 'Hours a creator has to answer a request from the booking link' };
+BUSINESS_RULE_DEFAULTS.STUDIO_FILE_KEEP_DAYS = { value: 30, note: 'Days a deleted Studio file is kept before it is removed' };

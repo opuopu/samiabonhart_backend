@@ -1,7 +1,7 @@
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { ACTIVE_SUB_STATUSES } from '../Plus/plus.constant';
-import { lockCreator, StudioTx } from './studio.rules';
+import type { StudioTx } from './studio.rules';
 import { declineRequest } from './studioBooking.service';
 
 // What leaving Makora does to Studio. Everything stays readable, and what was sent can still be paid and signed.
@@ -18,9 +18,8 @@ export async function studioLeaveInfo(db: StudioTx | typeof prisma, creatorId: s
   return { active: !!plan, openInvoices: await db.studioInvoice.count({ where: { creatorId, status: { in: ['SENT', 'PARTIAL'] } } }) };
 }
 
-/** Part of leaving. A request that is being saved right now finishes first, then no new one can come in. */
+/** Part of leaving, which holds the 'times' lock: a request that was being saved has finished, and no new one can come in. */
 export async function closeBookingLink(tx: StudioTx, creatorId: string): Promise<void> {
-  await lockCreator(tx, creatorId, 'times');
   await tx.studioProfile.updateMany({ where: { creatorId }, data: { bookingLinkOn: false } });
 }
 

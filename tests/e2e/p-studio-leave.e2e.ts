@@ -1,9 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runCompPlusReminders } from '../../src/jobs/compPlusJobs';
-import { runStudioReminders } from '../../src/jobs/studioInvoiceJobs';
+import { runStudioOverdue, runStudioReminders } from '../../src/jobs/studioInvoiceJobs';
 import { runStudioEventReminders, runStudioPlanEnded } from '../../src/jobs/studioJobs';
 import { clearBusinessRuleCache } from '../../src/lib/businessRules';
 import { createAccessToken } from '../../src/modules/Auth/auth.utils';
+import { lockCreator } from '../../src/modules/Studio/studio.rules';
 import { getMetrics } from '../../src/modules/Metrics/metrics.service';
 import { api, bearer, fakeStripe, outbox, prisma, stripeWebhook, TUser, uniqueEmail, V1 } from './helpers';
 import { revenueCat } from './plus';
@@ -118,6 +119,46 @@ describe('leaving Makora', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     await done(studio.pay(r.body.data.checkoutUrl).sessionId);
     expect((await open(`/invoice/${invoice.token}`)).body.data.status).toBe('PAID');
+  });
+});
+
+describe('leaving while a chat offer is being accepted', () => {
+  it('both take the locks in the same order, so neither is stopped', async () => {
+    const m = await newMaker('tess');
+    let leaving: Promise<{ status: number }> | undefined;
+    // What accepting does: the creator's times, and a moment later the creator's row.
+    await prisma.$transaction(async (tx) => {
+      await lockCreator(tx, m.creatorId, 'times');
+      leaving = Promise.resolve(api().post(`${V1}/creator/me/leave`).set(bearer(m)));
+      await vi.waitFor(async () => {
+        const [{ n: waiting }] = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS "n" FROM pg_locks WHERE "locktype" = 'advisory' AND NOT "granted"`;
+        expect(waiting).toBe(1);
+      }, 5_000);
+      await tx.$queryRaw`SELECT 1 AS "ok" FROM "creator_profiles" WHERE "id" = ${m.creatorId} FOR UPDATE`;
+    }, { timeout: 15_000 });
+    expect((await leaving)?.status).toBe(200);
+    expect((await prisma.creatorProfile.findUniqueOrThrow({ where: { id: m.creatorId } })).status).toBe('LEFT');
+  });
+});
+
+describe('Studio switched off', () => {
+  it('event, overdue and plan-ended notices wait until it is on again', async () => {
+    const m = await newMaker('vera');
+    const i = await sentInvoice(m, { dueDate: '2026-01-05' });
+    await prisma.studioEvent.create({
+      data: { creatorId: m.creatorId, title: 'Call', startsAt: new Date(Date.now() + 10 * 60_000), endsAt: new Date(Date.now() + 40 * 60_000), reminderMin: 30 },
+    });
+    const gone = await newMaker('wim');
+    await prisma.subscription.updateMany({ where: { userId: gone.id }, data: { status: 'EXPIRED', periodEnd: new Date(Date.now() - 5 * DAY) } });
+    const run = async () => [await runStudioEventReminders(), await runStudioOverdue(), await runStudioPlanEnded()];
+    await rule('STUDIO_ENABLED', false);
+    try {
+      expect(await run()).toEqual([0, 0, 0]);
+    } finally {
+      await rule('STUDIO_ENABLED', true);
+    }
+    expect((await prisma.studioInvoice.findUniqueOrThrow({ where: { id: i.id } })).overdueToldAt).toBeNull();
+    expect((await run()).every((x) => x >= 1)).toBe(true);
   });
 });
 

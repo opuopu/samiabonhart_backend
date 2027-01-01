@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma';
 import { FINAL_STATUSES, LEDGER_STATUS } from '../Booking/booking.constant';
 import { ACTIVE_SUB_STATUSES } from '../Plus/plus.constant';
 import { closeBookingLink, endOpenRequests, studioLeaveInfo } from '../Studio/studio.leave';
+import { lockCreator } from '../Studio/studio.rules';
 import { CREATOR_LEAVE_BLOCKED, LEAVE_BLOCK_REASON, TLeaveBlockReason } from './creatorProfile.constant';
 
 // ADR-0015: a creator closes the creator profile. The client account stays; bookings,
@@ -113,6 +114,9 @@ export async function leaveMakora(userId: string, now = new Date()) {
   if (profile.status === 'LEFT') return { status: 'LEFT' as const, leftAt: profile.leftAt ?? now };
 
   const done = await prisma.$transaction(async (tx) => {
+    // The same order as accepting a chat offer: first the creator's times, then the creator's row. An offer that is
+    // being accepted now finishes first, and its booking then counts below.
+    await lockCreator(tx, profile.id, 'times');
     const check = await leaveCheckFor(tx, profile, now);
     if (check.blockReason) throw leaveBlockedError(check.blockReason);
     // Compare-and-set: only moves on from the status we read, so two taps cannot both run.

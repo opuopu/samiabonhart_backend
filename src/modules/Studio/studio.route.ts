@@ -3,6 +3,7 @@ import { StudioCalendarRoutes } from './studio.calendar.route';
 import { StudioClientRoutes } from './studio.clients.route';
 import { StudioFileRoutes } from './studio.files.route';
 import { StudioContractRoutes } from './studioContract.route';
+import { StudioInvoiceRoutes } from './studioInvoice.route';
 import { StudioProjectRoutes } from './studio.projects.route';
 import { StudioServiceRoutes } from './studio.services.route';
 import { StudioSettingsRoutes } from './studio.settings.route';
@@ -17,5 +18,6 @@ router.use(StudioCalendarRoutes); // calendar, events
 router.use(StudioServiceRoutes);
 router.use(StudioFileRoutes);
 router.use(StudioContractRoutes);
+router.use(StudioInvoiceRoutes); // invoices, earnings
 
 export const StudioRoutes = router;

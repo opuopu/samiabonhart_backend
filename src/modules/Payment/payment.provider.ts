@@ -1,5 +1,6 @@
 import Stripe from 'stripe';
 import { connectPageUrl } from './payment.return';
+import { StripeStudioCheckout, type StudioCheckoutProvider } from './studioCheckout.provider';
 
 /** PAY-01: payment provider abstraction. Stripe Connect Express, separate charges and transfers. */
 export interface ConnectAccountState {
@@ -73,6 +74,8 @@ export interface PaymentProvider {
   deleteCustomer(customerId: string): Promise<void>;
   /** Verify the Stripe-Signature header and parse the event. Throws on a bad signature. */
   constructEvent(rawBody: Buffer | string, signature: string): Stripe.Event;
+  /** Studio invoices and deposits: direct charges on a creator's own account (ADR-0026). */
+  studio?: StudioCheckoutProvider;
 }
 
 /** Bounds a capture to about 40 seconds, well under ACCEPT_CLAIM_STALE_MS, so a stale accept is never still capturing. */
@@ -100,6 +103,7 @@ export function canReceiveTransfers(a: { capabilities?: { transfers?: string } |
 
 export class StripeProvider implements PaymentProvider {
   private stripe: Stripe;
+  readonly studio: StudioCheckoutProvider;
 
   constructor(
     secretKey: string,
@@ -109,6 +113,7 @@ export class StripeProvider implements PaymentProvider {
     private refreshUrl: string,
   ) {
     this.stripe = new Stripe(secretKey);
+    this.studio = new StripeStudioCheckout(this.stripe);
   }
 
   async createPaymentIntent(input: {

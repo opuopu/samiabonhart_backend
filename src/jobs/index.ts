@@ -8,6 +8,7 @@ import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
 import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
+import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './studioInvoiceJobs';
 import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff } from '../modules/CreatorProfile/availableNow';
@@ -44,6 +45,9 @@ const JOBS: TJob[] = [
   { name: 'studio-contract-expiry', run: () => runStudioContractExpiry() },
   { name: 'studio-signed-copies', run: () => runStudioSignedCopies() },
   { name: 'studio-event-reminder', run: () => runStudioEventReminders() },
+  { name: 'studio-invoice-reminder', everyMs: 15 * 60 * 1000, run: () => runStudioReminders() },
+  { name: 'studio-invoice-overdue', everyMs: 15 * 60 * 1000, run: () => runStudioOverdue() },
+  { name: 'studio-payment-check', everyMs: 5 * 60 * 1000, run: () => runStudioPaymentCheck() },
   { name: 'studio-file-cleanup', everyMs: 60 * 60 * 1000, run: () => runStudioFileCleanup() },
   { name: 'studio-plan-ended', everyMs: 60 * 60 * 1000, run: () => runStudioPlanEnded() },
   { name: 'trusted-refresh', everyMs: DAY_MS, run: async () => (await runTrustedJob()).changed },

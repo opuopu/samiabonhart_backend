@@ -1,5 +1,7 @@
 import type Stripe from 'stripe';
+import type { TEmail } from '../../src/lib/email';
 import type { PaymentProvider } from '../../src/modules/Payment/payment.provider';
+import { FakeStudioCheckout } from './studioFake';
 
 // Stand-ins for external services. Nothing here talks to the network.
 
@@ -21,6 +23,7 @@ const next = (p: string) => `${p}_e2e_${++seq}`;
 
 /** In-memory Stripe. Refunds only work on captured money, like the real thing. */
 export class FakeStripe implements PaymentProvider {
+  studio = new FakeStudioCheckout();
   intents = new Map<string, TIntent>();
   refunds: { id: string; paymentIntentId: string; amountCents: number }[] = [];
   transfers: { id: string; destination: string; amountCents: number; transferGroup: string }[] = [];
@@ -31,6 +34,7 @@ export class FakeStripe implements PaymentProvider {
     this.refunds = [];
     this.transfers = [];
     this.keys.clear();
+    this.studio.reset();
   }
 
   private once<T>(key: string, fn: () => T): T {
@@ -162,7 +166,7 @@ export class FakeStripe implements PaymentProvider {
 
 export const fakeStripe = new FakeStripe();
 
-export const outbox: { to: string; subject: string; text: string }[] = [];
+export const outbox: TEmail[] = [];
 export const pushes: unknown[] = [];
 
 let inquirySeq = 0;

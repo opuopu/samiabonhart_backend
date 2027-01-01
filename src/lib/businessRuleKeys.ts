@@ -143,7 +143,6 @@ BUSINESS_RULE_DEFAULTS.REFERRAL_MIN_BOOKING_CENTS = { value: 4000, note: 'Creato
 
 // Added by Makora Studio (ADR-0026). Fee, storage and contract days still need the client's yes.
 BUSINESS_RULE_DEFAULTS.STUDIO_ENABLED = { value: false, note: 'Makora Studio is shown in the app and can be used. Off = hidden for everyone' };
-BUSINESS_RULE_DEFAULTS.STUDIO_TRIAL_DAYS = { value: 3, note: 'Free trial length for Makora Studio (the stores decide the real one)' };
 BUSINESS_RULE_DEFAULTS.STUDIO_INVOICE_FEE_RATE = { value: 0, note: 'Makora fee on Studio invoices and booking deposits (0 = none)' };
 BUSINESS_RULE_DEFAULTS.STUDIO_CARD_FEE_RATE = { value: 0.029, note: 'Card processing fee taken from a Studio payment: share of the amount' };
 BUSINESS_RULE_DEFAULTS.STUDIO_CARD_FEE_FIXED_CENTS = { value: 30, note: 'Card processing fee taken from a Studio payment: fixed part (cents)' };

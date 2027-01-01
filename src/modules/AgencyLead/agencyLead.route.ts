@@ -8,6 +8,7 @@ import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
 import sendResponse from '../../utils/sendResponse';
 import { requireAdminRole as A } from '../Admin/admin.audit';
+import { requireStudioOn } from '../Studio/studio.access';
 import { createLead, leadsCsv, listLeads, setLeadStatus } from './agencyLead.service';
 import { AgencyLeadValidation as V } from './agencyLead.validation';
 
@@ -20,9 +21,9 @@ const leadLimit = rateLimit({
   message: { success: false, message: 'Too many tries. Please wait and try again.', code: 'RATE_LIMITED' },
 });
 
-/** /agency. Works with and without login. */
+/** /agency. Works with and without login, while Studio is switched on. */
 const router = express.Router();
-router.post('/leads', leadLimit, optionalAuth, validateRequest(V.create), catchAsync(async (req, res) => {
+router.post('/leads', leadLimit, requireStudioOn, optionalAuth, validateRequest(V.create), catchAsync(async (req, res) => {
   await createLead(req.body, (req.user as { id: string } | undefined)?.id);
   respond(res, { received: true }, 'Thank you. We will answer you by email.', httpStatus.CREATED);
 }));

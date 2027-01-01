@@ -1,8 +1,8 @@
 import { logger } from '../lib/logger';
 import { isStudio } from '../lib/plus';
 import { prisma } from '../lib/prisma';
-import { ruleBool } from '../lib/ruleNumber';
 import { tell } from '../lib/tell';
+import { studioOn } from '../modules/Studio/studio.access';
 import { addDays, DAY_MS, fromDateOnly, localDay, toDateOnly } from '../modules/Studio/studio.time';
 import { usd } from '../modules/Studio/studioInvoice.money';
 import { balanceOf, overdueDays, remindOnce, waitingWhere } from '../modules/Studio/studioInvoice.service';
@@ -52,7 +52,7 @@ export function reminderDue(i: { dueDate: string; sentDay: string; days: number[
 
 /** Reminders to clients (reminderDays in the creator's time zone). They stop when the plan ends or money was refunded. */
 export async function runStudioReminders(now: Date = new Date()): Promise<number> {
-  if (!(await ruleBool('STUDIO_ENABLED'))) return 0;
+  if (!(await studioOn())) return 0;
   const active = new Map<string, boolean>();
   return eachInvoice(
     (after) => prisma.studioInvoice.findMany({
@@ -78,8 +78,9 @@ export async function runStudioReminders(now: Date = new Date()): Promise<number
   );
 }
 
-/** Tell the creator once that an invoice is overdue. */
+/** Tell the creator once that an invoice is overdue. Not while Studio is switched off. */
 export async function runStudioOverdue(now: Date = new Date()): Promise<number> {
+  if (!(await studioOn())) return 0;
   return eachInvoice(
     (after) => prisma.studioInvoice.findMany({
       where: { ...waitingWhere(), overdueToldAt: null, dueDate: { lt: now }, ...(after ? { id: { gt: after } } : {}) },
@@ -90,7 +91,7 @@ export async function runStudioOverdue(now: Date = new Date()): Promise<number> 
       if (!inv.dueDate || inv.dueDate >= fromDateOnly(today) || !overdueDays(inv, today)) return false;
       const claimed = await prisma.studioInvoice.updateMany({ where: { id: inv.id, overdueToldAt: null, status: { in: ['SENT', 'PARTIAL'] } }, data: { overdueToldAt: now } });
       if (!claimed.count) return false;
-      tell(inv.creator.userId, 'studio.invoice_overdue', { invoiceId: inv.id }, 'Invoice overdue', `${inv.client.name} still owes ${usd(balanceOf(inv))} on invoice ${inv.number}.`);
+      tell(inv.creator.userId, 'studio.invoice_overdue', { invoiceId: inv.id }, 'Invoice overdue', `Balance due from ${inv.client.name} on invoice ${inv.number}: ${usd(balanceOf(inv))}.`);
       return true;
     },
   );

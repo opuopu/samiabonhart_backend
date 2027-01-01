@@ -10,8 +10,20 @@ import catchAsync from '../../utils/catchAsync';
 export type TStudioCtx = { creatorId: string; userId: string; active: boolean; left: boolean };
 export const studioCtx = (res: Response) => res.locals.studio as TStudioCtx;
 
+export const studioOn = () => ruleBool('STUDIO_ENABLED');
+
+async function assertStudioOn(): Promise<void> {
+  if (!(await studioOn())) throw codedError(httpStatus.NOT_FOUND, 'Makora Studio is not open yet.', 'STUDIO_OFF');
+}
+
+/** For routes without login that belong to Studio. */
+export const requireStudioOn = catchAsync(async (_req: Request, _res: Response, next: NextFunction) => {
+  await assertStudioOn();
+  next();
+});
+
 async function load(userId: string): Promise<TStudioCtx> {
-  if (!(await ruleBool('STUDIO_ENABLED'))) throw codedError(httpStatus.NOT_FOUND, 'Makora Studio is not open yet.', 'STUDIO_OFF');
+  await assertStudioOn();
   const creator = await prisma.creatorProfile.findUnique({ where: { userId }, select: { id: true, status: true } });
   if (!creator) throw codedError(httpStatus.FORBIDDEN, 'Makora Studio is for creators.', 'STUDIO_REQUIRED');
   return { creatorId: creator.id, userId, active: creator.status !== 'LEFT' && (await isStudio(userId)), left: creator.status === 'LEFT' };

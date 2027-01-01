@@ -3,6 +3,7 @@ import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import { answer, anyUser, canRead, canWrite } from './studio.http';
+import { studioOn } from './studio.access';
 import { StudioSettingsService as S } from './studio.settings.service';
 import { studioSummary } from './studio.summary.service';
 import { StudioValidation as V } from './studio.validation';
@@ -17,3 +18,10 @@ router.get('/settings', ...canRead, answer('Studio settings', (creatorId) => S.g
 router.patch('/settings', ...canWrite, answer('Settings saved', (creatorId, req) => S.update(creatorId, V.settings.parse(req.body))));
 
 export const StudioSettingsRoutes = router;
+
+/** GET /public/studio/status, no login: the website shows its Studio parts only when this says so. */
+export const studioStatus = catchAsync(async (_req: Request, res: Response) => {
+  const enabled = await studioOn();
+  res.set('Cache-Control', 'public, max-age=60');
+  sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Studio status', data: { enabled } });
+});

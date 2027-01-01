@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
+import { clearBusinessRuleCache } from '../../src/lib/businessRules';
 import { admin, api, bearer, bookWithCard, client, HOUR, idem, prisma, readyCreator, TCreator, TUser, V1 } from './helpers';
 
 const DAY = 24 * HOUR;
@@ -30,7 +31,13 @@ const refused = (r: { status: number; body: { message: string } }, message = NOT
   expect(JSON.stringify(r.body)).not.toContain('Dentist');
 };
 
+const rule = async (value: boolean) => {
+  await prisma.businessRule.update({ where: { key: 'STUDIO_ENABLED' }, data: { value } });
+  clearBusinessRuleCache();
+};
+
 beforeAll(async () => {
+  await rule(true);
   const a = await admin();
   maker = await readyCreator('mona', { adminUser: a });
   other = await readyCreator('otto', { adminUser: a });
@@ -70,12 +77,29 @@ describe('a time taken in Studio is taken on Makora', () => {
       },
     });
     expect(await slots(maker)).toContain(time);
-    await prisma.businessRule.update({ where: { key: 'STUDIO_ENABLED' }, data: { value: true } });
-    (await import('../../src/lib/businessRules')).clearBusinessRuleCache();
     await prisma.subscription.create({ data: { userId: maker.id, tier: 'STUDIO', status: 'ACTIVE', product: 'studio_monthly', period: 'MONTHLY', store: 'APPLE' } });
     const r = await api().post(`${V1}/studio/requests/${req.id}/accept`).set(bearer(maker));
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(await slots(maker)).not.toContain(time);
+  });
+
+  it('Studio switched off: own events free the time, an accepted client booking keeps it', async () => {
+    const all = await slots(maker);
+    const own = all[all.length - 2];
+    await block(maker, own, 30);
+    const taken = await prisma.studioEvent.findFirstOrThrow({ where: { creatorId: maker.profileId, source: 'BOOKING_REQUEST' } });
+    expect(await slots(maker)).not.toContain(own);
+    await rule(false);
+    try {
+      const off = await slots(maker);
+      expect(off).toContain(own);
+      expect(off).not.toContain(taken.startsAt.toISOString());
+      const [gil, hal] = [await client('gil'), await client('hal')];
+      refused(await ask(gil, maker, taken.startsAt.toISOString()));
+      expect((await ask(hal, maker, own)).status).toBe(201);
+    } finally {
+      await rule(true);
+    }
   });
 
   it('a new time over an event is refused, also when the event came after the proposal', async () => {

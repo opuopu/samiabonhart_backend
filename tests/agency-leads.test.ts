@@ -13,6 +13,7 @@ vi.mock('../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.
 vi.mock('../src/lib/email', () => ({ sendEmail: h.sendEmail }));
 
 import app from '../src/app';
+import { clearBusinessRuleCache } from '../src/lib/businessRules';
 import { assertStudioRule } from '../src/modules/Admin/admin.studioRules';
 
 const LEAD = { name: 'Dana Cole', agencyName: 'North Talent', workEmail: 'Dana@north.test', creatorsRange: '11-50', source: 'WEBSITE' };
@@ -26,6 +27,11 @@ const admin = (role: string, method: 'get' | 'patch' | 'put', path: string, body
   return method === 'get' ? r : r.send(body);
 };
 const leads = () => h.db.agencyLead.rows;
+const studio = async (value: boolean) => {
+  await h.db.businessRule.deleteMany({ where: { key: 'STUDIO_ENABLED' } });
+  await h.db.businessRule.create({ data: { key: 'STUDIO_ENABLED', value } });
+  clearBusinessRuleCache();
+};
 
 beforeEach(async () => {
   ip++;
@@ -41,6 +47,27 @@ beforeEach(async () => {
     await db.adminUser.create({ data: { id: `a-${role}`, email: `${role}@x.test`, role, removedAt: null, totpEnabledAt: new Date(1000) } });
   }
   await db.user.create({ data: { id: 'u1', email: 'u1@x.test', role: 'CREATOR', deletedAt: null, suspendedAt: null } });
+  await studio(true);
+});
+
+describe('Studio switched on or off', () => {
+  it('anybody can ask, and only hears yes or no', async () => {
+    for (const on of [true, false]) {
+      await studio(on);
+      const r = await request(app).get('/api/v1/public/studio/status');
+      expect([r.status, r.body.data, r.headers['cache-control']]).toEqual([200, { enabled: on }, 'public, max-age=60']);
+    }
+  });
+
+  it('off: no lead is taken, also from a robot', async () => {
+    await studio(false);
+    for (const body of [LEAD, { ...LEAD, website: 'http://spam.test' }]) {
+      const r = await post(body);
+      expect([r.status, r.body.code]).toEqual([404, 'STUDIO_OFF']);
+    }
+    expect(leads()).toHaveLength(0);
+    expect(h.sendEmail).not.toHaveBeenCalled();
+  });
 });
 
 describe('sending a lead', () => {
@@ -118,7 +145,7 @@ describe('admin', () => {
 describe('Studio rules', () => {
   it('refuses values outside the limits', async () => {
     const edges: [string, number, number, number][] = [
-      ['TRIAL_DAYS', 0, 30, 31], ['INVOICE_FEE_RATE', 0, 0.3, 0.31], ['CARD_FEE_RATE', 0, 0.1, 0.11], ['CARD_FEE_FIXED_CENTS', 0, 500, 501],
+      ['INVOICE_FEE_RATE', 0, 0.3, 0.31], ['CARD_FEE_RATE', 0, 0.1, 0.11], ['CARD_FEE_FIXED_CENTS', 0, 500, 501],
       ['STORAGE_GB', 1, 1000, 0], ['CONTRACT_EXPIRY_DAYS', 1, 365, 0], ['REQUEST_EXPIRY_HOURS', 1, 336, 337], ['FILE_KEEP_DAYS', 1, 365, 1.5],
     ];
     for (const [key, min, max, wrong] of edges) {
@@ -126,6 +153,7 @@ describe('Studio rules', () => {
       for (const no of [wrong, '5', null, NaN]) expect(() => assertStudioRule(`STUDIO_${key}`, no), key).toThrow();
     }
     expect(() => assertStudioRule('STUDIO_ENABLED', 'true')).toThrow();
+    expect(() => assertStudioRule('STUDIO_TRIAL_DAYS', 3)).toThrow(/Unknown/);
     expect((await admin('ADMIN', 'put', '/business-rules/STUDIO_STORAGE_GB', { value: 0 })).status).toBe(400);
   });
 });

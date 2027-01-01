@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma';
 import { ruleNumber } from '../lib/ruleNumber';
 import { onceForEvent } from '../lib/webhookEvent';
 import { removeObjects } from '../modules/Studio/studio.files.storage';
+import { studioOn } from '../modules/Studio/studio.access';
 import { studioSettings } from '../modules/Studio/studio.rules';
 import { localTimeText } from '../modules/Studio/studio.time';
 
@@ -16,8 +17,9 @@ const UPLOAD_KEEP_MS = DAY;
 /** The store renews a little late sometimes. A plan that only ran past its date waits this long for news. */
 const RENEWAL_WAIT_MS = DAY;
 
-/** Reminders for the creator's own calendar events. Claimed first, so each is sent once. */
+/** Reminders for the creator's own calendar events. Claimed first, so each is sent once. None while Studio is switched off. */
 export async function runStudioEventReminders(now = new Date()): Promise<number> {
+  if (!(await studioOn())) return 0;
   const at = now.toISOString();
   const due = await prisma.$queryRaw<{ id: string }[]>`
     SELECT "id" FROM "studio_events"
@@ -72,9 +74,10 @@ const MARK = 'studio_plan_ended:';
 
 /**
  * Tells a creator once that their Studio plan ended, also when they moved down to Plus. The mark is taken
- * away when they have Studio again, so the next end is told too.
+ * away when they have Studio again, so the next end is told too. Nothing is told while Studio is switched off.
  */
 export async function runStudioPlanEnded(now = new Date()): Promise<number> {
+  if (!(await studioOn())) return 0;
   const since = new Date(now.getTime() - RENEWAL_WAIT_MS).toISOString();
   await prisma.$executeRaw`
     DELETE FROM "webhook_events" w WHERE w."provider" = 'job' AND w."id" LIKE ${`${MARK}%`} AND EXISTS (

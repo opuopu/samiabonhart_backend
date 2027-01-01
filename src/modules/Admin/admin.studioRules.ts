@@ -4,7 +4,6 @@ import AppError from '../../errors/AppError';
 // Same limits as the admin Business rules page (rulesMeta.ts), for the Makora Studio rules (ADR-0026).
 type Limit = { label: string; min: number; max: number; whole: boolean };
 const LIMITS: Record<string, Limit> = {
-  STUDIO_TRIAL_DAYS: { label: 'Trial days', min: 0, max: 30, whole: true },
   STUDIO_INVOICE_FEE_RATE: { label: 'Makora fee', min: 0, max: 0.3, whole: false },
   STUDIO_CARD_FEE_RATE: { label: 'Card fee', min: 0, max: 0.1, whole: false },
   STUDIO_CARD_FEE_FIXED_CENTS: { label: 'Fixed card fee in cents', min: 0, max: 500, whole: true },

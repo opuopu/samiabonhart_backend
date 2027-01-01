@@ -4,7 +4,7 @@ import { clearBusinessRuleCache } from '../../src/lib/businessRules';
 import { createAccessToken } from '../../src/modules/Auth/auth.utils';
 import { earningsCsv, studioEarnings } from '../../src/modules/Studio/studioEarnings.service';
 import { startStudioCheckout } from '../../src/modules/Studio/studioPayment.service';
-import { api, bearer, fakeStripe, outbox, prisma, stripeWebhook, TUser, uniqueEmail, V1 } from './helpers';
+import { admin, api, bearer, fakeStripe, outbox, prisma, stripeWebhook, TUser, uniqueEmail, V1 } from './helpers';
 
 type TMaker = TUser & { creatorId: string; account: string; clientId: string; clientEmail: string };
 const DAY = 86_400_000;
@@ -242,6 +242,43 @@ describe('card payments', () => {
     expect(studio.byUrl(url).refundedCents).toBe(10_000);
   });
 
+  it('without any fee there is no fee to give back', async () => {
+    const keys = ['STUDIO_CARD_FEE_RATE', 'STUDIO_CARD_FEE_FIXED_CENTS'];
+    const saved = await prisma.businessRule.findMany({ where: { key: { in: keys } } });
+    await prisma.businessRule.updateMany({ where: { key: { in: keys } }, data: { value: 0 } });
+    clearBusinessRuleCache();
+    try {
+      const i = await sent(maker, 10_000);
+      const url = (await pay(i)).body.data.checkoutUrl;
+      await call(maker, 'post', `/invoices/${i.id}/mark-paid`, { amountCents: 10_000 });
+      await done(studio.pay(url, true).sessionId, maker.account);
+      expect(studio.byUrl(url)).toMatchObject({ feeCents: 0, refundedCents: 10_000, feeReturned: false });
+    } finally {
+      for (const r of saved) await prisma.businessRule.update({ where: { key: r.key }, data: { value: r.value as never } });
+      clearBusinessRuleCache();
+    }
+  });
+
+  it('the admin total leaves out a payment that was sent back by itself', async () => {
+    const boss = await admin();
+    const total = async () => {
+      const r = await api().get(`${V1}/admin/studio/overview`).set(bearer(boss));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return [r.body.data.cardPaidCents, r.body.data.cardRefundedCents];
+    };
+    const [paid, refunded] = await total();
+    const i = await sent(maker, 10_000);
+    const url = (await pay(i)).body.data.checkoutUrl;
+    await call(maker, 'post', `/invoices/${i.id}/mark-paid`, { amountCents: 10_000 });
+    await done(studio.pay(url, true).sessionId, maker.account);
+    expect(studio.byUrl(url).refundedCents).toBe(10_000);
+    expect(await total()).toEqual([paid, refunded]);
+    const j = await sent(maker, 7_000);
+    await payNow(maker, j);
+    await call(maker, 'post', `/invoices/${j.id}/refund`, { paymentId: (await row(j.id)).payments[0].id, amountCents: 2_000 });
+    expect(await total()).toEqual([paid + 7_000, refunded + 2_000]);
+  });
+
   it('a lost webhook is caught by the job and by the page', async () => {
     const a = await sent(maker, 10_000);
     studio.pay((await pay(a)).body.data.checkoutUrl);
@@ -403,7 +440,7 @@ describe('refunds, void and the ended plan', () => {
     expect((await call(maker, 'post', `/invoices/${i.id}/void`)).body.data).toMatchObject({ status: 'VOID', balanceCents: 0 });
     expect(studio.byUrl(url).open).toBe(false);
     expect((await pay(i)).body.code).toBe('STUDIO_INVOICE_CLOSED');
-    expect((await call(maker, 'post', `/invoices/${i.id}/mark-paid`, { amountCents: 100 })).body.message).toContain('voided');
+    expect((await call(maker, 'post', `/invoices/${i.id}/mark-paid`, { amountCents: 100 })).body.message).toContain('cancelled');
     const j = await sent(maker, 10_000);
     await call(maker, 'post', `/invoices/${j.id}/mark-paid`, { amountCents: 100 });
     expect((await call(maker, 'post', `/invoices/${j.id}/void`)).body.code).toBe('STUDIO_INVOICE_PAID');
@@ -442,6 +479,55 @@ describe('money that went back in full', () => {
       const v = await call(m, 'post', `/invoices/${i.id}/void`);
       expect(v.body.data, JSON.stringify(v.body)).toMatchObject({ status: 'VOID', balanceCents: 0, refundedCents: p.amountCents });
     }
+  });
+});
+
+describe('a part paid invoice whose payments all went back', () => {
+  it('asks nobody for money any more, and a late payment goes straight back', async () => {
+    const m = await newMaker('lara');
+    const i = await sent(m, 10_000, { deposit: { type: 'AMOUNT', value: 4_000 }, dueDate: '2026-01-05' });
+    await payNow(m, i, 'DEPOSIT');
+    const open = (await pay(i, 'BALANCE')).body.data.checkoutUrl;
+    const p = (await row(i.id)).payments[0];
+    const act = (name: string, body?: object) => call(m, 'post', `/invoices/${i.id}/${name}`, body);
+    // A part went back: the rest is still due.
+    expect((await act('refund', { paymentId: p.id, amountCents: 1_000 })).body.data).toMatchObject({ status: 'PARTIAL', balanceCents: 6_000, overdue: true });
+    expect((await act('refund', { paymentId: p.id, amountCents: 3_000 })).body.data).toMatchObject({ status: 'PARTIAL', balanceCents: 0, overdue: false, refundedCents: 4_000 });
+
+    expect((await view(i.token)).body.data).toMatchObject({ status: 'PARTIAL', balanceCents: 0, overdue: false });
+    expect((await call(m, 'get', '/invoices')).body.data[0]).toMatchObject({ id: i.id, balanceCents: 0, overdue: false });
+    expect((await call(m, 'get', '/invoices?filter=overdue')).body.data).toEqual([]);
+    outbox.length = 0;
+    for (const name of ['remind', 'resend']) expect((await act(name)).body.code, name).toBe('STUDIO_INVOICE_NOT_OPEN');
+    expect((await act('mark-paid', { amountCents: 100 })).body.code).toBe('STUDIO_INVOICE_NOT_OPEN');
+    for (const part of ['BALANCE', 'FULL', 'DEPOSIT']) expect((await pay(i, part)).status, part).toBe(409);
+    await runStudioReminders();
+    await runStudioOverdue();
+    await settle();
+    expect(outbox.filter((x) => x.to === m.clientEmail)).toEqual([]);
+    expect(await notices(m.id, 'studio.invoice_overdue', i.id)).toBe(0);
+
+    // The page at Stripe was already open when the money went back.
+    await done(studio.pay(open, true).sessionId, m.account);
+    expect(studio.byUrl(open).refundedCents).toBe(6_000);
+    expect(await row(i.id)).toMatchObject({ status: 'PARTIAL', paidCents: 4_000, refundedCents: 4_000 });
+    expect((await act('duplicate')).status).toBe(201);
+    expect((await act('void')).body.data.status).toBe('VOID');
+  });
+});
+
+describe('the logo', () => {
+  it('must be a JPG or PNG that fits in the PDF', async () => {
+    const file = (mime: string, sizeBytes: number) => prisma.studioFile.create({ data: { creatorId: maker.creatorId, name: 'logo', mime, sizeBytes, status: 'READY', storageKey: `studio/${crypto.randomUUID()}` } });
+    const use = async (mime: string, size = 1_000) => call(maker, 'patch', '/settings', { logoFileId: (await file(mime, size)).id });
+    const webp = await use('image/webp');
+    expect([webp.status, webp.body.code, webp.body.message]).toEqual([400, 'STUDIO_FILE_TYPE', 'The logo must be a JPG or PNG image.']);
+    expect((await use('image/png', 5 * 1024 * 1024 + 1)).body.code).toBe('STUDIO_FILE_SIZE');
+    expect((await prisma.studioProfile.findUnique({ where: { creatorId: maker.creatorId } }))?.logoFileId ?? null).toBeNull();
+    const good = (await file('image/png', 1_000)).id;
+    await call(maker, 'patch', '/settings', { logoFileId: good });
+    expect((await prisma.studioProfile.findUniqueOrThrow({ where: { creatorId: maker.creatorId } })).logoFileId).toBe(good);
+    await call(maker, 'patch', '/settings', { logoFileId: null });
   });
 });
 

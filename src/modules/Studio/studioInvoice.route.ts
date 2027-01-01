@@ -39,7 +39,7 @@ router.delete('/invoices/:id', ...canWrite, answer('Invoice deleted', (creatorId
 router.post('/invoices/:id/send', ...canWrite, mailLimit, answer('Invoice sent', (creatorId, req) => S.sendInvoice(creatorId, req.params.id)));
 router.post('/invoices/:id/resend', ...canWrite, mailLimit, answer('Invoice sent again', (creatorId, req) => S.resendInvoice(creatorId, req.params.id)));
 router.post('/invoices/:id/remind', ...canWrite, mailLimit, answer('Reminder sent', (creatorId, req) => S.remindInvoice(creatorId, req.params.id)));
-router.post('/invoices/:id/void', ...canWrite, answer('Invoice voided', (creatorId, req) => S.voidInvoice(creatorId, req.params.id)));
+router.post('/invoices/:id/void', ...canWrite, answer('Invoice cancelled', (creatorId, req) => S.voidInvoice(creatorId, req.params.id)));
 router.post('/invoices/:id/duplicate', ...canWrite, idempotency, answer('Invoice copied', (creatorId, req) => S.duplicateInvoice(creatorId, req.params.id), httpStatus.CREATED));
 router.post('/invoices/:id/mark-paid', ...canWrite, idempotency, answer('Payment saved', (creatorId, req) => S.markPaid(creatorId, req.params.id, V.markPaid.parse(req.body))));
 // Money can always go back, also after the plan ended.

@@ -13,7 +13,7 @@ import type { StudioCheckoutState } from '../Payment/studioCheckout.provider';
 import { isMakoraClient, linkState, lockCreator } from './studio.rules';
 import { announceRequest, mailRequest } from './studioBooking.notice';
 import { busyTimes } from './studioBooking.times';
-import { cardFeeNow, MIN_CARD_CENTS, nextRefundLog, usd } from './studioInvoice.money';
+import { allRefunded, cardFeeNow, MIN_CARD_CENTS, nextRefundLog, usd } from './studioInvoice.money';
 
 // Card payments for Studio invoices and booking deposits (ADR-0026).
 // A webhook is only a signal: every change is read from Stripe while the invoice is locked, so events that
@@ -138,8 +138,8 @@ async function refreshInvoice(tx: Tx, invoiceId: string): Promise<void> {
 /** What may still be paid. 0 when the invoice or request no longer takes money. */
 async function room(tx: Tx, t: TTarget, paidAt: Date): Promise<number> {
   if ('invoiceId' in t) {
-    const inv = await tx.studioInvoice.findUniqueOrThrow({ where: { id: t.invoiceId }, select: { status: true, totalCents: true } });
-    if (inv.status !== 'SENT' && inv.status !== 'PARTIAL') return 0;
+    const inv = await tx.studioInvoice.findUniqueOrThrow({ where: { id: t.invoiceId }, select: { status: true, totalCents: true, paidCents: true, refundedCents: true } });
+    if ((inv.status !== 'SENT' && inv.status !== 'PARTIAL') || allRefunded(inv)) return 0;
     return Math.max(0, inv.totalCents - (await paidSoFar(tx, t)));
   }
   const req = await tx.studioBookingRequest.findUniqueOrThrow({ where: { id: t.requestId }, include: { creator: { select: { status: true, user: { select: { deletedAt: true } } } } } });
@@ -276,6 +276,7 @@ async function dueNow(tx: Tx, t: TTarget, part: TPart): Promise<TDue | AppError>
   const inv = await tx.studioInvoice.findUniqueOrThrow({ where: { id: t.invoiceId }, include: { creator: CREATOR } });
   if (inv.status === 'PAID') return conflict('This invoice is already paid.', 'STUDIO_ALREADY_PAID');
   if (inv.status !== 'SENT' && inv.status !== 'PARTIAL') return conflict('This invoice was cancelled.', 'STUDIO_INVOICE_CLOSED');
+  if (allRefunded(inv)) return conflict('What was paid on this invoice was refunded, so nothing is due.', 'STUDIO_INVOICE_CLOSED');
   if (part === 'DEPOSIT' && paid >= inv.depositCents) return conflict('The deposit is already paid.', 'STUDIO_DEPOSIT_PAID');
   const amountCents = (part === 'DEPOSIT' ? inv.depositCents : inv.totalCents) - paid;
   if (amountCents < MIN_CARD_CENTS) return conflict('This amount is too small for a card payment.', 'STUDIO_AMOUNT_TOO_SMALL');
@@ -333,10 +334,11 @@ export async function addManualPayment(tx: Tx, invoiceId: string, amountCents: n
   await closeCheckouts(tx, { invoiceId }, news);
   const inv = await tx.studioInvoice.findUniqueOrThrow({ where: { id: invoiceId } });
   if (inv.status === 'PAID') return conflict('This invoice is already paid.', 'STUDIO_ALREADY_PAID');
-  if (inv.status === 'VOID') return conflict('This invoice was voided, so it cannot be marked as paid.', 'STUDIO_INVOICE_NOT_OPEN');
+  if (inv.status === 'VOID') return conflict('This invoice was cancelled, so it cannot be marked as paid.', 'STUDIO_INVOICE_NOT_OPEN');
   if (inv.status !== 'SENT' && inv.status !== 'PARTIAL') return conflict('Send the invoice first.', 'STUDIO_INVOICE_NOT_OPEN');
+  if (allRefunded(inv)) return conflict('What was paid on this invoice was refunded, so nothing is due. Make a copy to ask for money again.', 'STUDIO_INVOICE_NOT_OPEN');
   const left = inv.totalCents - inv.paidCents;
-  if (amountCents > left) return conflict(`Only ${usd(left)} is still due.`, 'STUDIO_AMOUNT_TOO_HIGH');
+  if (amountCents > left) return conflict(`The balance due is ${usd(left)}. Enter that or less.`, 'STUDIO_AMOUNT_TOO_HIGH');
   const kind = inv.paidCents > 0 ? 'BALANCE' : amountCents === inv.totalCents ? 'FULL' : 'DEPOSIT';
   await tx.studioPayment.create({
     data: { invoiceId, kind, method: 'MANUAL', status: 'SUCCEEDED', amountCents, netCents: amountCents, manualNote: note, paidAt: new Date() },
@@ -406,7 +408,9 @@ async function refundAll(paymentId: string, o: { returnFee: boolean; due: (tx: T
     const left = p.amountCents - now.refundedCents;
     if (left > 0 && now.dispute === 'NONE') {
       await studioProvider().refund({
-        accountId: p.stripeAccountId as string, paymentIntentId: p.paymentIntentId, amountCents: left, returnFee: o.returnFee,
+        accountId: p.stripeAccountId as string, paymentIntentId: p.paymentIntentId, amountCents: left,
+        // With all fee rules at 0 the payment has no fee to give back.
+        returnFee: o.returnFee && p.feeCents > 0,
         // Stripe repeats a refusal for the same key, so a later try gets a new one. It never returns more than was paid.
         idempotencyKey: `studio-return:${p.id}:${now.refundedCents}:${Math.floor(Date.now() / 3_600_000)}`,
       });

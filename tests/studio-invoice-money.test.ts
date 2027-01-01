@@ -11,8 +11,9 @@ vi.mock('resend', () => ({
 
 import { reminderDue } from '../src/jobs/studioInvoiceJobs';
 import { sendInvoiceMail } from '../src/modules/Studio/studioInvoice.email';
-import { assertPayable, cardFee, depositOf, invoiceTotals, nextRefundLog, share } from '../src/modules/Studio/studioInvoice.money';
+import { allRefunded, assertPayable, cardFee, depositOf, invoiceTotals, nextRefundLog, share } from '../src/modules/Studio/studioInvoice.money';
 import { invoicePdf } from '../src/modules/Studio/studioInvoice.pdf';
+import { balanceOf } from '../src/modules/Studio/studioInvoice.service';
 import { csvCell, periodDays } from '../src/modules/Studio/studioEarnings.service';
 
 const line = (qty: number, unitPriceCents: number) => ({ description: 'x', qty, unitPriceCents });
@@ -52,6 +53,15 @@ describe('Studio totals', () => {
     expect(cardFee(10_000, { cardRate: 0.029, cardFixedCents: 30, makoraRate: 0 })).toEqual({ feeCents: 320, netCents: 9_680 });
     expect(cardFee(10_000, { cardRate: 0.029, cardFixedCents: 30, makoraRate: 0.01 })).toEqual({ feeCents: 420, netCents: 9_580 });
     expect(cardFee(50, { cardRate: 1, cardFixedCents: 30, makoraRate: 0 })).toEqual({ feeCents: 49, netCents: 1 });
+  });
+});
+
+describe('money that went back in full', () => {
+  it('leaves no balance due; a part that went back changes nothing', () => {
+    const i = { status: 'PARTIAL', totalCents: 10_000, paidCents: 4_000 };
+    expect([0, 3_999, 4_000].map((refundedCents) => balanceOf({ ...i, refundedCents }))).toEqual([6_000, 6_000, 0]);
+    expect(balanceOf({ ...i, status: 'SENT', paidCents: 0, refundedCents: 0 })).toBe(10_000);
+    expect(allRefunded({ paidCents: 0, refundedCents: 0 })).toBe(false);
   });
 });
 
@@ -130,6 +140,7 @@ describe('Studio invoice email and PDF', () => {
     }).join('');
     const has = (t: string) => pages.includes(Buffer.from(t).toString('hex').toUpperCase());
     expect(has('Tax ID: 12-3456789')).toBe(true);
+    expect([has('Balance due'), has('Still due')]).toEqual([true, false]);
     expect(has('Date: Mar 1, 2027     Due: Mar 10, 2027')).toBe(true);
     expect([has('Salon Verde'), has('salon verde')]).toEqual([true, false]);
   });

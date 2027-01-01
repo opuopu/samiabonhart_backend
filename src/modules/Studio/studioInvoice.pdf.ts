@@ -88,7 +88,7 @@ export async function invoicePdf(inv: TInvoicePdf): Promise<Buffer> {
     page.drawImage(logo, { x: RIGHT - box.width, y: SIZE[1] - MARGIN - box.height + 10, ...box });
   }
   y -= 12;
-  left(inv.isVoid ? 'Invoice (void)' : inv.number ? 'Invoice' : 'Invoice (draft)', MARGIN, 22, bold);
+  left(inv.isVoid ? 'Invoice (cancelled)' : inv.number ? 'Invoice' : 'Invoice (draft)', MARGIN, 22, bold);
   y -= 20;
   if (inv.number) left(show(inv.number), MARGIN, 11, normal, GREY);
   y -= 36;
@@ -149,7 +149,7 @@ export async function invoicePdf(inv: TInvoicePdf): Promise<Buffer> {
   if (inv.depositCents) sum('Deposit', inv.depositCents);
   if (inv.paidCents) sum('Paid', -inv.paidCents);
   if (inv.refundedCents) sum('Refunded', inv.refundedCents);
-  if (!inv.isVoid) sum('Still due', inv.balanceCents, bold);
+  if (!inv.isVoid) sum('Balance due', inv.balanceCents, bold);
 
   if (inv.notes) {
     y -= 20;

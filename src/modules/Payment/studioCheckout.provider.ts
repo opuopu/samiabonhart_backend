@@ -18,6 +18,7 @@ export interface StudioCheckoutState {
   /** Our studio_payments id from the session metadata. */
   paymentRef: string | null;
   paidAt: Date | null;
+  /** Sent back or on its way: a refund waits at Stripe while the creator's balance is too low. */
   refundedCents: number;
   dispute: 'NONE' | 'OPEN' | 'LOST';
 }
@@ -46,6 +47,17 @@ export interface StudioCheckoutProvider {
 
 /** These calls run while the invoice row is locked, so they are bounded. */
 const REQUEST = { timeout: 8_000, maxNetworkRetries: 1 } as const;
+
+/**
+ * A card refund that the account's balance does not cover is no error: it stays "pending", up to 45 days, and then
+ * goes through or fails (docs.stripe.com/connect/charges#refunds). Waiting ones count, or they would be sent again;
+ * failed and cancelled ones do not, so they can be.
+ */
+function refundedOf(charge: Stripe.Charge | null): number {
+  const list = charge?.refunds;
+  if (!list || list.has_more) return charge?.amount_refunded ?? 0;
+  return list.data.filter((r) => r.status !== 'failed' && r.status !== 'canceled').reduce((n, r) => n + r.amount, 0);
+}
 
 /** Dispute statuses where the money is back with the creator (or never left). */
 const DISPUTE_OVER = ['won', 'warning_closed', 'prevented'];
@@ -78,7 +90,7 @@ export class StripeStudioCheckout implements StudioCheckoutProvider {
 
   async read({ accountId, sessionId }: { accountId: string; sessionId: string }): Promise<StudioCheckoutState> {
     const opts = { stripeAccount: accountId, ...REQUEST };
-    const s = await this.stripe.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent.latest_charge'] }, opts);
+    const s = await this.stripe.checkout.sessions.retrieve(sessionId, { expand: ['payment_intent.latest_charge.refunds'] }, opts);
     const pi = s.payment_intent && typeof s.payment_intent === 'object' ? s.payment_intent : null;
     const charge = pi?.latest_charge && typeof pi.latest_charge === 'object' ? pi.latest_charge : null;
     const paid = s.payment_status === 'paid' && pi?.status === 'succeeded';
@@ -98,7 +110,7 @@ export class StripeStudioCheckout implements StudioCheckoutProvider {
       currency: s.currency ?? '',
       paymentRef: s.metadata?.studioPaymentId ?? null,
       paidAt: paid && charge ? new Date(charge.created * 1000) : null,
-      refundedCents: charge?.amount_refunded ?? 0,
+      refundedCents: refundedOf(charge),
       dispute,
     };
   }
@@ -114,7 +126,7 @@ export class StripeStudioCheckout implements StudioCheckoutProvider {
 
   async refund(input: Parameters<StudioCheckoutProvider['refund']>[0]) {
     const r = await this.stripe.refunds.create(
-      { payment_intent: input.paymentIntentId, amount: input.amountCents, refund_application_fee: input.returnFee },
+      { payment_intent: input.paymentIntentId, amount: input.amountCents, ...(input.returnFee ? { refund_application_fee: true } : {}) },
       { stripeAccount: input.accountId, idempotencyKey: input.idempotencyKey, ...REQUEST },
     );
     return { id: r.id };

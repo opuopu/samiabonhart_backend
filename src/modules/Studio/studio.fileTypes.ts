@@ -4,6 +4,9 @@ const MB = 1024 * 1024;
 export const STUDIO_FILE_MAX_BYTES = 50 * MB;
 export const STUDIO_VIDEO_MAX_BYTES = 500 * MB;
 export const STUDIO_FILE_URL_SECONDS = 300;
+/** Logos are drawn into PDFs, and the PDF library reads only these two. */
+export const LOGO_TYPES = ['image/jpeg', 'image/png'];
+export const LOGO_MAX_BYTES = 5 * MB;
 /** Enough of the start of a file to tell what it is. */
 export const SNIFF_BYTES = 64;
 

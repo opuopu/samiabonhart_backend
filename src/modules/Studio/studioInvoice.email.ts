@@ -11,7 +11,7 @@ export type TInvoiceMail = {
   business: string;
   clientName: string;
   number: string;
-  /** What is still due, and the deposit when it is asked for first. */
+  /** The balance due, and the deposit when it is asked for first. */
   dueCents: number;
   depositCents: number;
   dueDate: Date | null;
@@ -27,7 +27,7 @@ export async function sendInvoiceMail(m: TInvoiceMail): Promise<void> {
   const lines = [
     `Hi ${m.clientName},`,
     reminder
-      ? `This is a reminder from ${m.business}: ${usd(m.dueCents)} is still open on invoice ${m.number}.${due}`
+      ? `This is a reminder from ${m.business}. Balance due on invoice ${m.number}: ${usd(m.dueCents)}.${due}`
       : `${m.business} sent you invoice ${m.number} for ${usd(m.dueCents)}.${due}`,
     ...(m.depositCents > 0 ? [`You can start with the deposit of ${usd(m.depositCents)}.`] : []),
   ];

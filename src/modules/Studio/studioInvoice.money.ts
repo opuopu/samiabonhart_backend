@@ -67,6 +67,9 @@ export async function cardFeeNow(amountCents: number) {
   return cardFee(amountCents, { cardRate, cardFixedCents, makoraRate });
 }
 
+/** Everything that was paid went back to the client: the invoice asks for no money any more, and it can be cancelled. */
+export const allRefunded = (i: { paidCents: number; refundedCents: number }) => i.paidCents > 0 && i.refundedCents >= i.paidCents;
+
 /** $1,234.50 */
 export const usd = (cents: number) =>
   `${cents < 0 ? '-' : ''}$${(Math.abs(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

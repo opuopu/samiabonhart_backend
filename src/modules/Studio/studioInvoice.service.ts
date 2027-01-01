@@ -10,11 +10,11 @@ import { readStoredObject } from '../Upload/upload.service';
 import { decryptTaxId } from './studio.crypto';
 import { isMakoraClient, makoraClientError, notFound, ownClient, ownProject, studioSettings } from './studio.rules';
 import { downloadLink } from './studio.files.storage';
-import { STUDIO_FILE_URL_SECONDS } from './studio.fileTypes';
+import { LOGO_MAX_BYTES, STUDIO_FILE_URL_SECONDS } from './studio.fileTypes';
 import { putStudioObject, studioKeyPrefix } from './studio.storage';
 import { DAY_MS, fromDateOnly, localDay, toDateOnly } from './studio.time';
 import { sendInvoiceMail } from './studioInvoice.email';
-import { assertPayable, depositOf, invoiceTotals, TRefundEntry } from './studioInvoice.money';
+import { allRefunded, assertPayable, depositOf, invoiceTotals, TRefundEntry } from './studioInvoice.money';
 import { toPrintable } from './studioContract.pdf';
 import { invoicePdf } from './studioInvoice.pdf';
 import type { TInvoiceCreate, TInvoiceInput, TInvoiceList } from './studioInvoice.validation';
@@ -62,10 +62,10 @@ export function taxIdOf(inv: TInvoice): string | null {
 
 export const payUrlOf = (token: string | null) => (token ? `${config.site_url}/pay/${token}` : null);
 export const zoneOf = (inv: TInvoice) => inv.creator.studio?.timeZone ?? 'America/New_York';
-export const balanceOf = (i: { status: string; totalCents: number; paidCents: number }) => (i.status === 'VOID' ? 0 : Math.max(0, i.totalCents - i.paidCents));
+/** The balance due. 0 also when everything that was paid went back: then the invoice asks for no money any more. */
+export const balanceOf = (i: { status: string; totalCents: number; paidCents: number; refundedCents: number }) =>
+  i.status === 'VOID' || allRefunded(i) ? 0 : Math.max(0, i.totalCents - i.paidCents);
 
-/** Everything that was paid went back to the client: nothing is waited for, and the invoice can be voided. */
-const allRefunded = (i: { paidCents: number; refundedCents: number }) => i.paidCents > 0 && i.refundedCents >= i.paidCents;
 /** Invoices that still wait for money. */
 export const waitingWhere = () => ({
   status: { in: ['SENT', 'PARTIAL'] }, NOT: { paidCents: { gt: 0 }, refundedCents: { gte: prisma.studioInvoice.fields.paidCents } },
@@ -195,7 +195,7 @@ export async function createInvoice(creatorId: string, input: TInvoiceCreate) {
   return getInvoice(creatorId, row.id);
 }
 
-const notDraft = () => conflict('Only a draft can be changed. Void this invoice and make a new one.', 'STUDIO_INVOICE_SENT');
+const notDraft = () => conflict('Only a draft can be changed. Cancel this invoice and make a new one.', 'STUDIO_INVOICE_SENT');
 
 export async function updateInvoice(creatorId: string, id: string, input: TInvoiceInput) {
   const before = await own(creatorId, id);
@@ -232,7 +232,7 @@ export async function deleteInvoice(creatorId: string, id: string) {
   const { count } = await prisma.studioInvoice.deleteMany({ where: { id, creatorId, status: 'DRAFT' } });
   if (!count) {
     await own(creatorId, id);
-    throw conflict('Only a draft can be deleted. Void this invoice instead.', 'STUDIO_INVOICE_SENT');
+    throw conflict('Only a draft can be deleted. Cancel this invoice instead.', 'STUDIO_INVOICE_SENT');
   }
   return { deleted: true };
 }
@@ -300,7 +300,7 @@ export async function sendInvoice(creatorId: string, id: string) {
   return getInvoice(creatorId, id);
 }
 
-const open = (inv: { status: string }) => inv.status === 'SENT' || inv.status === 'PARTIAL';
+const open = (inv: { status: string; paidCents: number; refundedCents: number }) => (inv.status === 'SENT' || inv.status === 'PARTIAL') && !allRefunded(inv);
 const notOpen = () => conflict('This invoice is not waiting for a payment.', 'STUDIO_INVOICE_NOT_OPEN');
 
 /** Email the invoice or a reminder to the client. Throws a clear error when it did not go out. */
@@ -335,7 +335,7 @@ export async function resendInvoice(creatorId: string, id: string) {
  */
 export async function remindOnce(inv: TInvoice, kind: string, now = new Date()): Promise<boolean> {
   const claimed = await withTarget<boolean>({ invoiceId: inv.id }, async (tx) => {
-    const row = await tx.studioInvoice.findUnique({ where: { id: inv.id }, select: { status: true } });
+    const row = await tx.studioInvoice.findUnique({ where: { id: inv.id }, select: { status: true, paidCents: true, refundedCents: true } });
     if (!row || !open(row)) return false;
     return (await tx.studioReminderLog.createMany({ data: [{ invoiceId: inv.id, kind, sentAt: now }], skipDuplicates: true })).count === 1;
   });
@@ -363,7 +363,7 @@ export async function voidInvoice(creatorId: string, id: string) {
     const inv = await tx.studioInvoice.findUniqueOrThrow({ where: { id }, select: { status: true } });
     // Money that went back in full no longer stands in the way.
     const kept = await tx.studioPayment.count({ where: { AND: [COUNTED, { invoiceId: id, status: { not: 'REFUNDED' } }] } });
-    if (kept) return conflict('Something was already paid on this invoice, so it cannot be voided.', 'STUDIO_INVOICE_PAID');
+    if (kept) return conflict('Something was already paid on this invoice, so it cannot be cancelled.', 'STUDIO_INVOICE_PAID');
     if (inv.status === 'DRAFT') return conflict('This is a draft. Delete it instead.', 'STUDIO_INVOICE_DRAFT');
     if (inv.status === 'VOID') return notOpen();
     await tx.studioInvoice.update({ where: { id }, data: { status: 'VOID', voidedAt: new Date() } });
@@ -382,8 +382,6 @@ export async function refundInvoice(creatorId: string, id: string, input: { paym
   await refundStudioPayment(id, input.paymentId, input.amountCents);
   return getInvoice(creatorId, id);
 }
-
-const LOGO_MAX_BYTES = 5 * 1024 * 1024;
 
 /** The creator's own logo file, or null. */
 export const logoFile = (creatorId: string, fileId: string | null) =>

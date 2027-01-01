@@ -195,6 +195,7 @@ describe('admin approve request makes a personal code', () => {
     expect(r.body.data.code).toMatch(/^MKR-[A-HJ-NP-Z2-9]{6}$/);
     expect(db.creatorAccessCode.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       kind: 'PERSONAL', maxUses: 1, createdById: 'a1', personName: 'Ana', city: 'Washington', email: 'ana@example.com', grantsPlus: false,
+      note: 'Invitation request from Ana',
     }) });
     expect(db.creatorAccessRequest.update).toHaveBeenCalledWith({ where: { id: 'r1' }, data: { codeId: 'kp' } });
     expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'ana@example.com', subject: "You're invited to Makora" }));

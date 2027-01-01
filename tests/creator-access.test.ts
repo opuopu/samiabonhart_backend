@@ -256,7 +256,7 @@ describe('admin creator codes and requests', () => {
     await as(userRow('plain')).get('/admin/creator-codes').expect(403);
   });
 
-  it('SUPPORT can read everything; reads are audit-logged', async () => {
+  it('SUPPORT can read everything; only looking at who used a code is audit-logged', async () => {
     h.adminRole = 'SUPPORT';
     db.creatorAccessCode.findMany.mockResolvedValue([{ ...code(), _count: { redemptions: 0 } }]);
     db.creatorAccessRedemption.groupBy.mockResolvedValue([]);
@@ -272,7 +272,7 @@ describe('admin creator codes and requests', () => {
     await s.get('/admin/creator-codes/k1/redemptions').expect(200);
     await s.get('/admin/creator-access-requests?status=pending').expect(200);
     expect(db.creatorAccessRequest.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'PENDING' } }));
-    expect(db.auditLog.create).toHaveBeenCalledTimes(3);
+    expect(db.auditLog.create.mock.calls.map((c: any) => c[0].data.action)).toEqual(['CREATOR_CODE_REDEMPTIONS_VIEW']);
   });
 
   it('SUPPORT cannot write', async () => {

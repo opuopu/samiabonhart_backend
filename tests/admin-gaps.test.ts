@@ -175,7 +175,7 @@ describe('POST /admin/creator-codes/:id/send', () => {
 });
 
 describe('GET /admin/creator-codes filters', () => {
-  it('kind, state and q; the search text is not logged', async () => {
+  it('kind, state and q; nothing is logged', async () => {
     db.creatorAccessCode.findMany.mockResolvedValue([]);
     db.creatorAccessCode.count.mockResolvedValue(0);
     await admin().get('/admin/creator-codes?kind=personal&state=unused&q=ana').expect(200);
@@ -183,7 +183,7 @@ describe('GET /admin/creator-codes filters', () => {
     expect(where).toMatchObject({ kind: 'PERSONAL', usedCount: 0 });
     expect(where.OR).toContainEqual({ email: { contains: 'ana', mode: 'insensitive' } });
     expect(db.creatorAccessCode.count).toHaveBeenCalledWith({ where });
-    expect(audits()[0].meta).toEqual({ kind: 'PERSONAL', state: 'unused' });
+    expect(audits()).toEqual([]);
     await admin().get('/admin/creator-codes?state=used').expect(200);
     expect(db.creatorAccessCode.findMany.mock.calls[1][0].where).toEqual({ usedCount: { gt: 0 } });
     await admin().get('/admin/creator-codes?state=maybe').expect(400);

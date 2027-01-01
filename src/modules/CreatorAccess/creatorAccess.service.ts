@@ -213,14 +213,10 @@ async function createRequest(userId: string | undefined, input: TRequestInput) {
 
 type Q = Record<string, unknown>;
 
-/** Reads of codes and requests are logged too (they show private data). */
-const logView = (adminId: string, action: string, target: string, meta?: Record<string, unknown>) =>
-  prisma.auditLog.create({ data: { adminId, action, target, meta: meta as object | undefined } });
-
 const userBrief = { select: { id: true, handle: true, displayName: true, email: true } } as const;
 
 /** Codes with stats: sent = redemptions, approved = redeemers whose creator profile is APPROVED. */
-async function listCodes(adminId: string, p: Page, q: Q = {}) {
+async function listCodes(p: Page, q: Q = {}) {
   const kind = str(q.kind)?.toUpperCase();
   if (kind && kind !== 'AGENCY' && kind !== 'PERSONAL') throw new AppError(httpStatus.BAD_REQUEST, 'kind must be AGENCY or PERSONAL');
   const state = str(q.state)?.toLowerCase();
@@ -250,8 +246,6 @@ async function listCodes(adminId: string, p: Page, q: Q = {}) {
     : [];
   const approvedBy = new Map(approved.map((a) => [a.codeId, a._count._all]));
   const rows = codes.map(({ _count, ...c }) => ({ ...c, stats: { sent: _count.redemptions, approved: approvedBy.get(c.id) ?? 0 } }));
-  // The search text may be a name or an email, so it is not logged.
-  await logView(adminId, 'CREATOR_CODE_LIST', 'creator-codes', kind || state ? { kind, state } : undefined);
   return { rows, total };
 }
 
@@ -359,14 +353,15 @@ async function listRedemptions(adminId: string, id: string, p: Page) {
     prisma.creatorAccessRedemption.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: { user: userBrief } }),
     prisma.creatorAccessRedemption.count({ where }),
   ]);
-  await logView(adminId, 'CREATOR_CODE_REDEMPTIONS_VIEW', `creator-code:${found.code}`);
+  // Who used one code, with their emails: that somebody looked is kept. Plain lists are not logged.
+  await prisma.auditLog.create({ data: { adminId, action: 'CREATOR_CODE_REDEMPTIONS_VIEW', target: `creator-code:${found.code}` } });
   return { rows, total };
 }
 
 const STATUSES = ['PENDING', 'APPROVED', 'DECLINED'] as const;
 type TStatus = (typeof STATUSES)[number];
 
-async function listRequests(adminId: string, p: Page, q: Q) {
+async function listRequests(p: Page, q: Q) {
   const s = str(q.status)?.toUpperCase();
   if (s && !STATUSES.includes(s as TStatus)) throw new AppError(httpStatus.BAD_REQUEST, 'status must be PENDING, APPROVED or DECLINED');
   const where = s ? { status: s as TStatus } : {};
@@ -374,7 +369,6 @@ async function listRequests(adminId: string, p: Page, q: Q) {
     prisma.creatorAccessRequest.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: { user: userBrief } }),
     prisma.creatorAccessRequest.count({ where }),
   ]);
-  await logView(adminId, 'CREATOR_REQUEST_LIST', 'creator-access-requests', s ? { status: s } : undefined);
   return { rows, total };
 }
 
@@ -411,7 +405,7 @@ async function approve(adminId: string, id: string) {
     const asked = await review(tx, id, { status: 'APPROVED', reason: null, reviewedById: adminId });
     const code = await tx.creatorAccessCode.create({
       data: {
-        code: await newPersonalCode(tx), kind: 'PERSONAL', maxUses: 1, note: `Invitation request ${id}`, createdById: adminId,
+        code: await newPersonalCode(tx), kind: 'PERSONAL', maxUses: 1, note: `Invitation request from ${asked.name}`, createdById: adminId,
         personName: asked.name, city: asked.city, email: asked.email, grantsPlus: false,
       },
     });

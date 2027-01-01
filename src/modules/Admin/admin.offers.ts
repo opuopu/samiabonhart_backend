@@ -22,7 +22,7 @@ const load = async (id: string) => {
 
 export const AdminOffers = {
   async list(p: Page, q: Record<string, unknown>) {
-    const search = str(q.search)?.trim();
+    const search = (str(q.q) ?? str(q.search))?.trim();
     const format = FORMATS.find((f) => f === q.format);
     const has = { contains: search, mode: 'insensitive' as const };
     const where: Prisma.OfferWhereInput = {

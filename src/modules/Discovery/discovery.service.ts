@@ -16,6 +16,7 @@ import { isAvailableNow } from '../CreatorProfile/availableNow';
 import { LIVE_SQL, LIVE_WHERE } from '../CreatorProfile/creatorLive';
 import { isRemote } from '../Offer/offer.remote';
 import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
+import { studioTimes } from '../Studio/studio.busy';
 import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
 import { CreatorsQuery } from './discovery.validation';
 import { GENRE_LINKS_SELECT, genreIdsSql, genreTextSql, tagsOf } from '../Genre/genre.links';
@@ -398,7 +399,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
 }
 
 /**
- * Free start slots on one day: weekly hours minus the creator's active bookings. Only for a live creator,
+ * Free start slots on one day: weekly hours minus the creator's active bookings and Studio events. Only for a live creator,
  * except for the creator and for a client with an open booking, who may need to move it.
  */
 async function getAvailability(creatorUserId: string, date: string, now = new Date(), viewerId?: string) {
@@ -428,7 +429,7 @@ async function getAvailability(creatorUserId: string, date: string, now = new Da
     },
     select: { startsAt: true, durationMin: true },
   });
-  const busy = booked.map((b) => [b.startsAt.getTime(), b.startsAt.getTime() + b.durationMin * 60_000]);
+  const busy = [...booked.map((b) => [b.startsAt.getTime(), b.startsAt.getTime() + b.durationMin * 60_000]), ...(await studioTimes(prisma, creator.id, dayStart, dayEnd))];
   return { date, timezone, slots: freeSlots(windows, date, timezone, busy, now) };
 }
 

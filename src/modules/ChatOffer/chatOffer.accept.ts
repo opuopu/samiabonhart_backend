@@ -12,6 +12,7 @@ import {
 } from '../Booking/booking.service';
 import { assertBookable } from '../CreatorProfile/creatorLive';
 import { isBlockedEitherWay } from '../Message/message.service';
+import { CREATOR_NOT_FREE, studioBusy, studioBusyLocked } from '../Studio/studio.busy';
 import { assertRemoteBookable, isRemote, OFFER_UNAVAILABLE } from '../Offer/offer.remote';
 import { checkBookingPayment } from '../Payment/payment.confirm';
 import { NO_SHEET_CUSTOMER, sheetCustomerForIntent } from '../Payment/payment.customer';
@@ -29,7 +30,6 @@ type Tx = Prisma.TransactionClient;
 
 /** How long a started payment waits for the card. The offer itself stays open after it. */
 const PAY_WINDOW_MS = 30 * 60_000;
-const BUSY = 'The creator is not free at this time any more';
 
 /** Another tap made the payment first. */
 class PaymentExists extends AppError {
@@ -62,8 +62,9 @@ async function assertCanHappen(o: ChatOffer, creator: TCreatorRow) {
 const checkUnderLock = (o: ChatOffer, bookingId: string) => async (tx: Tx, claimedAt: Date) => {
   const open = await tx.chatOffer.updateMany({ where: { id: o.id, status: 'OPEN', expiresAt: { gt: claimedAt } }, data: { updatedAt: new Date() } });
   if (open.count !== 1) throw notOpen();
+  const studio = await studioBusyLocked(tx, o);
   await tx.$queryRaw`SELECT 1 AS "ok" FROM "creator_profiles" WHERE "id" = ${o.creatorId} FOR UPDATE`;
-  if (await creatorBusy(tx, o, bookingId)) throw conflict(BUSY);
+  if (studio || (await creatorBusy(tx, o, bookingId))) throw conflict(CREATOR_NOT_FREE);
 };
 
 /** Paid: make the booking. When that is refused for good, the payment is closed and the money let go. */
@@ -154,7 +155,7 @@ async function resume(o: ChatOffer, b: Booking, now: Date) {
 
 async function start(o: ChatOffer, input: TAcceptInput, now: Date) {
   const creator = await loadCreator(o);
-  if (await creatorBusy(prisma, o)) throw conflict(BUSY);
+  if ((await creatorBusy(prisma, o)) || (await studioBusy(prisma, o))) throw conflict(CREATOR_NOT_FREE);
   const remote = isRemote(o.format);
   const { row, body } = await placeRequest(o.clientId, {
     creator,

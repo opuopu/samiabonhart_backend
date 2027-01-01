@@ -16,6 +16,7 @@ import { isBlockedEitherWay } from '../Message/message.service';
 import { assertSelfLive } from '../CreatorProfile/creatorLive';
 import { assertCreatorPlus, isRemote } from '../Offer/offer.remote';
 import { recordViolation } from '../Strike/violation.service';
+import { studioBusy } from '../Studio/studio.busy';
 import { conflict, creatorBusy, notOpen, PAYING, tellChatOffer } from './chatOffer.shared';
 import type { TChatRef, TSendInput } from './chatOffer.validation';
 
@@ -86,7 +87,10 @@ export async function sendChatOffer(userId: string, input: TSendInput, now = new
     const source = await prisma.offer.findUnique({ where: { id: input.sourceOfferId }, select: { creatorId: true, kind: true } });
     if (!source || source.creatorId !== creator.id || source.kind === 'CHAT') throw new AppError(httpStatus.NOT_FOUND, 'Offer not found');
   }
-  if (await creatorBusy(prisma, { creatorId: creator.id, startsAt, durationMin: input.durationMin })) throw conflict('You already have a booking at this time');
+  const session = { creatorId: creator.id, startsAt, durationMin: input.durationMin };
+  if (await creatorBusy(prisma, session)) throw conflict('You already have a booking at this time');
+  // The client could not accept it.
+  if (await studioBusy(prisma, session)) throw conflict('You already have something at this time');
 
   // An offer past its time must not block a new one until the job runs.
   const old = await prisma.chatOffer.findFirst({ where: { ...ref, status: 'OPEN' } });

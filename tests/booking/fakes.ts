@@ -158,6 +158,8 @@ export function makeDb() {
     meetupRsvp: table('meetupRsvp'),
     workshop: table('workshop', () => ({ cancelledAt: null })),
     workshopEnrolment: table('workshopEnrolment'),
+    studioEvent: table('studioEvent'), // the creator's Studio calendar: empty
+    $executeRaw: async () => 0, // advisory locks
   };
   // One transaction at a time, and a throw puts every table back (like a real rollback).
   let queue: Promise<unknown> = Promise.resolve();

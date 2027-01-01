@@ -18,8 +18,8 @@ export async function busyTimes(db: StudioTx | typeof prisma, creatorId: string,
   // The end is not stored for bookings and requests; none of them is longer than a day.
   const startsAt = { gt: new Date(from.getTime() - DAY_MS), lt: to };
   const bookings = await db.booking.findMany({
-    // An unfinished payment for a chat offer takes no time.
-    where: { creatorId, status: { in: ACTIVE_STATUSES }, startsAt, OR: [{ chatOfferId: null }, { acceptedAt: { not: null } }] }, select: { startsAt: true, durationMin: true },
+    // An unfinished payment for a chat offer takes no time, until the booking is being made.
+    where: { creatorId, status: { in: ACTIVE_STATUSES }, startsAt, OR: [{ chatOfferId: null }, { acceptedAt: { not: null } }, { acceptClaimedAt: { not: null } }] }, select: { startsAt: true, durationMin: true },
   });
   const requests = await db.studioBookingRequest.findMany({
     where: { creatorId, status: { in: OPEN_REQUEST }, expiresAt: { gt: now }, startsAt, ...(exceptId ? { id: { not: exceptId } } : {}) },

@@ -12,6 +12,7 @@ import { notify } from '../../lib/notify';
 import { tell } from '../../lib/tell';
 import { prisma } from '../../lib/prisma';
 import { isAvailableNow, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
+import { CREATOR_NOT_FREE, studioBusy, studioBusyLocked } from '../Studio/studio.busy';
 import { assertRemoteBookable, assertRemoteOpen, isRemote, OFFER_UNAVAILABLE } from '../Offer/offer.remote';
 import { finishPaidChatOffer, tellChatOfferAccepted } from '../ChatOffer/chatOffer.accept';
 import { REFERRAL_ERROR, referralTerms } from '../Referral/referral.constant';
@@ -487,6 +488,11 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
     throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   }
 
+  const notFree = () => new AppError(httpStatus.CONFLICT, CREATOR_NOT_FREE);
+  const session = { creatorId: creator.id, startsAt, durationMin: offer.durationMin };
+  // A Now request has no time yet. Checked again under a lock below.
+  if (!isNow && (await studioBusy(prisma, session))) throw notFree();
+
   const joinGroupId = isNow ? (input.groupId ?? null) : null;
   if (joinGroupId) {
     const group = await prisma.bookingGroup.findUnique({ where: { id: joinGroupId } });
@@ -516,6 +522,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
     },
     prepare: async (tx) => {
       await assertCanAsk(tx, clientId, creator.id, joinGroupId, askMax);
+      if (!isNow && (await studioBusyLocked(tx, session))) throw notFree();
       let groupId = joinGroupId;
       if (joinGroupId) {
         // Locks the group against an accept finishing right now.

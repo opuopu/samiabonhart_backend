@@ -26,11 +26,17 @@ const remove = async (userId: string, creatorId: string) => {
 const milesBetween = (a: { lat: number | null; lng: number | null } | null, b: { lat: number | null; lng: number | null }) =>
   a?.lat == null || a.lng == null || b.lat == null || b.lng == null ? null : roundMi(haversineMi(a.lat, a.lng, b.lat, b.lng) * MILES_TO_METERS);
 
+/** Saved creators to show: live ones, without anyone blocked by this person or who blocked them. */
+export const savedWhere = (userId: string) => ({
+  userId,
+  creator: { ...LIVE_WHERE, user: { blocksMade: { none: { blockedId: userId } }, blocksReceived: { none: { blockerId: userId } } } },
+});
+
 const list = async (userId: string) => {
   const me = await prisma.user.findUnique({ where: { id: userId }, select: { lat: true, lng: true } });
   const rows = await prisma.favorite.findMany({
     // A saved creator who is not live comes back by itself when they are again.
-    where: { userId, creator: LIVE_WHERE },
+    where: savedWhere(userId),
     orderBy: { createdAt: 'desc' },
     select: {
       createdAt: true,

@@ -137,11 +137,12 @@ describe('only live creators are shown', () => {
     for (const is of seen) expect(is).toMatchObject(LIVE);
   });
 
-  it('favourites and the inspiration board', async () => {
+  it('favourites and the inspiration board, without blocked people either way', async () => {
+    const saved = { userId: 'viewer', creator: { ...LIVE, user: { blocksMade: { none: { blockedId: 'viewer' } }, blocksReceived: { none: { blockerId: 'viewer' } } } } };
     h.db.favorite.findMany = vi.fn(async () => []);
     await FavoriteService.list('viewer');
     await ProfileService.getInspiration('viewer');
-    expect(h.db.favorite.findMany.mock.calls.map((c: any) => c[0].where)).toEqual([{ userId: 'viewer', creator: LIVE }, { userId: 'viewer', creator: LIVE }]);
+    expect(h.db.favorite.findMany.mock.calls.map((c: any) => c[0].where)).toEqual([saved, saved]);
   });
 
   it.each(OFF)('saving, offers and the page by handle, with %s = %s', async (key, value) => {

@@ -7,8 +7,9 @@ import { TNotificationPrefs } from '../../lib/notificationPrefs';
 import { areaVisible } from '../../lib/mapVisibility';
 import { prisma } from '../../lib/prisma';
 import { publicOnline } from '../CreatorProfile/availableNow';
-import { isLive, LIVE_WHERE } from '../CreatorProfile/creatorLive';
+import { isLive } from '../CreatorProfile/creatorLive';
 import { needsGear } from '../CreatorProfile/creatorProfile.constant';
+import { savedWhere } from '../Favorite/favorite.service';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
@@ -196,7 +197,7 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
 /** Client inspiration board: saved creators with a few portfolio pictures each. */
 const getInspiration = (userId: string) =>
   prisma.favorite.findMany({
-    where: { userId, creator: LIVE_WHERE },
+    where: savedWhere(userId),
     orderBy: { createdAt: 'desc' },
     select: {
       creator: {

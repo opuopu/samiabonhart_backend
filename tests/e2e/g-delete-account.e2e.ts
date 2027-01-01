@@ -18,7 +18,7 @@ describe('journey g: delete account is blocked by an open booking, then allowed'
 
     r = await api().delete(`${V1}/users/me`).set(bearer(c)).send({ password: 'correct-horse-9', reason: 'moving away' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.data).toEqual({ deleted: true, hasActiveSubscription: false });
+    expect(r.body.data).toEqual({ deleted: true, hasActiveSubscription: false, subscriptionTier: null, storeSubscription: false });
 
     // Old token and refresh token stop working; the email can no longer log in.
     expect((await api().get(`${V1}/auth/me`).set(bearer(c))).status).toBe(401);

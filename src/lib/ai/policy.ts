@@ -1,6 +1,6 @@
 import { fmtMinutes } from '../duration';
 import { AVAILABLE_NOW_FLOOR_MIN } from '../../modules/CreatorProfile/creatorProfile.constant';
-import { ruleNumber, ruleValue } from '../ruleNumber';
+import { ruleBool, ruleNumber, ruleValue } from '../ruleNumber';
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const pct = (rate: number) => `${Math.round(rate * 100)}%`;
@@ -39,6 +39,11 @@ export async function buildPolicyText(): Promise<string> {
     ruleNumber('AVAILABLE_NOW_MAX_MIN'),
     ruleNumber('NOW_IGNORED_LIMIT'),
   ]);
+  const studio = (await ruleBool('STUDIO_ENABLED'))
+    ? [
+        `Makora Studio: a separate plan for creators who also have clients of their own. It includes everything in Makora Plus and adds client records, projects, a calendar, a booking link, invoices with card payment, contracts to sign online, private files and an earnings overview. Creators open and manage it in the app under Studio. The price is on the Studio screen; it is billed and cancelled through the App Store or Google Play. After it ends, everything stays readable, and clients can still pay and sign what was sent. People a creator met on Makora are booked and paid in Makora, not with a Studio invoice, contract or deposit.`,
+      ]
+    : [];
   const prices = (await ruleValue<PlusPrice[]>('PLUS_PRICES')) ?? [];
   const priceText = Array.isArray(prices) && prices.length
     ? prices.map((p) => `${String(p.plan).toLowerCase()} ${usd(Number(p.cents))}`).join(', ')
@@ -58,6 +63,7 @@ export async function buildPolicyText(): Promise<string> {
     `Problems with a booking: the client can report a problem within ${autoRelease} hours of delivery. The Makora team reviews disputes and decides; the assistant cannot.`,
     `Paid meetups and workshops: full refund if a seat is cancelled at least ${seatHours} hours before the start; later, ${pct(seatLate)} back.`,
     `Makora Plus: subscription with a ${trialDays}-day free trial. Prices: ${priceText}. Plus adds a wider search radius, other cities, messaging before booking, seeing who viewed you, private browsing, all profile styles, meetups and being featured. It is billed and cancelled through the App Store or Google Play.`,
-    'Safety: never share phone numbers, emails or social handles, and never pay outside the app. Contact details in messages are blocked. In an emergency, call local emergency services first.',
+    ...studio,
+    'Safety, for people who met on Makora: never share phone numbers, emails or social handles, and never pay outside the app. Contact details in messages are blocked. In an emergency, call local emergency services first.',
   ].join('\n');
 }

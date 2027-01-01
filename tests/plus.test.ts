@@ -172,7 +172,8 @@ describe('GET /plus/status and POST /plus/sync', () => {
 describe('Makora Studio tier (ADR-0026)', () => {
   const token = () => jwt.sign({ id: userId, email: 'p@x.io', role: 'CLIENT' }, 'test-access-secret');
   const STUDIO = { product_id: 'makora_studio_monthly' };
-  const state = async () => [fakePrisma.subscription.rows[0].tier, await isStudio(userId), await isPlus(userId)];
+  const status = async () => (await request(app).get('/api/v1/plus/status').set('Authorization', `Bearer ${token()}`)).body.data;
+  const state = async () => [(await status()).tier, await isStudio(userId), await isPlus(userId)];
 
   it('buying Studio gives Studio and Plus; buying Plus gives no Studio', async () => {
     await send(ev('INITIAL_PURCHASE', STUDIO));
@@ -186,8 +187,9 @@ describe('Makora Studio tier (ADR-0026)', () => {
   it('Plus to Studio starts at once', async () => {
     await send(ev('INITIAL_PURCHASE'));
     await send(ev('PRODUCT_CHANGE', { new_product_id: 'makora_studio_annual' }));
+    await send(ev('RENEWAL', { product_id: 'makora_studio_annual' }));
     expect(await state()).toEqual(['STUDIO', true, true]);
-    expect(fakePrisma.subscription.rows).toHaveLength(1);
+    expect(fakePrisma.subscription.rows.map((r: any) => [r.tier, r.status])).toEqual([['PLUS', 'EXPIRED'], ['STUDIO', 'ACTIVE']]);
   });
 
   it('Studio to Plus keeps Studio until the renewal', async () => {
@@ -213,5 +215,124 @@ describe('Makora Studio tier (ADR-0026)', () => {
     spy.mockResolvedValue(both(-1));
     expect(await sync()).toMatchObject({ isPlus: true, isStudio: false, tier: 'PLUS' });
     spy.mockRestore();
+  });
+});
+
+describe('moving between Plus and Studio: late and mixed-up events', () => {
+  const token = () => jwt.sign({ id: userId, email: 'p@x.io', role: 'CLIENT' }, 'test-access-secret');
+  const call = async (method: 'get' | 'post', path: string) => (await request(app)[method](`/api/v1/plus/${path}`).set('Authorization', `Bearer ${token()}`)).body.data;
+  const T0 = Date.now() - 10 * DAY;
+  /** An event about the purchase of day `bought`, made on day `made`. */
+  const on = (type: string, product: 'plus' | 'studio', bought: number, made: number, extra: Record<string, unknown> = {}) =>
+    ev(type, { product_id: `makora_${product}_monthly`, purchased_at_ms: T0 + bought * DAY, event_timestamp_ms: T0 + made * DAY, expiration_at_ms: T0 + (bought + 30) * DAY, ...extra });
+  const result = async (body: unknown) => (await send(body)).body.data.result;
+  const row = (tier: string) => fakePrisma.subscription.rows.find((r: any) => r.tier === tier);
+
+  for (const [name, start] of [['App Store', 'RENEWAL'], ['Google Play', 'INITIAL_PURCHASE']] as const) {
+    it(`${name}: nothing late about the old Plus touches Studio`, async () => {
+      await send(on('INITIAL_PURCHASE', 'plus', 0, 0));
+      await send(on(start, 'studio', 5, 5));
+      const studio = { ...row('STUDIO') };
+      for (const late of [
+        on('RENEWAL', 'plus', 0, 4), on('BILLING_ISSUE', 'plus', 0, 6, { grace_period_expiration_at_ms: Date.now() + 20 * DAY }),
+        on('CANCELLATION', 'plus', 0, 6, { cancel_reason: 'UNSUBSCRIBE' }), on('EXPIRATION', 'plus', 0, 6),
+        on('CANCELLATION', 'plus', 0, 7, { cancel_reason: 'CUSTOMER_SUPPORT' }), on('PRODUCT_CHANGE', 'plus', 0, 5, { new_product_id: 'makora_studio_monthly' }),
+      ]) await send(late);
+      expect(row('STUDIO')).toEqual(studio);
+      expect(await call('get', 'status')).toMatchObject({ isStudio: true, tier: 'STUDIO', status: 'ACTIVE', product: 'makora_studio_monthly' });
+      // The old Plus is over, so it does not come back when Studio ends.
+      await send(on('EXPIRATION', 'studio', 5, 8));
+      expect(await isPlus(userId)).toBe(false);
+      expect(await call('get', 'status')).toMatchObject({ tier: 'STUDIO', status: 'EXPIRED' });
+    });
+  }
+
+  it('the same the other way round: late Studio events do not touch Plus', async () => {
+    await send(on('INITIAL_PURCHASE', 'studio', 0, 0, { expiration_at_ms: T0 + 5 * DAY }));
+    await send(on('RENEWAL', 'plus', 5, 5));
+    const plus = { ...row('PLUS') };
+    expect(await result(on('RENEWAL', 'studio', 0, 4))).toBe('ignored');
+    expect(await result(on('BILLING_ISSUE', 'studio', 0, 6, { grace_period_expiration_at_ms: Date.now() + 20 * DAY }))).toBe('ignored');
+    await send(on('EXPIRATION', 'studio', 0, 6, { expiration_at_ms: T0 + 5 * DAY }));
+    expect(row('PLUS')).toEqual(plus);
+    expect([await isStudio(userId), await isPlus(userId)]).toEqual([false, true]);
+  });
+
+  it('the Studio purchase arrives before the older Plus one', async () => {
+    await send(on('RENEWAL', 'studio', 5, 5));
+    expect(await result(on('INITIAL_PURCHASE', 'plus', 0, 0))).toBe('ignored');
+    expect(fakePrisma.subscription.rows).toHaveLength(1);
+    expect(await isStudio(userId)).toBe(true);
+  });
+
+  it('a downgrade that Apple charges early keeps Studio until its last paid hour', async () => {
+    await send(on('INITIAL_PURCHASE', 'studio', -19.5, -19.5)); // ends half a day from now
+    await send(on('RENEWAL', 'plus', 10.5, 10));
+    expect([await isStudio(userId), await isPlus(userId)]).toEqual([true, true]);
+    expect(await isStudio(userId, new Date(T0 + 11 * DAY))).toBe(false);
+    expect(await isPlus(userId, new Date(T0 + 11 * DAY))).toBe(true);
+  });
+
+  it('a later choice alone starts nothing', async () => {
+    await send(on('INITIAL_PURCHASE', 'plus', 0, 0));
+    expect(await result(on('PRODUCT_CHANGE', 'plus', 0, 1, { new_product_id: 'makora_studio_monthly' }))).toBe('ignored');
+    expect(await isStudio(userId)).toBe(false);
+  });
+
+  it('within one plan an older event never undoes a newer one', async () => {
+    await send(on('RENEWAL', 'plus', 5, 5));
+    expect(await result(on('EXPIRATION', 'plus', -25, 6))).toBe('ignored');
+    await send(on('CANCELLATION', 'plus', 5, 8, { cancel_reason: 'CUSTOMER_SUPPORT' }));
+    expect(await result(on('UNCANCELLATION', 'plus', 5, 7))).toBe('ignored');
+    expect(row('PLUS').status).toBe('CANCELLED');
+  });
+
+  it('a billing problem keeps the grace period in any order of its two events', async () => {
+    const grace = Date.now() + 6 * DAY;
+    const two = () => [on('BILLING_ISSUE', 'plus', -20, 10, { grace_period_expiration_at_ms: grace }), on('CANCELLATION', 'plus', -20, 10, { cancel_reason: 'BILLING_ERROR' })];
+    for (const events of [two(), two().reverse()]) {
+      fakePrisma.subscription.rows.length = 0;
+      await send(on('INITIAL_PURCHASE', 'plus', -20, -20));
+      for (const e of events) await send(e);
+      expect(row('PLUS')).toMatchObject({ status: 'GRACE', periodEnd: new Date(grace) });
+    }
+  });
+
+  it('a Plus trial that goes on as paid Studio counts as a converted Plus trial', async () => {
+    await send(on('INITIAL_PURCHASE', 'plus', 8, 8, { period_type: 'TRIAL' }));
+    await send(on('RENEWAL', 'studio', 9, 9));
+    expect(row('PLUS').trialConvertedAt).toBeInstanceOf(Date);
+    expect(row('STUDIO').trialStartedAt).toBeUndefined();
+  });
+
+  it('after a restore found Studio, a late Plus renewal is still ignored', async () => {
+    await send(on('INITIAL_PURCHASE', 'plus', 0, 0));
+    const ent = { product_identifier: 'makora_studio_monthly', expires_date: new Date(T0 + 35 * DAY).toISOString() };
+    const spy = vi.spyOn(RevenueCatClient, 'fetchSubscriber').mockResolvedValue({
+      entitlements: { plus: ent, studio: ent },
+      subscriptions: { makora_studio_monthly: { store: 'app_store', period_type: 'normal', purchase_date: new Date(T0 + 5 * DAY).toISOString() } },
+    });
+    expect(await call('post', 'sync')).toMatchObject({ isStudio: true, tier: 'STUDIO' });
+    spy.mockRestore();
+    expect(row('PLUS').status).toBe('EXPIRED');
+    expect(await result(on('RENEWAL', 'plus', 0, 4))).toBe('ignored');
+  });
+
+  it('status shows Studio, then store Plus, then free Plus, then what ended last', async () => {
+    const at = (days: number) => new Date(Date.now() + days * DAY);
+    const add = (tier: string, store: string, status: string, periodEnd: Date) =>
+      fakePrisma.subscription.create({ data: { userId, tier, store, status, periodEnd, product: `${store}-${tier}`, period: 'MONTHLY' } });
+    await add('STUDIO', 'GOOGLE', 'EXPIRED', at(-3));
+    await add('PLUS', 'GOOGLE', 'EXPIRED', at(-9));
+    expect(await call('get', 'status')).toMatchObject({ tier: 'STUDIO', status: 'EXPIRED', compUntil: null });
+    const free = await add('PLUS', 'COMP', 'ACTIVE', at(200));
+    expect(await call('get', 'status')).toMatchObject({ store: 'COMP', compUntil: free.periodEnd.toISOString() });
+    await add('PLUS', 'APPLE', 'ACTIVE', at(5));
+    expect(await call('get', 'status')).toMatchObject({ tier: 'PLUS', store: 'APPLE', compUntil: free.periodEnd.toISOString() });
+    const studio = await add('STUDIO', 'APPLE', 'ACTIVE', at(4));
+    studio.updatedAt = at(-50);
+    expect(await call('get', 'status')).toMatchObject({ tier: 'STUDIO', store: 'APPLE', isStudio: true, compUntil: free.periodEnd.toISOString() });
+    free.periodEnd = at(-1);
+    expect((await call('get', 'status')).compUntil).toBeNull();
   });
 });

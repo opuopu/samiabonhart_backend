@@ -15,6 +15,10 @@ const raw = (over: Partial<TRawMetrics> = {}): TRawMetrics => ({
   disputes: 3,
   plusTrialStarts: 12,
   plusTrialConversions: 4,
+  studioTrialStarts: 3,
+  studioTrialConversions: 2,
+  plusMembers: 20,
+  studioMembers: 5,
   lockedProfileTaps: 90,
   meetupRsvps: 15,
   bookingsWithin14DaysOfMeetup: 6,
@@ -43,7 +47,8 @@ describe('metrics math', () => {
     expect(m.cancellationsByTier).toEqual({ free: 3, credit: 2, late: 1, noShow: 1, creator: 2, total: 9 });
     expect(m.disputesPer100Bookings).toEqual({ disputes: 3, bookings: 50, rate: 6 });
     expect(m).toMatchObject({
-      plusTrialStarts: 12, plusTrialConversions: 4, lockedProfileTaps: 90, meetupRsvps: 15, bookingsWithin14DaysOfMeetup: 6, offAppReports: 2,
+      plusTrialStarts: 12, plusTrialConversions: 4, studioTrialStarts: 3, studioTrialConversions: 2, plusMembers: 20, studioMembers: 5,
+      lockedProfileTaps: 90, meetupRsvps: 15, bookingsWithin14DaysOfMeetup: 6, offAppReports: 2,
     });
   });
 

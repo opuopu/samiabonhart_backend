@@ -647,4 +647,9 @@ it('the assistant policy follows the live windows', async () => {
   expect(text).toContain('15 minutes for a "Now" request');
   expect(text).toContain('12 hours for over 3 days');
   expect(text).not.toMatch(/24 hours to accept/);
+  expect(text).toContain('Safety, for people who met on Makora');
+  expect(text).not.toContain('Studio');
+  await h.db.businessRule.create({ data: { key: 'STUDIO_ENABLED', value: true } });
+  clearBusinessRuleCache();
+  expect(await buildPolicyText()).toContain('manage it in the app under Studio');
 });

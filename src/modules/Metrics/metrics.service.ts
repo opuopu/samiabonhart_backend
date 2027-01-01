@@ -12,7 +12,7 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
   const { from, to } = range;
   const inRange = (col: Prisma.Sql) => Prisma.sql`${col} >= ${from} AND ${col} < ${to}`;
 
-  const [roles, cities, median, cancels, scalars, sources, creatorCities, accepted] = await Promise.all([
+  const [roles, cities, median, cancels, scalars, sources, creatorCities, members, accepted] = await Promise.all([
     prisma.$queryRaw<{ role: string; n: number }[]>`
       SELECT "role"::text AS "role", COUNT(*)::int AS "n" FROM "users"
       WHERE ${inRange(Prisma.sql`"createdAt"`)} AND "role" <> 'ADMIN' GROUP BY "role"`,
@@ -47,8 +47,10 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
         (SELECT COALESCE(SUM("priceCents"), 0) FROM "bookings" WHERE "status" = 'RELEASED' AND ${inRange(Prisma.sql`"releasedAt"`)})::bigint AS "gmvCents",
         (SELECT COALESCE(SUM("platformFeeCents"), 0) FROM "bookings" WHERE "status" = 'RELEASED' AND ${inRange(Prisma.sql`"releasedAt"`)})::bigint AS "platformFeeCents",
         (SELECT COUNT(DISTINCT "bookingId") FROM "booking_events" WHERE "to" = 'DISPUTED' AND ${inRange(Prisma.sql`"at"`)})::int AS "disputes",
-        (SELECT COUNT(*) FROM "subscriptions" WHERE ${inRange(Prisma.sql`"trialStartedAt"`)})::int AS "trialStarts",
-        (SELECT COUNT(*) FROM "subscriptions" WHERE ${inRange(Prisma.sql`"trialConvertedAt"`)})::int AS "trialConversions",
+        (SELECT COUNT(*) FROM "subscriptions" WHERE ${inRange(Prisma.sql`"trialStartedAt"`)} AND "tier" = 'PLUS')::int AS "trialStarts",
+        (SELECT COUNT(*) FROM "subscriptions" WHERE ${inRange(Prisma.sql`"trialStartedAt"`)} AND "tier" = 'STUDIO')::int AS "studioTrialStarts",
+        (SELECT COUNT(*) FROM "subscriptions" WHERE ${inRange(Prisma.sql`"trialConvertedAt"`)} AND "tier" = 'PLUS')::int AS "trialConversions",
+        (SELECT COUNT(*) FROM "subscriptions" WHERE ${inRange(Prisma.sql`"trialConvertedAt"`)} AND "tier" = 'STUDIO')::int AS "studioTrialConversions",
         (SELECT COUNT(*) FROM "analytics_events" WHERE "kind" = ${ANALYTICS_KIND.lockedTap} AND ${inRange(Prisma.sql`"createdAt"`)})::int AS "lockedTaps",
         (SELECT COUNT(*) FROM "meetup_rsvps" WHERE "paymentStatus" IN ('FREE', 'PAID') AND ${inRange(Prisma.sql`"createdAt"`)})::int AS "meetupRsvps",
         (SELECT COUNT(*) FROM "bookings" b WHERE ${inRange(Prisma.sql`b."createdAt"`)} AND EXISTS (
@@ -71,6 +73,15 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
         WHERE cp."status" = 'APPROVED' AND u."deletedAt" IS NULL
       ) c
       GROUP BY LOWER(c."city") ORDER BY "n" DESC, "city" ASC NULLS LAST`,
+    // People with a plan right now, trials and free Plus included. Someone with both counts for Studio only.
+    prisma.$queryRaw<{ plus: number; studio: number }[]>`
+      SELECT COUNT(*) FILTER (WHERE NOT p."studio")::int AS "plus", COUNT(*) FILTER (WHERE p."studio")::int AS "studio"
+      FROM (
+        SELECT s."userId", BOOL_OR(s."tier" = 'STUDIO') AS "studio"
+        FROM "subscriptions" s JOIN "users" u ON u."id" = s."userId"
+        WHERE u."deletedAt" IS NULL AND s."status" IN ('TRIAL', 'ACTIVE', 'GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > ${now.toISOString()}::timestamp)
+        GROUP BY s."userId"
+      ) p`,
     // Bookings accepted in the period: the client's first accepted one ever, or a later one.
     prisma.$queryRaw<{ first: number; repeat: number }[]>`
       SELECT COUNT(*) FILTER (WHERE a."nth" = 1)::int AS "first", COUNT(*) FILTER (WHERE a."nth" > 1)::int AS "repeat"
@@ -94,6 +105,10 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
     disputes: n(s.disputes),
     plusTrialStarts: n(s.trialStarts),
     plusTrialConversions: n(s.trialConversions),
+    studioTrialStarts: n(s.studioTrialStarts),
+    studioTrialConversions: n(s.studioTrialConversions),
+    plusMembers: n(members[0]?.plus),
+    studioMembers: n(members[0]?.studio),
     lockedProfileTaps: n(s.lockedTaps),
     meetupRsvps: n(s.meetupRsvps),
     bookingsWithin14DaysOfMeetup: n(s.afterMeetup),

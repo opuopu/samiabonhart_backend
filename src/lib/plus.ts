@@ -32,3 +32,22 @@ export async function isStudio(userId: string, now: Date = new Date()): Promise<
   });
   return sub !== null;
 }
+
+type TPlanRow = { tier: 'PLUS' | 'STUDIO'; store: string; status: string; periodEnd: Date | null; updatedAt: Date };
+
+/** The same rule as isPlus and isStudio, for a row that is already loaded. */
+export const isActivePlan = (r: Pick<TPlanRow, 'status' | 'periodEnd'>, now: Date = new Date()): boolean =>
+  (ACTIVE_STATUSES as readonly string[]).includes(r.status) && (!r.periodEnd || r.periodEnd > now);
+
+/** The plan to show: active Studio, active Plus from a store, active free Plus, then the one that ended last. */
+export function pickPlan<T extends TPlanRow>(rows: T[], now: Date = new Date()): T | null {
+  const rank = (r: T) => (!isActivePlan(r, now) ? 3 : r.tier === 'STUDIO' ? 0 : r.store !== 'COMP' ? 1 : 2);
+  const end = (r: T) => r.periodEnd?.getTime() ?? r.updatedAt.getTime();
+  return [...rows].sort((a, b) => rank(a) - rank(b) || (rank(a) === 3 ? end(b) - end(a) : 0) || b.updatedAt.getTime() - a.updatedAt.getTime())[0] ?? null;
+}
+
+/** The plan this user has now, and whether only the store can cancel it. */
+export async function currentPlan(userId: string, now: Date = new Date()): Promise<{ tier: 'PLUS' | 'STUDIO' | null; inStore: boolean }> {
+  const plan = pickPlan(await prisma.subscription.findMany({ where: { userId } }), now);
+  return plan && isActivePlan(plan, now) ? { tier: plan.tier, inStore: plan.store !== 'COMP' } : { tier: null, inStore: false };
+}

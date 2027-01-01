@@ -43,6 +43,14 @@ describe('Plus trial ending reminder', () => {
     expect(calls()).toHaveLength(1);
   });
 
+  it('names the plan of the trial', async () => {
+    await h.db.subscription.create({ data: { id: 's1', userId: 'u1', tier: 'STUDIO', status: 'TRIAL', store: 'APPLE', periodEnd: inH(20) } });
+    expect(await runPlusTrialReminders(now)).toBe(1);
+    expect(calls()[0].slice(3)).toEqual([
+      'Your Makora Studio trial ends tomorrow', 'Your Makora Studio trial ends tomorrow. Your plan starts after that unless you cancel it in your app store settings.',
+    ]);
+  });
+
   it('a new trial clears the guard; a paid renewal marks the conversion', () => {
     expect(trialMarks(null, { status: 'TRIAL', trial: true }, now)).toEqual({ trialStartedAt: now, trialConvertedAt: null, reminderAt: null });
     expect(trialMarks({ trial: true }, { status: 'TRIAL', trial: true }, now)).toEqual({});

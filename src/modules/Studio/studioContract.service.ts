@@ -16,7 +16,7 @@ import {
   assertOpen, contractNotFound, copyKeyFor, INCLUDE, sentKey, sha256, statusNow, TContract, withContract, withEntry,
 } from './studioContract.shared';
 import { ensureSignedPdf } from './studioContract.sign';
-import { buildText, missingFields, OWN_PDF, readFields, TFieldValues } from './studioContract.templates';
+import { buildText, depositTooHigh, missingFields, OWN_PDF, readFields, TFieldValues } from './studioContract.templates';
 import { TContractCreate, TContractUpdate } from './studioContract.validation';
 
 /** Small enough to be emailed with the signature page. */
@@ -30,6 +30,12 @@ const PDF_MESSAGE: Record<TPdfProblem, string> = {
 const pdfError = (message: string) => codedError(httpStatus.BAD_REQUEST, message, 'STUDIO_CONTRACT_PDF');
 const fileUnavailable = (message: string) => codedError(httpStatus.SERVICE_UNAVAILABLE, message, 'STUDIO_FILE_UNAVAILABLE');
 const notDraft = () => codedError(httpStatus.CONFLICT, 'This contract was already sent, so it cannot be changed.', 'STUDIO_CONTRACT_SENT');
+
+/** `fields` holds the label like STUDIO_CONTRACT_FIELDS does, `keys` the field keys of the template. */
+function assertDeposit(values: TFieldValues) {
+  if (!depositTooHigh(values)) return;
+  throw codedError(httpStatus.BAD_REQUEST, 'The deposit cannot be higher than the price.', 'STUDIO_CONTRACT_DEPOSIT', { fields: ['Deposit'], keys: ['depositCents'] });
+}
 
 const fileIdOf = (c: TContract) => (c.templateKey === OWN_PDF ? ((c.fields as { fileId?: string }).fileId ?? null) : null);
 
@@ -88,6 +94,7 @@ async function fieldsFor(creatorId: string, templateKey: string, fields: Record<
   }
   const { values, bad } = readFields(templateKey, fields);
   if (bad.length) throw codedError(httpStatus.BAD_REQUEST, `Please check: ${bad.join(', ')}.`, 'STUDIO_CONTRACT_FIELDS', { fields: bad });
+  assertDeposit(values);
   return values;
 }
 
@@ -122,6 +129,7 @@ async function create(creatorId: string, input: TContractCreate) {
 async function duplicate(creatorId: string, id: string) {
   const c = await own(creatorId, id);
   await checkClient(creatorId, c.clientId);
+  if (c.templateKey !== OWN_PDF) assertDeposit(c.fields as TFieldValues);
   const fileId = fileIdOf(c);
   // The uploaded PDF may be deleted by now: then the draft asks for a new one.
   const gone = fileId && !(await prisma.studioFile.findFirst({ where: { id: fileId, creatorId, status: 'READY', deletedAt: null } }));
@@ -164,6 +172,7 @@ async function fixContent(c: TContract): Promise<{ bodyText: string; bodyHash: s
   if (c.templateKey !== OWN_PDF) {
     const missing = missingFields(c.templateKey, c.fields as TFieldValues);
     if (missing.length) throw codedError(httpStatus.BAD_REQUEST, `Please fill in: ${missing.join(', ')}.`, 'STUDIO_CONTRACT_FIELDS', { fields: missing });
+    assertDeposit(c.fields as TFieldValues);
     const { text, unsupported } = toPrintable(textOf(c));
     if (unsupported.length) {
       throw codedError(httpStatus.BAD_REQUEST, `Please remove these characters, they cannot be shown in the PDF: ${unsupported.slice(0, 10).join(' ')}`, 'STUDIO_CONTRACT_TEXT');

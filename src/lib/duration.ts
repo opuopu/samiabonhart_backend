@@ -1,4 +1,4 @@
-const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 
 /** Exact length in words: 45 -> "45 minutes", 60 -> "1 hour", 90 -> "90 minutes", 720 -> "12 hours". */
 export function fmtMinutes(minutes: number): string {

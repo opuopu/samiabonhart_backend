@@ -173,6 +173,57 @@ describe('sending', () => {
   });
 });
 
+describe('the deposit', () => {
+  const TOO_HIGH = { ...FIELDS, feeCents: 80_000, depositCents: 90_000 };
+  const refused = (r: { status: number; body: any }) => {
+    expect(r.status).toBe(400);
+    expect(r.body).toMatchObject({ code: 'STUDIO_CONTRACT_DEPOSIT', data: { fields: ['Deposit'], keys: ['depositCents'] } });
+  };
+
+  it('cannot be higher than the price: create, edit, copy and send', async () => {
+    refused(await make({ fields: TOO_HIGH }));
+    expect(h.db.studioContract.rows).toHaveLength(0);
+    const { id } = (await make()).body.data;
+    refused(await as('anna', 'patch', `/contracts/${id}`, { fields: TOO_HIGH }));
+    expect(row(id).fields).toEqual(FIELDS);
+    // Saved before this rule.
+    row(id).fields = TOO_HIGH;
+    refused(await as('anna', 'post', `/contracts/${id}/duplicate`));
+    refused(await as('anna', 'post', `/contracts/${id}/send`));
+    expect(row(id).status).toBe('DRAFT');
+    expect(h.db.studioContract.rows).toHaveLength(1);
+    expect(h.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('reads well below, at and without the price', async () => {
+    const text = async (fields: object) => (await make({ fields: { ...FIELDS, feeCents: 80_000, ...fields } })).body.data.previewText;
+    expect(await text({ depositCents: 20_000 })).toContain('will pay $800.00. Of this, $200.00 is a deposit, due before the shoot.');
+    const full = await text({ depositCents: 80_000 });
+    expect(full).toContain('will pay $800.00. The full amount is a deposit, due before the shoot.');
+    expect(full).not.toContain('Of this');
+    expect(await text({ depositCents: 0 })).not.toContain('is a deposit');
+    // A draft without a price yet can be saved.
+    expect((await make({ fields: { depositCents: 20_000 } })).status).toBe(201);
+  });
+
+  it('leaves the text of a sent contract as it was', async () => {
+    const { id, token, hash } = await sent();
+    Object.assign(row(id), { fields: TOO_HIGH, bodyText: 'Old text, 7 day(s)' });
+    expect((await as('anna', 'get', `/contracts/${id}`)).body.data.previewText).toBe('Old text, 7 day(s)');
+    expect((await pub('get', token)).body.data).toMatchObject({ bodyText: 'Old text, 7 day(s)', hash });
+  });
+
+  it('uses the right singular and plural', async () => {
+    const days = async (cancelDays?: number) => (await make({ fields: { ...FIELDS, cancelDays } })).body.data.previewText;
+    expect(await days(1)).toContain('at least 1 day before');
+    expect(await days(7)).toContain('at least 7 days before');
+    expect(await days(undefined)).toContain('at least ________ days before');
+    const retainer = (await make({ templateKey: 'RETAINER', fields: { months: 1, noticeDays: 14 } })).body.data.previewText;
+    expect(retainer).toContain('goes on for 1 month.');
+    expect(retainer).toContain('the other 14 days before.');
+  });
+});
+
 describe('a copy', () => {
   it('of an expired contract is a new draft that can be sent, and the old one stays', async () => {
     const a = await sent();

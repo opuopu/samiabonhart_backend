@@ -1,4 +1,5 @@
 import { cleanText } from '../../lib/cleanText';
+import { plural } from '../../lib/duration';
 
 // Contract templates (ADR-0026).
 // LEGAL REVIEW PENDING: the wording below, and CONSENT_TEXT, are waiting for a lawyer's review.
@@ -8,7 +9,7 @@ export type TFieldType = 'text' | 'long' | 'date' | 'money' | 'number';
 export type TField = { key: string; label: string; type: TFieldType; required: boolean; max: number };
 export type TParties = { creatorName: string; businessName: string | null; clientName: string; clientCompany: string | null };
 type TFill = (key: string) => string;
-type TTemplate = { key: string; title: string; summary: string; fields: TField[]; sections: (f: TFill) => [heading: string, text: string][] };
+type TTemplate = { key: string; title: string; summary: string; fields: TField[]; sections: (f: TFill, v: TFieldValues) => [heading: string, text: string][] };
 
 export const OWN_PDF = 'OWN_PDF';
 export const LEGAL_NOTE = 'General form, not legal advice.';
@@ -18,10 +19,18 @@ export const CONSENT_TEXT =
   + 'My name, the time, my IP address and my device are saved as a record of it.';
 
 const BLANK = '________';
+/** `3 days`, `1 day`, or a blank line with the plural while the number is missing. */
+const count = (v: string | number | undefined, unit: string) => (typeof v === 'number' ? plural(v, unit) : `${BLANK} ${unit}s`);
 const MAX_MONEY_CENTS = 99_999_999;
 
 const field = (key: string, label: string, type: TFieldType, required = true, max?: number): TField =>
   ({ key, label, type, required, max: max ?? { text: 160, long: 2000, date: 10, money: MAX_MONEY_CENTS, number: 365 }[type] });
+
+function depositText(f: TFill, v: TFieldValues): string {
+  if (!v.depositCents) return '';
+  if (v.depositCents === v.feeCents) return ' The full amount is a deposit, due before the shoot.';
+  return ` Of this, ${f('depositCents')} is a deposit, due before the shoot.`;
+}
 
 const TEMPLATES: TTemplate[] = [
   {
@@ -39,11 +48,11 @@ const TEMPLATES: TTemplate[] = [
       field('usage', 'How the client may use the content', 'long'),
       field('extra', 'Anything else', 'long', false),
     ],
-    sections: (f) => [
+    sections: (f, v) => [
       ['The shoot', `The creator will do a content shoot for the client on ${f('shootDate')} at ${f('location')}.`],
       ['What is delivered', `${f('deliverables')}\nThe creator will deliver this by ${f('deliveryDate')}.`],
-      ['Price', `The client will pay ${f('feeCents')}.${f('depositCents') ? ` Of this, ${f('depositCents')} is a deposit, due before the shoot.` : ''}`],
-      ['Changing or cancelling', `Either side can cancel or ask for a new date by writing to the other at least ${f('cancelDays')} day(s) before the shoot. If the client cancels later than that, the creator may keep the deposit, if there is one. If the creator cancels, the creator returns everything the client has paid.`],
+      ['Price', `The client will pay ${f('feeCents')}.${depositText(f, v)}`],
+      ['Changing or cancelling', `Either side can cancel or ask for a new date by writing to the other at least ${count(v.cancelDays, 'day')} before the shoot. If the client cancels later than that, the creator may keep the deposit, if there is one. If the creator cancels, the creator returns everything the client has paid.`],
       ['Use of the content', `${f('usage')}\nThe creator keeps the copyright unless both sides agree otherwise in writing.`],
     ],
   },
@@ -84,11 +93,11 @@ const TEMPLATES: TTemplate[] = [
       field('usage', 'How the client may use the content', 'long'),
       field('extra', 'Anything else', 'long', false),
     ],
-    sections: (f) => [
-      ['Time', `The work starts on ${f('startDate')} and goes on ${f('months') ? `for ${f('months')} month(s)` : 'until one side ends it'}.`],
+    sections: (f, v) => [
+      ['Time', `The work starts on ${f('startDate')} and goes on ${f('months') ? `for ${count(v.months, 'month')}` : 'until one side ends it'}.`],
       ['Work each month', f('monthlyWork')],
       ['Price', `The client will pay ${f('monthlyFeeCents')} each month, on day ${f('payDay')} of the month.`],
-      ['Ending it', `Either side can end this contract by writing to the other ${f('noticeDays')} day(s) before. Work done until then is paid.`],
+      ['Ending it', `Either side can end this contract by writing to the other ${count(v.noticeDays, 'day')} before. Work done until then is paid.`],
       ['Use of the content', `${f('usage')}\nThe creator keeps the copyright unless both sides agree otherwise in writing.`],
     ],
   },
@@ -123,6 +132,10 @@ export function readFields(key: string, raw: Record<string, unknown>): { values:
 export const missingFields = (key: string, values: TFieldValues): string[] =>
   (byKey(key)?.fields ?? []).filter((f) => f.required && values[f.key] === undefined).map((f) => f.label);
 
+/** A draft may still miss its price; sending asks for it. */
+export const depositTooHigh = (values: TFieldValues): boolean =>
+  typeof values.depositCents === 'number' && typeof values.feeCents === 'number' && values.depositCents > values.feeCents;
+
 const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (v: string) => new Date(v).toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' });
 
@@ -137,7 +150,7 @@ export function buildText(key: string, title: string, values: TFieldValues, p: T
     if (f.type === 'money') return money(Number(v));
     return f.type === 'date' ? day(String(v)) : String(v);
   };
-  const sections = t.sections(fill);
+  const sections = t.sections(fill, values);
   if (fill('extra')) sections.push(['Also agreed', fill('extra')]);
   const party = (name: string, company: string | null) => (company && company !== name ? `${name}, ${company}` : name);
   return [

@@ -39,7 +39,14 @@ beforeEach(async () => {
   h.sendEmail.mockResolvedValue(true);
   const db: any = makeDb();
   h.db = db;
-  for (const t of ['adminUser', 'subscription', 'studioClient', 'studioProject', 'studioInvoice', 'studioContract', 'studioFile']) db[t] = table(t);
+  for (const t of ['adminUser', 'subscription', 'studioClient', 'studioProject', 'studioContract', 'studioFile']) db[t] = table(t);
+  // "Paid" compares two columns. The fake knows neither column references nor NOT: every invoice here has 5000 paid.
+  const invoices = table('studioInvoice');
+  db.studioInvoice = {
+    ...invoices, fields: { paidCents: 5000 },
+    count: async ({ where: { NOT, ...where } }: any) =>
+      (await invoices.count({ where })) - (NOT ? await invoices.count({ where: { ...where, OR: [NOT] } }) : 0),
+  };
   db.agencyLead = table('agencyLead', () => ({ status: 'NEW' }));
   db.studioPayment = { aggregate: async () => ({ _sum: { amountCents: 5000, refundedCents: null } }) };
   for (const role of ['OWNER', 'ADMIN', 'SUPPORT', 'DEVELOPER']) {
@@ -136,8 +143,11 @@ describe('admin', () => {
   it('gives flat Studio numbers only', async () => {
     await h.db.subscription.create({ data: { userId: 'u1', tier: 'STUDIO', status: 'ACTIVE', periodEnd: null } });
     await h.db.studioClient.create({ data: { name: 'Private Person', archivedAt: null } });
+    const invoice = { status: 'PAID', sentAt: new Date(), paidCents: 5000 };
+    await h.db.studioInvoice.create({ data: { ...invoice, refundedCents: 0 } });
+    await h.db.studioInvoice.create({ data: { ...invoice, refundedCents: 5000 } }); // given back in full: not paid
     const { data } = (await admin('OWNER', 'get', '/studio/overview')).body;
-    expect(data).toMatchObject({ activeCreators: 1, clients: 1, cardPaidCents: 5000, cardRefundedCents: 0 });
+    expect(data).toMatchObject({ activeCreators: 1, clients: 1, invoicesSent: 2, invoicesPaid: 1, cardPaidCents: 5000, cardRefundedCents: 0 });
     for (const v of Object.values(data)) expect(['number', 'boolean']).toContain(typeof v);
   });
 });

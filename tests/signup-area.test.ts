@@ -330,14 +330,14 @@ describe('submit', () => {
     const provider = makeProvider();
     setPaymentProvider(provider);
     await seed(h.db);
-    const asClient = requestBooking(USER, { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', agree: true } as any);
+    const asClient = requestBooking(USER, { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', placeText: 'Cafe Rio', agree: true } as any);
     expect(await codeOf(asClient)).toBe('403:SIGNUP_AREA_CLOSED');
     expect(provider.calls).toHaveLength(0);
   });
 });
 
 describe('booking', () => {
-  const book = () => requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', agree: true } as any);
+  const book = () => requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', placeText: 'Cafe Rio', agree: true } as any);
 
   it('a client outside gets 403 before any payment; an existing user can book', async () => {
     const provider = makeProvider();

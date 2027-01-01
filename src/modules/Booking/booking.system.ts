@@ -1,3 +1,4 @@
+import { momentText } from '../../lib/dateText';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { emitToRoom, threadRoom } from '../../realtime/io';
@@ -26,10 +27,8 @@ export const SYSTEM_TEXT = {
   rescheduleCancelled: 'New time request withdrawn.',
 } as const;
 
-/** Readable UTC time for system rows; the app shows the booking time in local time next to it. */
-export function fmtWhen(d: Date): string {
-  return `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-}
+/** Time in system rows and notices. The app finds it in the text and shows it in the phone's own time. */
+export const fmtWhen = momentText;
 
 /** Post system rows after a change is saved. Never fails the action that triggered it. */
 export async function systemNote(bookingId: string, ...bodies: string[]) {

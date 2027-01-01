@@ -24,7 +24,7 @@ const book = (extra: Record<string, unknown> = {}) =>
   S.requestBooking(CLIENT, {
     offerId: 'offer-1',
     startsAt: inHours(72).toISOString(),
-    whereKind: 'MY_LOCATION',
+    whereKind: 'MY_LOCATION', placeText: 'Cafe Rio',
     placeText: 'Cafe Rio, Main St',
     agree: true,
     ...extra,

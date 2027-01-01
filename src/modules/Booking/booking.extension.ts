@@ -3,6 +3,7 @@ import httpStatus from 'http-status';
 import { z } from 'zod';
 import AppError, { codedError } from '../../errors/AppError';
 import { checkContact, contactBlocked } from '../../lib/contactBlocker';
+import { dayNote, dayText } from '../../lib/dateText';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
 import catchAsync from '../../utils/catchAsync';
@@ -30,8 +31,8 @@ async function loadParty(bookingId: string, userId: string, side: 'client' | 'cr
   return { b, clientId: b.clientId, creatorUserId: creator.userId };
 }
 
-/** Day of a date for notifications and chat rows (UTC; the apps show the local date on the booking). */
-const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+/** Day in notifications (the payload lets the app show the phone's own day) and in chat rows. */
+const day = dayText;
 
 async function current(bookingId: string) {
   const b = await prisma.booking.findUnique({ where: { id: bookingId } });
@@ -69,7 +70,7 @@ export async function requestExtension(creatorUserId: string, bookingId: string,
       data: { id, bookingId, by: 'CREATOR', requestedById: creatorUserId, previousDueAt: due, newDueAt, reason, status: 'PENDING', createdAt: now },
     });
   });
-  tell(clientId, 'booking.extension_requested', { bookingId, extensionId: id, newDueAt: newDueAt.toISOString() }, 'Your creator asked for more time',
+  tell(clientId, 'booking.extension_requested', { bookingId, extensionId: id, newDueAt: newDueAt.toISOString(), ...dayNote(newDueAt, day(newDueAt)) }, 'Your creator asked for more time',
     `They would like to deliver by ${day(newDueAt)}. Accept or decline in the booking.`);
   await systemNote(bookingId, SYSTEM_TEXT.extensionRequested(day(newDueAt)));
   return current(bookingId);
@@ -96,10 +97,10 @@ export async function answerExtension(clientId: string, bookingId: string, exten
   });
   const p = { bookingId, extensionId, newDueAt: ext.newDueAt.toISOString() };
   if (accept) {
-    tell(creatorUserId, 'booking.extension_accepted', p, 'More time accepted', `Your client accepted. Deliver by ${day(ext.newDueAt)}.`);
+    tell(creatorUserId, 'booking.extension_accepted', { ...p, ...dayNote(ext.newDueAt, day(ext.newDueAt)) }, 'More time accepted', `Your client accepted. Deliver by ${day(ext.newDueAt)}.`);
     await systemNote(bookingId, SYSTEM_TEXT.extensionAccepted(day(ext.newDueAt)));
   } else {
-    tell(creatorUserId, 'booking.extension_declined', p, 'More time declined', `Your client declined. Delivery is still due ${b.deliveryDueAt ? day(b.deliveryDueAt) : 'on the same date'}.`);
+    tell(creatorUserId, 'booking.extension_declined', { ...p, ...(b.deliveryDueAt ? dayNote(b.deliveryDueAt, day(b.deliveryDueAt)) : {}) }, 'More time declined', `Your client declined. Delivery is still due ${b.deliveryDueAt ? day(b.deliveryDueAt) : 'on the same date'}.`);
     await systemNote(bookingId, SYSTEM_TEXT.extensionDeclined);
   }
   return current(bookingId);

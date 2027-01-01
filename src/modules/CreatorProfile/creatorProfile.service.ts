@@ -6,6 +6,7 @@ import { REAPPLY_TOO_SOON } from '../CreatorAccess/creatorAccess.constant';
 import { contactBlocked, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
 import { ruleNumber } from '../../lib/ruleNumber';
+import { dayText } from '../../lib/dateText';
 import { prisma } from '../../lib/prisma';
 import { AVAILABLE_NOW_FLOOR_MIN, FREE_PROFILE_STYLES, needsGear } from './creatorProfile.constant';
 import { recordViolation } from '../Strike/violation.service';
@@ -167,7 +168,7 @@ const submit = async (userId: string) => {
   if (creator.status === 'SUSPENDED') throw new AppError(httpStatus.FORBIDDEN, 'Your profile is suspended');
   const reapplyAt = await canReapplyAt(creator);
   if (reapplyAt && reapplyAt > new Date()) {
-    throw codedError(httpStatus.CONFLICT, `You can submit again after ${reapplyAt.toISOString().slice(0, 10)}.`, REAPPLY_TOO_SOON);
+    throw codedError(httpStatus.CONFLICT, `You can submit again after ${dayText(reapplyAt)}.`, REAPPLY_TOO_SOON);
   }
   // Photo, name, place, genres and work samples must be done first: 422 CREATOR_NOT_READY. ID and payouts come later.
   await assertCreatorReady(userId, SUBMIT_NEEDS);

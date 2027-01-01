@@ -421,3 +421,16 @@ describe('normal bookings', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(201);
   });
 });
+
+describe('the place of an in-person offer', () => {
+  it('the client gives their address when the session is at their place, and a blocked one names the field', async () => {
+    const { id } = await sent();
+    const none = await accept(id, { whereKind: 'MY_LOCATION', placeText: ' ' });
+    expect([none.status, none.body.code]).toEqual([400, 'PLACE_REQUIRED']);
+    const contact = await accept(id, { whereKind: 'MY_LOCATION', placeText: 'mail ana@mail.com' });
+    expect(contact.status).toBe(400);
+    expect(contact.body.message).toContain('in the address.');
+    expect(payments(id)).toHaveLength(0);
+    expect((await accept(id, { whereKind: 'MY_LOCATION', placeText: '12 Ocean Drive' })).body.data.booking).toMatchObject({ whereKind: 'MY_LOCATION', placeText: '12 Ocean Drive' });
+  });
+});

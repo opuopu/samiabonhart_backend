@@ -46,7 +46,7 @@ const wallet = (amountCents: number) => h.db.creditEntry.create({ data: { userId
 const link = (userId = CLIENT) => ReferralService.redeem(userId, CODE);
 
 async function book(extra: Record<string, unknown> = {}, startsIn = 72) {
-  const res = await S.requestBooking(CLIENT, { offerId: 'offer-1', startsAt: inHours(startsIn).toISOString(), whereKind: 'MY_LOCATION', agree: true, ...extra } as any);
+  const res = await S.requestBooking(CLIENT, { offerId: 'offer-1', startsAt: inHours(startsIn).toISOString(), whereKind: 'MY_LOCATION', placeText: 'Cafe Rio', agree: true, ...extra } as any);
   if (res.cardCents > 0) await S.confirmCardHold(`pi_${res.booking.id}`, res.cardCents);
   return res;
 }
@@ -218,7 +218,7 @@ describe('who gets the discount', () => {
 
   it('the payment sheet can be opened again for the same amount', async () => {
     await link();
-    const res = await S.requestBooking(CLIENT, { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', agree: true } as any);
+    const res = await S.requestBooking(CLIENT, { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', placeText: 'Cafe Rio', agree: true } as any);
     expect(await S.getPaymentSecret(CLIENT, res.booking.id)).toMatchObject({ cardCents: 5000 });
   });
 
@@ -277,7 +277,7 @@ describe('who gets the discount', () => {
     const { creator, offer } = { creator: h.db.creatorProfile.rows[0], offer: h.db.offer.rows[0] };
     const place = () => S.placeRequest(CLIENT, {
       creator, offer, now: new Date(), prepare: async () => null,
-      booking: { kind: 'SCHEDULED', startsAt: inHours(72), expiresAt: inHours(5), whereKind: 'MY_LOCATION' },
+      booking: { kind: 'SCHEDULED', startsAt: inHours(72), expiresAt: inHours(5), whereKind: 'MY_LOCATION', placeText: 'Cafe Rio' },
     });
     const out = await Promise.allSettled([place(), place()]);
     expect(out.map((o) => o.status).sort()).toEqual(['fulfilled', 'rejected']);
@@ -689,7 +689,7 @@ describe('over HTTP', () => {
         expect((await call('helper', 'put', `/admin/business-rules/${key}`, { value: 0 })).status).toBe(403);
         expect((await call('boss', 'put', `/admin/business-rules/${key}`, { value: 0 })).status).toBe(200);
       }
-      expect(h.db.businessRule.rows.map((r: any) => r.value)).toEqual([0, 0]);
+      expect(h.db.businessRule.rows.filter((r: any) => r.key.startsWith('REFERRAL_')).map((r: any) => r.value)).toEqual([0, 0]);
     });
   });
 });

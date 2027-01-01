@@ -130,6 +130,10 @@ BUSINESS_RULE_DEFAULTS.REMOTE_SESSIONS_ENABLED = { value: false, note: 'Video an
 BUSINESS_RULE_DEFAULTS.CALL_OPEN_BEFORE_MIN = { value: 10, note: 'Minutes before the start when a video or audio call opens' };
 BUSINESS_RULE_DEFAULTS.CALL_GRACE_AFTER_MIN = { value: 15, note: 'Minutes after the planned end when a video or audio call closes' };
 
+// Scheduled bookings only; a Now booking has no such limit.
+BUSINESS_RULE_DEFAULTS.ON_THE_WAY_OPEN_BEFORE_MIN = { value: 180, note: 'Minutes before the start when the creator can tap "I am on my way"' };
+BUSINESS_RULE_DEFAULTS.CHECKIN_OPEN_BEFORE_MIN = { value: 60, note: 'Minutes before the start when the creator can check in with the code' };
+
 // Added by the earnings goal calculator (T-059).
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_DEFAULT = { value: 5, note: 'Earnings goal calculator: bookings per week the slider starts on' };
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_DEFAULT_CENTS = { value: 7500, note: 'Earnings goal calculator: starting rate (cents) when the creator has no active offer' };

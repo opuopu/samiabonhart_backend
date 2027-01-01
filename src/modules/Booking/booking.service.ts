@@ -26,7 +26,10 @@ import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
 import { assertClientMissedCall, callInfo } from './booking.call';
 import { AWAITING_DELIVERY, awaitsDelivery, deliveryDueAfter, deliveryDueFrom, deliveryInfo, isOverdue, needsDelivery } from './booking.delivery';
+import { arrivalInfo, assertCheckInOpen, assertOnTheWayOpen, sameStart } from './booking.arrival';
+import { fileInfo, moneyBackOf, myReviewOf } from './booking.extras';
 import { assertTransition } from './booking.machine';
+import { assertNoContact, placeFor } from './booking.place';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
 import { SYSTEM_TEXT, systemNote } from './booking.system';
@@ -430,7 +433,13 @@ export async function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
   void chatOfferId; void paymentIntentId; void acceptClaimedAt; void voidPending;
   if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents };
   // The creator is not told that other creators were asked too, nor about the discount Makora pays.
-  return { ...rest, placeText: b.acceptedAt ? b.placeText : null };
+  return {
+    ...rest,
+    placeText: b.acceptedAt ? b.placeText : null,
+    /** False when the client gave no place: the address is then not hidden but missing. */
+    placeSet: !!b.placeText || b.whereKind === 'VIDEO_CALL',
+    ...(await arrivalInfo(b)),
+  };
 }
 
 // ---------- client actions ----------
@@ -446,7 +455,8 @@ async function assertCanAsk(db: Tx, clientId: string, creatorId: string, groupId
   });
   const active = rows.filter((b) => !isUnpaidChatOffer(b));
   const open = groupId ? active.filter((b) => b.groupId === groupId && b.status === 'REQUESTED') : [];
-  if (active.length > open.length) throw new AppError(httpStatus.CONFLICT, 'You already have an active booking');
+  const other = active.find((b) => !open.includes(b));
+  if (other) throw codedError(httpStatus.CONFLICT, 'You already have an active booking', 'ACTIVE_BOOKING', { bookingId: other.id });
   if (open.some((b) => b.creatorId === creatorId)) throw new AppError(httpStatus.CONFLICT, 'You already asked this creator');
   if (open.length > 0 && open.length >= askMax) throw new AppError(httpStatus.CONFLICT, `You can ask up to ${askMax} creators at once`);
 }
@@ -484,10 +494,8 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
   if (isNow && !isAvailableNow(creator, now)) {
     throw new AppError(httpStatus.CONFLICT, 'This creator is offline. Choose someone available now, or schedule a time');
   }
-  if (checkContact(input.brief).blocked || checkContact(input.placeText).blocked) {
-    await recordViolation(clientId, 'NOTE', [...checkContact(input.brief).reasons, ...checkContact(input.placeText).reasons]);
-    throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a booking'));
-  }
+  await assertNoContact(clientId, input);
+  const placeText = placeFor(whereKind, input.placeText);
 
   const notFree = () => new AppError(httpStatus.CONFLICT, CREATOR_NOT_FREE);
   const session = { creatorId: creator.id, startsAt, durationMin: offer.durationMin };
@@ -515,7 +523,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
       startsAt,
       expiresAt,
       whereKind,
-      placeText: remote ? null : (input.placeText ?? null),
+      placeText,
       platforms: input.platforms ?? [],
       vibes: input.vibes ?? [],
       brief: input.brief ?? null,
@@ -1110,10 +1118,12 @@ export async function cancelByCreator(creatorUserId: string, bookingId: string) 
   await fullRefund(l, 'CANCELLED_BY_CREATOR', 'CREATOR_CANCEL', creatorUserId, { countCancel: true });
 }
 
-export async function onTheWay(creatorUserId: string, bookingId: string) {
+export async function onTheWay(creatorUserId: string, bookingId: string, now = new Date()) {
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
-  await prisma.$transaction((tx) => transition(tx, l.b, 'ON_THE_WAY', creatorUserId));
+  assertTransition(l.b.status, 'ON_THE_WAY');
+  await assertOnTheWayOpen(l.b, now);
+  await prisma.$transaction((tx) => transition(tx, l.b, 'ON_THE_WAY', creatorUserId, {}, undefined, sameStart(l.b)));
   announce(l, 'ON_THE_WAY', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.onTheWay);
 }
@@ -1125,6 +1135,8 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   assertTransition(l.b.status, 'STARTED');
   const max = await rule('CHECKIN_MAX_ATTEMPTS');
   if (l.b.checkInLockedAt || l.b.codeAttempts >= max) throw new AppError(httpStatus.LOCKED, 'Check-in is locked. Contact support.');
+  // Before the code is looked at, so an early try never counts as a wrong one.
+  await assertCheckInOpen(l.b, now);
   if (!sameCode(code, l.b.sessionCode)) {
     const left = Math.max(0, max - l.b.codeAttempts - 1);
     const res = await prisma.booking.updateMany({
@@ -1146,7 +1158,7 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   // The delivery clock starts when the session ends. Lessons and calls have nothing to deliver, so no date.
   const offer = await prisma.offer.findUnique({ where: { id: l.b.offerId } });
   const deliveryDueAt = needsDelivery(offer?.mode, l.b.format) ? await deliveryDueFrom(now, l.b.durationMin) : null;
-  await prisma.$transaction((tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now, deliveryDueAt }));
+  await prisma.$transaction((tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now, deliveryDueAt }, undefined, sameStart(l.b)));
   announce(l, 'STARTED', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.checkedIn, SYSTEM_TEXT.started);
 }
@@ -1533,9 +1545,9 @@ export async function getBooking(userId: string, bookingId: string) {
   const [extra] = await withCounterparts([l.b], viewer);
   return {
     ...(await viewFor(l.b, viewer)),
-    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
+    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), myReview: await myReviewOf(l.b), moneyBack: await moneyBackOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
     ...extra,
-    deliveries: deliveries.map((d) => (unlocked ? d : { ...d, fileUrl: null, previewUrl: safePreview(d.previewUrl) })),
+    deliveries: deliveries.map((d) => ({ ...d, ...fileInfo(d.fileUrl), ...(unlocked ? {} : { fileUrl: null, previewUrl: safePreview(d.previewUrl) }) })),
     downloadsUnlocked: unlocked,
     changeRequests,
     deliveryNotes,

@@ -1,7 +1,6 @@
 import httpStatus from 'http-status';
 import type { Booking, ChatOffer, Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
-import { checkContact } from '../../lib/contactBlocker';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
@@ -10,6 +9,7 @@ import {
   assertCreatorCanWork, cardPartOf, closeChatOfferPayment, completeChatOfferPayment, pendingHoldIds, placeRequest,
   recoverClaim, TCreatorRow, viewFor,
 } from '../Booking/booking.service';
+import { assertNoContact, placeFor } from '../Booking/booking.place';
 import { assertBookable } from '../CreatorProfile/creatorLive';
 import { isBlockedEitherWay } from '../Message/message.service';
 import { CREATOR_NOT_FREE, studioBusy, studioBusyLocked } from '../Studio/studio.busy';
@@ -17,7 +17,6 @@ import { assertRemoteBookable, isRemote, OFFER_UNAVAILABLE } from '../Offer/offe
 import { checkBookingPayment } from '../Payment/payment.confirm';
 import { NO_SHEET_CUSTOMER, sheetCustomerForIntent } from '../Payment/payment.customer';
 import { getPaymentProvider } from '../Payment/payment.provider';
-import { recordViolation } from '../Strike/violation.service';
 import { conflict, creatorBusy, notOpen, PAYING, tellChatOffer } from './chatOffer.shared';
 import type { TAcceptInput } from './chatOffer.validation';
 
@@ -156,7 +155,8 @@ async function resume(o: ChatOffer, b: Booking, now: Date) {
 async function start(o: ChatOffer, input: TAcceptInput, now: Date) {
   const creator = await loadCreator(o);
   if ((await creatorBusy(prisma, o)) || (await studioBusy(prisma, o))) throw conflict(CREATOR_NOT_FREE);
-  const remote = isRemote(o.format);
+  const whereKind = isRemote(o.format) ? 'VIDEO_CALL' : (input.whereKind ?? 'CREATOR_SPOT');
+  const placeText = placeFor(whereKind, input.placeText);
   const { row, body } = await placeRequest(o.clientId, {
     creator,
     // The private CHAT copy made when the offer was sent has the same id.
@@ -168,8 +168,8 @@ async function start(o: ChatOffer, input: TAcceptInput, now: Date) {
       chatOfferId: o.id,
       startsAt: o.startsAt,
       expiresAt: new Date(Math.min(now.getTime() + PAY_WINDOW_MS, o.expiresAt.getTime())),
-      whereKind: remote ? 'VIDEO_CALL' : (input.whereKind ?? 'CREATOR_SPOT'),
-      placeText: remote ? null : (input.placeText ?? null),
+      whereKind,
+      placeText,
       brief: o.details,
     },
     prepare: async (tx) => {
@@ -187,10 +187,7 @@ async function start(o: ChatOffer, input: TAcceptInput, now: Date) {
 }
 
 export async function acceptChatOffer(userId: string, id: string, input: TAcceptInput, now = new Date()) {
-  if (checkContact(input.placeText).blocked) {
-    await recordViolation(userId, 'NOTE', checkContact(input.placeText).reasons);
-    throw new AppError(httpStatus.BAD_REQUEST, 'Keep contact details in the app');
-  }
+  await assertNoContact(userId, { placeText: input.placeText });
   // Each round ends in an answer, or in a settled payment that the next round reads.
   for (let round = 0; round < 4; round++) {
     const o = await prisma.chatOffer.findUnique({ where: { id } });

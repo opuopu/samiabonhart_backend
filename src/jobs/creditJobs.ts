@@ -1,3 +1,4 @@
+import { dayNote, dayText } from '../lib/dateText';
 import { logger } from '../lib/logger';
 import { LEDGER_STATUS } from '../modules/Booking/booking.constant';
 import { prisma } from '../lib/prisma';
@@ -71,9 +72,9 @@ export async function runCreditExpiryReminders(now = new Date()): Promise<number
     tell(
       userId,
       'credit.expiring',
-      { amountCents: r.cents, expiresAt: r.expiresAt.toISOString() },
+      { amountCents: r.cents, expiresAt: r.expiresAt.toISOString(), ...dayNote(r.expiresAt, dayText(r.expiresAt)) },
       'Your Makora credit is expiring',
-      `${dollars(r.cents)} of credit expires on ${r.expiresAt.toISOString().slice(0, 10)}. Use it on your next booking.`,
+      `${dollars(r.cents)} of credit expires on ${dayText(r.expiresAt)}. Use it on your next booking.`,
     );
   }
   return perUser.size;

@@ -160,7 +160,7 @@ describe('only live creators are shown', () => {
 });
 
 describe('booking', () => {
-  const book = () => requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', agree: true } as any);
+  const book = () => requestBooking('client-1', { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', placeText: 'Cafe Rio', agree: true } as any);
   beforeEach(async () => {
     await seed(h.db);
     h.db.user.rows[0].signupAreaAt = new Date();

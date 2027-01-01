@@ -293,7 +293,11 @@ export function makeProvider(): PaymentProvider & {
 }
 
 /** Seed a verified, payout-ready creator with one offer, and a client. */
-export async function seed(db: FakeDb, opts: { priceCents?: number; mode?: string; verified?: boolean } = {}) {
+export async function seed(db: FakeDb, opts: { priceCents?: number; mode?: string; verified?: boolean; arrivalLimits?: boolean } = {}) {
+  // Most tests walk a booking through its steps in one go; only the tests about the opening times keep the limits.
+  if (!opts.arrivalLimits) {
+    for (const key of ['ON_THE_WAY_OPEN_BEFORE_MIN', 'CHECKIN_OPEN_BEFORE_MIN']) await db.businessRule.create({ data: { key, value: 1_000_000 } });
+  }
   const client = await db.user.create({ data: { id: 'client-1', email: 'c@x.io', idStatus: 'NONE' } });
   const creatorUser = await db.user.create({
     data: { id: 'creator-user-1', email: 'k@x.io', idStatus: opts.verified === false ? 'NONE' : 'VERIFIED', blueCheck: opts.verified !== false },

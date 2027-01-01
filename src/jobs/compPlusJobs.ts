@@ -1,3 +1,4 @@
+import { dayNote, dayText } from '../lib/dateText';
 import { prisma } from '../lib/prisma';
 import { ruleNumber } from '../lib/ruleNumber';
 import { tell } from '../lib/tell';
@@ -25,8 +26,8 @@ export async function runCompPlusReminders(now: Date = new Date()): Promise<numb
   for (const s of due) {
     const claimed = await prisma.subscription.updateMany({ where: { id: s.id, reminderAt: null }, data: { reminderAt: now } });
     if (claimed.count === 0) continue;
-    const end = s.periodEnd!.toISOString().slice(0, 10);
-    tell(s.userId, 'plus.comp_ending', { subscriptionId: s.id, periodEnd: s.periodEnd }, 'Your free Makora Plus ends soon',
+    const end = dayText(s.periodEnd!);
+    tell(s.userId, 'plus.comp_ending', { subscriptionId: s.id, periodEnd: s.periodEnd, ...dayNote(s.periodEnd!, end) }, 'Your free Makora Plus ends soon',
       `Your free Makora Plus ends on ${end}. Keep your perks by choosing a Plus plan in the app.`);
     sent++;
   }

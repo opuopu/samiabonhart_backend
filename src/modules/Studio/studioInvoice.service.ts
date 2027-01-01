@@ -146,7 +146,7 @@ export async function listInvoices(creatorId: string, q: TInvoiceList, page: Pag
   const scope = { creatorId, clientId: q.clientId, projectId: q.projectId } satisfies Prisma.StudioInvoiceWhereInput;
   const open = { in: ['SENT' as const, 'PARTIAL' as const] };
   const filters: Record<TInvoiceList['filter'], Prisma.StudioInvoiceWhereInput> = {
-    all: {}, draft: { status: 'DRAFT' }, sent: { status: open }, overdue: { ...waitingWhere(), dueDate: { lt: fromDateOnly(today) } }, paid: { status: 'PAID' },
+    all: {}, draft: { status: 'DRAFT' }, sent: { status: open }, overdue: { ...waitingWhere(), dueDate: { lt: fromDateOnly(today) } }, paid: { status: 'PAID' }, void: { status: 'VOID' },
   };
   const where = { ...scope, ...filters[q.filter] };
   const [rows, total, waiting, paid] = await Promise.all([

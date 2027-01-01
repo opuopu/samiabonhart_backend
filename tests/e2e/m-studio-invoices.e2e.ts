@@ -462,6 +462,23 @@ describe('letters the PDF cannot show', () => {
   });
 });
 
+describe('the list filter', () => {
+  it('void gives only the cancelled invoices of this creator, all still gives every one', async () => {
+    const [m, other] = [await newMaker('nora'), await newMaker('elsa')];
+    const [open, off, theirs] = [await sent(m, 10_000), await sent(m, 20_000), await sent(other, 30_000)];
+    await call(m, 'post', `/invoices/${off.id}/void`);
+    await call(other, 'post', `/invoices/${theirs.id}/void`);
+    const ids = async (filter: string) => (await call(m, 'get', `/invoices?filter=${filter}`)).body.data.map((r: { id: string }) => r.id);
+    const res = await call(m, 'get', '/invoices?filter=void');
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.data[0]).toMatchObject({ id: off.id, status: 'VOID' });
+    expect(res.body.meta.total).toBe(1);
+    expect((await ids('all')).sort()).toEqual([open.id, off.id].sort());
+    expect(await ids('sent')).toEqual([open.id]);
+    expect((await call(m, 'get', '/invoices?filter=cancelled')).status).toBe(400);
+  });
+});
+
 describe('money that went back in full', () => {
   it('no longer counts as waiting, and the invoice can be voided', async () => {
     const m = await newMaker('ines');

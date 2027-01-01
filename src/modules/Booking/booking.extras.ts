@@ -11,7 +11,7 @@ export function fileInfo(fileUrl: string) {
   return { kind, fileType: ext ? ext.toUpperCase() : null } as const;
 }
 
-/** The client's own review. `tipOpen` is true while the tip on it can still be paid: the only tip possible after a review. */
+/** The client's own review. `tipOpen` is true while the tip on it can still be paid, `canAddTip` while it has none and one can be added. */
 export async function myReviewOf(b: { id: string; clientId: string; status: string }) {
   const r = await prisma.review.findFirst({ where: { bookingId: b.id, authorId: b.clientId } });
   if (!r) return null;
@@ -20,6 +20,7 @@ export async function myReviewOf(b: { id: string; clientId: string; status: stri
   return {
     rating: r.rating, chips: r.chips ?? [], text: r.text ?? null, reply: r.reply ?? null, createdAt: r.createdAt,
     tipCents, tipPaid, tipOpen: b.status === 'RELEASED' && !tipPaid && tipCents >= MIN_TIP_CENTS,
+    canAddTip: b.status === 'RELEASED' && tipCents === 0,
   };
 }
 

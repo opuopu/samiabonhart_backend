@@ -2,6 +2,7 @@ import httpStatus from 'http-status';
 import type Stripe from 'stripe';
 import AppError, { codedError } from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
+import { moneyText } from '../../lib/moneyText';
 import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
 import { prisma } from '../../lib/prisma';
@@ -39,12 +40,25 @@ export function splitTip(tipCents: number, feeRate: number) {
   return { feeCents, creatorCents: tipCents - feeCents };
 }
 
-/** Client asks to pay the tip set on their review. Safe to call again: same intent comes back. */
-export async function startTipPayment(clientId: string, bookingId: string) {
+/**
+ * Client asks to pay the tip on their review. Safe to call again: same intent comes back.
+ * `addCents` sets the tip of a review sent without one. It can be set only once: a booking never has
+ * two tip amounts, so two payments can never both go through.
+ */
+export async function startTipPayment(clientId: string, bookingId: string, addCents?: number) {
   const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
   if (!booking || booking.clientId !== clientId) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
   if (booking.status !== 'RELEASED') throw codedError(httpStatus.BAD_REQUEST, 'You can tip after the booking is completed', 'TIP_NOT_ALLOWED');
-  const review = await prisma.review.findUnique({ where: { bookingId_authorId: { bookingId, authorId: clientId } } });
+  const readReview = () => prisma.review.findUnique({ where: { bookingId_authorId: { bookingId, authorId: clientId } } });
+  let review = await readReview();
+  if (review && addCents !== undefined && review.tipCents !== addCents) {
+    if (!Number.isInteger(addCents) || addCents < MIN_TIP_CENTS) throw codedError(httpStatus.BAD_REQUEST, 'Tip is too small', 'TIP_TOO_SMALL');
+    // Before the amount is fixed: it could not be paid, nor changed later.
+    if (!isPaymentConfigured()) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
+    await prisma.review.updateMany({ where: { bookingId, authorId: clientId, tipCents: 0 }, data: { tipCents: addCents } });
+    review = await readReview();
+    if (review?.tipCents !== addCents) throw codedError(httpStatus.CONFLICT, 'This booking already has a tip with another amount', 'TIP_AMOUNT_SET');
+  }
   if (!review || review.tipCents <= 0) throw codedError(httpStatus.BAD_REQUEST, 'Add a tip with your review first', 'NO_TIP');
   if (review.tipCents < MIN_TIP_CENTS) throw codedError(httpStatus.BAD_REQUEST, 'Tip is too small', 'TIP_TOO_SMALL');
   const paid = await prisma.ledgerEntry.findFirst({ where: { idempotencyKey: tipKey(bookingId, 'charge') } });
@@ -103,7 +117,7 @@ export async function recordTipPaid(pi: TTipIntent, eventKey: string): Promise<b
   logger.info({ bookingId, amount, eventKey }, 'tip recorded');
   void notify(creator.userId, 'payment.tip', { bookingId, amountCents: creatorCents }, {
     title: 'You got a tip',
-    body: `A client tipped you $${(creatorCents / 100).toFixed(2)}. It is paid out with your next transfer.`,
+    body: `A client tipped you ${moneyText(creatorCents)}. It is paid out with your next transfer.`,
   }).catch((err: unknown) => logger.warn({ err, bookingId }, 'tip notification failed'));
   return true;
 }

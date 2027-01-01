@@ -17,6 +17,7 @@ import { clearBusinessRuleCache } from '../src/lib/businessRules';
 import { bookingBalance } from '../src/modules/Payment/payment.ledger';
 import { setPaymentProvider } from '../src/modules/Payment/payment.provider';
 import { recordTipPaid, splitTip, startTipPayment } from '../src/modules/Payment/payment.tips';
+import { startTipSchema } from '../src/modules/Payment/payment.validation';
 import { createReviewSchema } from '../src/modules/Review/review.validation';
 
 const createPaymentIntent = vi.fn(async (i: any) => ({ id: 'pi_tip', clientSecret: `secret_${i.amountCents}` }));
@@ -83,6 +84,52 @@ describe('tips (PAY-07)', () => {
     db.ledgerEntry.findFirst.mockResolvedValueOnce({ id: 'x' });
     await expect(startTipPayment('client', 'b1')).rejects.toMatchObject({ code: 'TIP_ALREADY_PAID' });
     expect(createPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  describe('a tip added after a review without one', () => {
+    let tipCents = 0;
+    beforeEach(() => {
+      tipCents = 0;
+      db.review.findUnique.mockImplementation(async () => ({ tipCents }));
+      db.review.updateMany.mockImplementation(async ({ where, data }: any) => {
+        if (where.tipCents !== undefined && where.tipCents !== tipCents) return { count: 0 };
+        if (data.tipCents !== undefined) tipCents = data.tipCents;
+        return { count: 1 };
+      });
+    });
+
+    it('is saved on the review and charged through the same path; a retry gets the same payment', async () => {
+      expect(await startTipPayment('client', 'b1', 500)).toMatchObject({ amountCents: 500 });
+      expect(await startTipPayment('client', 'b1', 500)).toMatchObject({ amountCents: 500 });
+      expect(createPaymentIntent.mock.calls.map(([i]) => i.idempotencyKey)).toEqual(['b1:tip:500', 'b1:tip:500']);
+    });
+
+    it('two amounts at once: only one is ever charged', async () => {
+      const res = await Promise.allSettled([startTipPayment('client', 'b1', 500), startTipPayment('client', 'b1', 1000)]);
+      expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(res.find((r) => r.status === 'rejected')).toMatchObject({ reason: { code: 'TIP_AMOUNT_SET' } });
+      expect(createPaymentIntent).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses strangers, other states, no review, a paid tip and a wrong amount', async () => {
+      await expect(startTipPayment('other', 'b1', 500)).rejects.toMatchObject({ statusCode: 404 });
+      db.booking.findUnique.mockResolvedValueOnce({ ...BOOKING, status: 'REFUNDED' });
+      await expect(startTipPayment('client', 'b1', 500)).rejects.toMatchObject({ code: 'TIP_NOT_ALLOWED' });
+      db.review.findUnique.mockResolvedValueOnce(null);
+      await expect(startTipPayment('client', 'b1', 500)).rejects.toMatchObject({ code: 'NO_TIP' });
+      await expect(startTipPayment('client', 'b1', 20)).rejects.toMatchObject({ code: 'TIP_TOO_SMALL' });
+      expect(tipCents).toBe(0);
+      tipCents = 500;
+      db.ledgerEntry.findFirst.mockResolvedValueOnce({ id: 'x' });
+      await expect(startTipPayment('client', 'b1', 500)).rejects.toMatchObject({ code: 'TIP_ALREADY_PAID' });
+      expect(createPaymentIntent).not.toHaveBeenCalled();
+    });
+
+    it('request validation: whole cents, at least 50, or left out', () => {
+      const bookingId = '11111111-1111-4111-8111-111111111111';
+      const ok = (body: object) => startTipSchema.safeParse({ body: { bookingId, ...body } }).success;
+      expect([ok({}), ok({ tipCents: 50 }), ok({ tipCents: 0 }), ok({ tipCents: 49 }), ok({ tipCents: 99.5 })]).toEqual([true, true, false, false, false]);
+    });
   });
 
   it('webhook writes TIP in and a scheduled TRANSFER out once; the ledger balances', async () => {

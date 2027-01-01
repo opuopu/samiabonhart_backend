@@ -144,7 +144,7 @@ describe('sending', () => {
     expect(token.length).toBeGreaterThanOrEqual(32);
     expect(row(id).bodyText).toContain('$450.00');
     expect(row(id).bodyText).toContain('General form, not legal advice');
-    expect(h.sendEmail.mock.calls[0][0]).toMatchObject({ to: 'lena@x.test', fromName: 'Anna Studio', replyTo: 'anna@x.test' });
+    expect(h.sendEmail.mock.calls[0][0]).toMatchObject({ to: 'lena@x.test', fromName: 'Anna Studio via Makora', replyTo: 'anna@x.test' });
     for (const r of [await as('anna', 'patch', `/contracts/${id}`, { title: 'Other' }), await as('anna', 'delete', `/contracts/${id}`), await as('anna', 'post', `/contracts/${id}/send`)]) {
       expect(r.body.code).toBe('STUDIO_CONTRACT_SENT');
     }

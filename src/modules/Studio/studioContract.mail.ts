@@ -13,7 +13,7 @@ export async function mailSignLink(c: TContract): Promise<boolean> {
   try {
     return await sendEmail({
       to: clientEmail,
-      fromName: from,
+      fromName: `${from} via Makora`,
       replyTo: c.creator.user.email,
       subject: `${from} sent you a contract to sign`,
       text: `Hi ${clientName},\n\n${from} sent you a contract: ${c.title}.\n\nRead and sign it here:\n${signUrlOf(c.publicToken)}\n\nYou can sign it until ${until}. This link is only for you, so please do not share it.\n\nSent with Makora`,
@@ -36,7 +36,7 @@ export async function mailSignedCopy(c: TContract, side: 'client' | 'creator', p
       text: side === 'client'
         ? `Hi ${clientName},\n\nYou signed the contract "${c.title}" with ${from}. Your signed copy is attached.\n\nSent with Makora`
         : `Hi ${from},\n\n${clientName} signed the contract "${c.title}". The signed copy is attached.\n\nMakora`,
-      ...(side === 'client' ? { fromName: from, replyTo: c.creator.user.email } : {}),
+      ...(side === 'client' ? { fromName: `${from} via Makora`, replyTo: c.creator.user.email } : {}),
       attachments: [{ filename: 'signed-contract.pdf', content: pdf }],
     });
   } catch (err) {

@@ -141,4 +141,11 @@ export async function readStoredObject(key: string, maxBytes: number): Promise<{
   return { bytes, contentType: out.ContentType ?? null };
 }
 
+/** Store a file the server made itself. Throws when storage is not set up or refuses it. */
+export async function putStoredObject(key: string, bytes: Buffer, contentType: string): Promise<void> {
+  const Bucket = process.env.S3_BUCKET;
+  if (!Bucket) throw new Error('File storage is not set up');
+  await s3().send(new PutObjectCommand({ Bucket, Key: key, Body: bytes, ContentType: contentType }));
+}
+
 export const UploadService = { createPresignedUpload, deleteUserObjects, readStoredObject };

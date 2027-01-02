@@ -12,6 +12,7 @@ import { runStudioContractExpiry, runStudioSignedCopies } from './studioContract
 import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './studioInvoiceJobs';
 import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
 import { runStudioAccountFiles, runStudioClientPurge, runStudioRecordExpiry } from './studioRetentionJobs';
+import { runDeliveryPreviews } from '../modules/Booking/booking.preview';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff, runAvailableNowResume } from '../modules/CreatorProfile/availableNow';
 import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
@@ -33,6 +34,7 @@ const JOBS: TJob[] = [
   { name: 'booking-expiry', run: () => runExpiry() },
   { name: 'booking-auto-release-reminder', run: () => runAutoReleaseReminders() },
   { name: 'booking-auto-release', run: () => runAutoRelease() },
+  { name: 'delivery-previews', run: () => runDeliveryPreviews() },
   { name: 'booking-delivery-reminder', everyMs: 5 * 60 * 1000, run: () => runDeliveryReminders() },
   { name: 'booking-no-delivery-refund', everyMs: 5 * 60 * 1000, run: () => runNoDeliveryRefunds() },
   { name: 'call-reminder', run: () => runCallReminders() },

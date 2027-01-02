@@ -273,7 +273,7 @@ export const AdminService = {
         ...bookingWho,
         events: { orderBy: { at: 'asc' } },
         messages: { orderBy: { createdAt: 'asc' }, include: { sender: who } },
-        deliveries: { orderBy: { createdAt: 'asc' } },
+        deliveries: { orderBy: { createdAt: 'asc' }, omit: { previewKey: true, previewAttempts: true, previewRetryAt: true } },
         ledger: true, reviews: true, reports: true,
       },
     });

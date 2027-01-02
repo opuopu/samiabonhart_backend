@@ -827,6 +827,10 @@ model Delivery {
   booking    Booking  @relation(fields: [bookingId], references: [id])
   fileUrl    String
   previewUrl String?
+  /// Where the server stores the preview it makes. Chosen on the first try and reused, so a retry never leaves a second file.
+  previewKey      String?
+  previewAttempts Int       @default(0)
+  previewRetryAt  DateTime?
   /// 1 = first delivery; 2 and 3 answer a change request.
   round      Int      @default(1)
   createdAt  DateTime @default(now())

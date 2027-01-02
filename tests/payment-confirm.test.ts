@@ -36,6 +36,7 @@ beforeEach(async () => {
   h.notify.mockReset().mockResolvedValue(null);
   h.db = makeDb();
   for (const t of ['subscription', 'violation', 'block', 'idempotencyKey']) h.db[t] = table(t);
+  h.db.$queryRaw = async () => []; // the row lock of a tip
   provider = makeProvider();
   setPaymentProvider(provider);
   clearBusinessRuleCache();

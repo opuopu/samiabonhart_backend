@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ ledger: [] as any[] }));
 const db = vi.hoisted(() => ({
+  $queryRaw: vi.fn(),
   user: { findUnique: vi.fn(), updateMany: vi.fn() },
   booking: { findUnique: vi.fn() },
-  review: { findUnique: vi.fn(), updateMany: vi.fn() },
+  review: { findUnique: vi.fn(), update: vi.fn() },
   creatorProfile: { findUnique: vi.fn() },
   ledgerEntry: { findFirst: vi.fn(), createMany: vi.fn() },
   businessRule: { findMany: vi.fn() },
@@ -20,15 +21,37 @@ import { recordTipPaid, splitTip, startTipPayment } from '../src/modules/Payment
 import { startTipSchema } from '../src/modules/Payment/payment.validation';
 import { createReviewSchema } from '../src/modules/Review/review.validation';
 
-const createPaymentIntent = vi.fn(async (i: any) => ({ id: 'pi_tip', clientSecret: `secret_${i.amountCents}` }));
+// A small Stripe: intents with a status, and the same answer for the same key.
+const stripe = { intents: new Map<string, { status: string; amount: number }>(), keys: new Map<string, string>() };
+const createPaymentIntent = vi.fn(async (i: any) => {
+  const id = stripe.keys.get(i.idempotencyKey) ?? `pi_${stripe.intents.size + 1}`;
+  if (!stripe.intents.has(id)) stripe.intents.set(id, { status: 'requires_payment_method', amount: i.amountCents });
+  stripe.keys.set(i.idempotencyKey, id);
+  return { id, clientSecret: `secret_${id}` };
+});
+const cancel = vi.fn(async (id: string, _key: string) => {
+  const pi = stripe.intents.get(id)!;
+  if (pi.status !== 'requires_payment_method') throw new Error(`cannot cancel in ${pi.status}`);
+  pi.status = 'canceled';
+});
+/** Payments that can still be paid, or are. */
+const live = () => [...stripe.intents.values()].filter((x) => x.status !== 'canceled');
 const BOOKING = { id: 'b1', clientId: 'client', creatorId: 'c1', status: 'RELEASED', currency: 'usd' };
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.ledger = [];
+  stripe.intents.clear();
+  stripe.keys.clear();
   clearBusinessRuleCache();
   setPaymentProvider({
     createPaymentIntent,
+    cancel,
+    getClientSecret: async (id: string) => ({ clientSecret: `secret_${id}`, status: stripe.intents.get(id)!.status }),
+    getPaymentIntent: async (id: string) => {
+      const pi = stripe.intents.get(id)!;
+      return { id, status: pi.status, amountCents: pi.amount, capturableCents: 0, receivedCents: pi.amount, currency: 'usd', metadata: { kind: 'tip', bookingId: 'b1' } };
+    },
     createCustomer: async () => ({ id: 'cus_client' }),
     createEphemeralKey: async (c: string) => ({ secret: `ek_${c}` }),
   } as any);
@@ -64,7 +87,7 @@ describe('tips (PAY-07)', () => {
   it('starts a captured-at-once intent for the review tip', async () => {
     const out = await startTipPayment('client', 'b1');
     expect(out).toEqual({
-      clientSecret: 'secret_1000',
+      clientSecret: 'secret_pi_1',
       customerId: 'cus_client',
       customerEphemeralKeySecret: 'ek_cus_client',
       amountCents: 1000,
@@ -86,29 +109,93 @@ describe('tips (PAY-07)', () => {
     expect(createPaymentIntent).not.toHaveBeenCalled();
   });
 
-  describe('a tip added after a review without one', () => {
-    let tipCents = 0;
+  describe('adding and changing a tip that is not paid', () => {
+    let row: { tipCents: number; tipPaymentIntentId: string | null };
     beforeEach(() => {
-      tipCents = 0;
-      db.review.findUnique.mockImplementation(async () => ({ tipCents }));
-      db.review.updateMany.mockImplementation(async ({ where, data }: any) => {
-        if (where.tipCents !== undefined && where.tipCents !== tipCents) return { count: 0 };
-        if (data.tipCents !== undefined) tipCents = data.tipCents;
-        return { count: 1 };
+      row = { tipCents: 0, tipPaymentIntentId: null };
+      db.review.findUnique.mockImplementation(async () => ({ ...row }));
+      db.review.update.mockImplementation(async ({ data }: any) => Object.assign(row, data));
+      db.ledgerEntry.findFirst.mockImplementation(async () => h.ledger.find((l) => l.kind === 'TIP') ?? null);
+      // One at a time, like the row lock; a failed one leaves the row as it was.
+      let last: Promise<unknown> = Promise.resolve();
+      db.$transaction.mockImplementation((cb: any) => {
+        const run = last.then(async () => {
+          const before = { ...row };
+          try {
+            return await cb(db);
+          } catch (e) {
+            row = before;
+            throw e;
+          }
+        });
+        last = run.catch(() => undefined);
+        return run;
       });
     });
 
-    it('is saved on the review and charged through the same path; a retry gets the same payment', async () => {
-      expect(await startTipPayment('client', 'b1', 500)).toMatchObject({ amountCents: 500 });
-      expect(await startTipPayment('client', 'b1', 500)).toMatchObject({ amountCents: 500 });
-      expect(createPaymentIntent.mock.calls.map(([i]) => i.idempotencyKey)).toEqual(['b1:tip:500', 'b1:tip:500']);
+    it('a tip is saved on the review; a retry gets the same payment', async () => {
+      const a = await startTipPayment('client', 'b1', 500);
+      expect(await startTipPayment('client', 'b1', 500)).toEqual(a);
+      expect(await startTipPayment('client', 'b1')).toEqual(a);
+      expect(row).toMatchObject({ tipCents: 500, tipPaymentIntentId: 'pi_1' });
+      expect(createPaymentIntent).toHaveBeenCalledTimes(1);
+      expect(cancel).not.toHaveBeenCalled();
     });
 
-    it('two amounts at once: only one is ever charged', async () => {
-      const res = await Promise.allSettled([startTipPayment('client', 'b1', 500), startTipPayment('client', 'b1', 1000)]);
-      expect(res.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-      expect(res.find((r) => r.status === 'rejected')).toMatchObject({ reason: { code: 'TIP_AMOUNT_SET' } });
-      expect(createPaymentIntent).toHaveBeenCalledTimes(1);
+    it('another amount cancels the unfinished payment first, also when going back to the first amount', async () => {
+      for (const cents of [500, 1000, 500]) {
+        expect(await startTipPayment('client', 'b1', cents)).toMatchObject({ amountCents: cents, clientSecret: `secret_${row.tipPaymentIntentId}` });
+        expect(live()).toEqual([{ status: 'requires_payment_method', amount: cents }]);
+        expect(row.tipCents).toBe(cents);
+      }
+      expect(stripe.intents.size).toBe(3);
+      expect(cancel.mock.invocationCallOrder[0]).toBeLessThan(createPaymentIntent.mock.invocationCallOrder[1]);
+    });
+
+    it('two amounts at once leave one payable payment, the one on the review', async () => {
+      await Promise.all([startTipPayment('client', 'b1', 500), startTipPayment('client', 'b1', 1000)]);
+      expect(live()).toHaveLength(1);
+      expect(stripe.intents.get(row.tipPaymentIntentId!)).toEqual({ status: 'requires_payment_method', amount: row.tipCents });
+    });
+
+    it('a tip that was paid meanwhile is recorded and never charged again', async () => {
+      await startTipPayment('client', 'b1', 500);
+      stripe.intents.get('pi_1')!.status = 'succeeded';
+      await expect(startTipPayment('client', 'b1', 1000)).rejects.toMatchObject({ code: 'TIP_ALREADY_PAID' });
+      await expect(startTipPayment('client', 'b1', 1000)).rejects.toMatchObject({ code: 'TIP_ALREADY_PAID' });
+      expect(h.ledger.map((l) => [l.kind, l.amountCents])).toEqual([['TIP', 500], ['TRANSFER', 500]]);
+      expect(row.tipCents).toBe(500);
+      expect(stripe.intents.size).toBe(1);
+    });
+
+    it('paid in the moment of the cancel: no second payment', async () => {
+      await startTipPayment('client', 'b1', 500);
+      cancel.mockImplementationOnce(async (id) => {
+        stripe.intents.get(id)!.status = 'succeeded';
+        throw new Error('already succeeded');
+      });
+      await expect(startTipPayment('client', 'b1', 1000)).rejects.toMatchObject({ code: 'TIP_ALREADY_PAID' });
+      expect(stripe.intents.size).toBe(1);
+    });
+
+    it('a payment on its way, or a cancel that fails, keeps the first amount and makes no new payment', async () => {
+      await startTipPayment('client', 'b1', 500);
+      stripe.intents.get('pi_1')!.status = 'processing';
+      await expect(startTipPayment('client', 'b1', 1000)).rejects.toMatchObject({ code: 'TIP_IN_PROGRESS' });
+      stripe.intents.get('pi_1')!.status = 'requires_payment_method';
+      cancel.mockRejectedValueOnce(new Error('timeout'));
+      await expect(startTipPayment('client', 'b1', 1000)).rejects.toThrow('timeout');
+      expect(row).toEqual(expect.objectContaining({ tipCents: 500, tipPaymentIntentId: 'pi_1' }));
+      expect(stripe.intents.size).toBe(1);
+    });
+
+    it('a new payment that fails after the cancel can be tried again', async () => {
+      await startTipPayment('client', 'b1', 500);
+      createPaymentIntent.mockRejectedValueOnce(new Error('stripe down'));
+      await expect(startTipPayment('client', 'b1', 1000)).rejects.toThrow('stripe down');
+      expect(live()).toHaveLength(0);
+      expect(await startTipPayment('client', 'b1')).toMatchObject({ amountCents: 500 });
+      expect(live()).toHaveLength(1);
     });
 
     it('refuses strangers, other states, no review, a paid tip and a wrong amount', async () => {
@@ -118,8 +205,8 @@ describe('tips (PAY-07)', () => {
       db.review.findUnique.mockResolvedValueOnce(null);
       await expect(startTipPayment('client', 'b1', 500)).rejects.toMatchObject({ code: 'NO_TIP' });
       await expect(startTipPayment('client', 'b1', 20)).rejects.toMatchObject({ code: 'TIP_TOO_SMALL' });
-      expect(tipCents).toBe(0);
-      tipCents = 500;
+      expect(row.tipCents).toBe(0);
+      row.tipCents = 500;
       db.ledgerEntry.findFirst.mockResolvedValueOnce({ id: 'x' });
       await expect(startTipPayment('client', 'b1', 500)).rejects.toMatchObject({ code: 'TIP_ALREADY_PAID' });
       expect(createPaymentIntent).not.toHaveBeenCalled();

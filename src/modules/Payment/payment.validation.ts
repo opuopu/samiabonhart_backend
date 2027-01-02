@@ -5,7 +5,7 @@ export const tipSchema = z.object({
   body: z.object({ bookingId: z.string().uuid() }),
 });
 
-/** `tipCents` only for a tip added after a review that had none. */
+/** `tipCents` adds a tip to a review that had none, or changes one that is not paid yet. */
 export const startTipSchema = z.object({
   body: z.object({
     bookingId: z.string().uuid(),

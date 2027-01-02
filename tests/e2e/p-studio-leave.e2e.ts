@@ -144,7 +144,9 @@ describe('leaving while a chat offer is being accepted', () => {
 describe('Studio switched off', () => {
   it('event, overdue and plan-ended notices wait until it is on again', async () => {
     const m = await newMaker('vera');
-    const i = await sentInvoice(m, { dueDate: '2026-01-05' });
+    const i = await sentInvoice(m);
+    // Sent in time, then the due date passes.
+    await prisma.studioInvoice.update({ where: { id: i.id }, data: { dueDate: new Date('2026-01-05') } });
     await prisma.studioEvent.create({
       data: { creatorId: m.creatorId, title: 'Call', startsAt: new Date(Date.now() + 10 * 60_000), endsAt: new Date(Date.now() + 40 * 60_000), reminderMin: 30 },
     });

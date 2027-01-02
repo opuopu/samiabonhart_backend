@@ -1,7 +1,7 @@
 import httpStatus from 'http-status';
 import type { Prisma } from '../../../generated/prisma/client';
 import config from '../../config';
-import AppError from '../../errors/AppError';
+import AppError, { codedError } from '../../errors/AppError';
 import { sendEmail } from '../../lib/email';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
@@ -15,6 +15,10 @@ export type TMeetupPatch = {
   title?: string; description?: string | null; startsAt?: Date; placeText?: string; lat?: number; lng?: number; capacity?: number; priceCents?: number;
 };
 
+/** People who booked get at least this long to use their refund, and no surprise shortly before the start. */
+const NOTICE_MS = 24 * 3_600_000;
+const tooSoon = (message: string) => codedError(httpStatus.CONFLICT, message, 'MEETUP_TOO_SOON');
+
 const notFound = () => new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
 
 /** What people are told when the time or place moved. */
@@ -26,7 +30,7 @@ function changedText(time: boolean, place: boolean, paid: boolean) {
 /**
  * The host edits a meetup that has not started. With people booked the price is fixed, a new time or place gives each
  * of them a full refund until the start, and Makora is informed. Without bookings a new title, time or place is
- * approved again first. Sending the same values again changes nothing and tells nobody.
+ * approved again first. A booked meetup is not moved in its last 24 hours, nor to a start within 24 hours. Sending the same values again changes nothing and tells nobody.
  */
 export async function updateMeetup(hostId: string, id: string, patch: TMeetupPatch, now = new Date()) {
   const before = await prisma.meetup.findUnique({ where: { id } });
@@ -67,6 +71,12 @@ export async function updateMeetup(hostId: string, id: string, patch: TMeetupPat
       throw new AppError(httpStatus.CONFLICT, 'People have booked, so the price cannot change.');
     }
     if (next.capacity < m.capacity && next.capacity < taken) throw new AppError(httpStatus.CONFLICT, `${taken} seats are already taken.`);
+
+    if (taken > 0 && (time || place)) {
+      const earliest = now.getTime() + NOTICE_MS;
+      if (m.startsAt.getTime() < earliest) throw tooSoon('It starts in less than 24 hours. Cancel it if it cannot take place.');
+      if (next.startsAt.getTime() < earliest) throw tooSoon('People have booked. Choose a start at least 24 hours from now.');
+    }
 
     const review = (title || time || place) && taken === 0;
     const tellPeople = (time || place) && taken > 0;

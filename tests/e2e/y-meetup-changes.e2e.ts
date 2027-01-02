@@ -16,7 +16,7 @@ describe('journey y: the host moves a booked meetup', () => {
     const host = await readyCreator('host', { adminUser: a });
     await buyPlus(host);
     let r = await api().post(`${V1}/meetups`).set(bearer(host)).send({
-      title: 'Golden hour photo walk', placeText: 'Lincoln Memorial steps', lat: 38.8893, lng: -77.0502, startsAt: new Date(Date.now() + 5 * HOUR).toISOString(), capacity: 4, priceCents: 2000,
+      title: 'Golden hour photo walk', placeText: 'Lincoln Memorial steps', lat: 38.8893, lng: -77.0502, startsAt: new Date(Date.now() + 48 * HOUR).toISOString(), capacity: 4, priceCents: 2000,
     });
     const id = r.body.data.id as string;
     await api().patch(`${V1}/admin/meetups/${id}/approval`).set(bearer(a)).send({ approved: true });
@@ -47,6 +47,10 @@ describe('journey y: the host moves a booked meetup', () => {
     r = await api().get(`${V1}/meetups/${id}`).set(bearer(ben));
     expect(r.body.data.attendees).toMatchObject([{ userId: ann.id, isCreator: false, creatorId: null, following: false }]);
 
+    // Close to the start, where a cancel normally gives nothing back.
+    await prisma.meetup.update({ where: { id }, data: { startsAt: new Date(Date.now() + 5 * HOUR) } });
+    r = await api().patch(`${V1}/meetups/${id}`).set(bearer(host)).send({ startsAt: new Date(Date.now() + 72 * HOUR).toISOString() });
+    expect([r.status, r.body.code]).toEqual([409, 'MEETUP_TOO_SOON']);
     expect((await api().delete(`${V1}/meetups/${id}/rsvp`).set(bearer(ann))).body.data.refundCents).toBe(2000);
     expect((await api().delete(`${V1}/meetups/${id}/rsvp`).set(bearer(ann))).body.data.refundCents).toBe(0);
     expect(fakeStripe.intent(pi).refundedCents).toBe(2000);

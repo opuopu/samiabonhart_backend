@@ -65,7 +65,7 @@ beforeEach(async () => {
   for (const id of ['ann', 'ben', 'cleo']) await db.user.create({ data: { id, role: 'CLIENT', idStatus: 'VERIFIED', blueCheck: true } });
   await db.creatorProfile.create({ data: { id: 'cp', userId: 'host' } });
   await db.meetup.create({
-    data: { id: 'm1', hostId: 'host', title: 'Reel jam', description: null, placeText: 'Dupont Circle', lat: 38.91, lng: -77.04, approved: true, startsAt: inH(5), capacity: 5, priceCents: PRICE },
+    data: { id: 'm1', hostId: 'host', title: 'Reel jam', description: null, placeText: 'Dupont Circle', lat: 38.91, lng: -77.04, approved: true, startsAt: inH(48), capacity: 5, priceCents: PRICE },
   });
   provider = makeProvider();
   setPaymentProvider(provider);
@@ -126,6 +126,34 @@ describe('PATCH /meetups/:id', () => {
     expect(h.mail).toHaveBeenCalledTimes(1);
   });
 
+  it('a booked meetup moves only to a start at least 24 hours away', async () => {
+    await seat('ann', 'PENDING', 'pi_1');
+    const soon = { statusCode: 409, code: 'MEETUP_TOO_SOON', message: 'People have booked. Choose a start at least 24 hours from now.' };
+    await expect(updateMeetup('host', 'm1', { startsAt: new Date(inH(24).getTime() - 1) }, now)).rejects.toMatchObject(soon);
+    expect(h.db.meetupRsvp.rows[0].changedAt).toBeNull();
+    expect(h.notify).not.toHaveBeenCalled();
+    expect((await updateMeetup('host', 'm1', { startsAt: inH(24) }, now)).startsAt).toEqual(inH(24));
+    const res = await patch({ startsAt: inH(3).toISOString() });
+    expect([res.status, res.body.code]).toEqual([409, 'MEETUP_TOO_SOON']);
+  });
+
+  it('in the last 24 hours the time and place of a booked meetup are fixed; text and more seats are not', async () => {
+    await seat('ann', 'FREE');
+    const late = { statusCode: 409, code: 'MEETUP_TOO_SOON', message: 'It starts in less than 24 hours. Cancel it if it cannot take place.' };
+    meetup().startsAt = new Date(inH(24).getTime() - 1);
+    await expect(updateMeetup('host', 'm1', { startsAt: inH(90) }, now)).rejects.toMatchObject(late);
+    await expect(updateMeetup('host', 'm1', { placeText: 'Navy Yard', lat: 38.88, lng: -77 }, now)).rejects.toMatchObject(late);
+    expect(await updateMeetup('host', 'm1', { title: 'Evening jam', description: 'Bring water', capacity: 9 }, now)).toMatchObject({ title: 'Evening jam', capacity: 9, approved: true });
+    meetup().startsAt = inH(24);
+    expect(await updateMeetup('host', 'm1', { placeText: 'Navy Yard', lat: 38.88, lng: -77 }, now)).toMatchObject({ placeText: 'Navy Yard' });
+  });
+
+  it('nobody booked: a given-up seat does not count and a near start is fine', async () => {
+    await seat('ann', 'REFUNDED', 'pi_1');
+    meetup().startsAt = inH(5);
+    expect(await updateMeetup('host', 'm1', { startsAt: inH(1), placeText: 'Shaw' }, now)).toMatchObject({ approved: false, placeText: 'Shaw' });
+  });
+
   it('a new title tells Makora, not the people booked, and gives no refund right', async () => {
     await seat('ann', 'PAID', 'pi_1');
     await patch({ title: 'Evening reel jam' });
@@ -138,7 +166,7 @@ describe('PATCH /meetups/:id', () => {
 describe('the refund after a change', () => {
   it('without a change a late cancel gives nothing back', async () => {
     await seat('ann', 'PAID', 'pi_1');
-    expect(await cancelRsvp('ann', 'm1', now)).toMatchObject({ refundCents: 0 });
+    expect(await cancelRsvp('ann', 'm1', inH(40))).toMatchObject({ refundCents: 0 });
   });
 
   it('full refund until the start, once, also with two presses at the same moment', async () => {
@@ -157,17 +185,17 @@ describe('the refund after a change', () => {
 
   it('not after the start', async () => {
     await seat('ann', 'PAID', 'pi_1');
-    await updateMeetup('host', 'm1', { startsAt: inH(4) }, now);
-    await expect(cancelRsvp('ann', 'm1', inH(4.1))).rejects.toMatchObject({ statusCode: 400 });
+    await updateMeetup('host', 'm1', { startsAt: inH(30) }, now);
+    await expect(cancelRsvp('ann', 'm1', inH(30.1))).rejects.toMatchObject({ statusCode: 400 });
     expect(refunds()).toEqual([]);
   });
 
   it('somebody who joins after the change has the normal rules', async () => {
     await seat('ann', 'PAID', 'pi_1');
-    await updateMeetup('host', 'm1', { startsAt: inH(4) }, now);
+    await updateMeetup('host', 'm1', { startsAt: inH(30) }, now);
     await seat('ben', 'PAID', 'pi_2');
-    expect(await cancelRsvp('ben', 'm1', now)).toMatchObject({ refundCents: 0 });
-    expect(await cancelRsvp('ann', 'm1', now)).toMatchObject({ refundCents: PRICE });
+    expect(await cancelRsvp('ben', 'm1', inH(20))).toMatchObject({ refundCents: 0 });
+    expect(await cancelRsvp('ann', 'm1', inH(20))).toMatchObject({ refundCents: PRICE });
   });
 
   it('a price that changed while the card sheet was being opened is not charged', async () => {
@@ -205,11 +233,12 @@ describe('approval and reminders', () => {
 
   it('a meetup moved to another time is reminded again for the new time', async () => {
     await seat('ann', 'FREE');
-    meetup().startsAt = inH(1);
-    expect(await runMeetupReminders(now)).toBe(2);
+    // Reminded early because the admin set the hours high.
+    Object.assign(meetup(), { startsAt: inH(30), reminderAt: now });
     await updateMeetup('host', 'm1', { startsAt: inH(40) }, now);
     expect(await runMeetupReminders(now)).toBe(0);
     expect(await runMeetupReminders(inH(39))).toBe(2);
+    expect(await runMeetupReminders(inH(39.1))).toBe(0);
   });
 });
 

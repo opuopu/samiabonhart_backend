@@ -63,6 +63,7 @@ const UNIQUE: Record<string, (string | string[])[]> = {
   promoCode: ['id', 'code'],
   creatorReferralCode: ['id', 'creatorId', 'code'],
   changeRequest: ['id', ['bookingId', 'round']],
+  dataExport: ['userId'],
 };
 
 // Prisma returns fresh objects, never live rows.
@@ -169,6 +170,10 @@ export function makeDb() {
     meetupRsvp: table('meetupRsvp'),
     workshop: table('workshop', () => ({ cancelledAt: null })),
     workshopEnrolment: table('workshopEnrolment'),
+    strike: table('strike', () => ({ liftedAt: null })),
+    block: table('block'),
+    favorite: table('favorite'),
+    dataExport: table('dataExport', () => ({ storageKey: null })),
     studioEvent: table('studioEvent'), // the creator's Studio calendar: empty
     $executeRaw: async () => 0, // advisory locks
   };

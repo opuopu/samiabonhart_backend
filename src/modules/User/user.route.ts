@@ -8,6 +8,7 @@ import {
   updateUserValidationSchema,
 } from './user.validation';
 import auth from '../../middlewares/auth';
+import { DataExportRoutes } from '../DataExport/dataExport.route';
 import { adminOnly, refuseStaffRole, refuseStaffTarget, requireAdminRole } from '../Admin/admin.audit';
 import { USER_ROLE } from './user.utils';
 
@@ -24,6 +25,9 @@ const deleteLimit = rateLimit({
   legacyHeaders: false,
   skip: () => process.env.NODE_ENV === 'test',
 });
+
+// A copy of my own data.
+router.use('/me/export', DataExportRoutes);
 
 // AUTH-11: delete my own account. Must sit above '/:id'.
 router.post('/me/delete-code', deleteLimit, auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both), UserController.deleteMeCode);

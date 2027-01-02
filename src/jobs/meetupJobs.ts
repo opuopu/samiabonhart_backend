@@ -32,3 +32,25 @@ export async function runMeetupReminders(now: Date = new Date()): Promise<number
   }
   return sent;
 }
+
+/** The same reminder for a workshop, with the same hours: to the host and everyone with a seat, once each. */
+export async function runWorkshopReminders(now: Date = new Date()): Promise<number> {
+  const hours = await ruleNumber('MEETUP_REMINDER_HOURS');
+  const due = await prisma.workshop.findMany({
+    where: { cancelledAt: null, reminderAt: null, startsAt: { gt: now, lte: new Date(now.getTime() + hours * HOUR_MS) } },
+    select: { id: true, hostId: true, title: true, startsAt: true, placeText: true },
+    take: BATCH,
+  });
+  let sent = 0;
+  for (const w of due) {
+    const claimed = await prisma.workshop.updateMany({ where: { id: w.id, reminderAt: null }, data: { reminderAt: now } });
+    if (claimed.count === 0) continue;
+    const seats = await prisma.workshopEnrolment.findMany({ where: { workshopId: w.id, paymentStatus: { in: ['FREE', 'PAID'] } }, select: { userId: true } });
+    const payload = { workshopId: w.id, startsAt: w.startsAt };
+    for (const userId of new Set([w.hostId, ...seats.map((r) => r.userId)])) {
+      tell(userId, 'workshop.reminder', payload, 'Your workshop starts soon', `${w.title} starts soon at ${w.placeText}.`, { email: false });
+      sent++;
+    }
+  }
+  return sent;
+}

@@ -8,6 +8,7 @@ import { CODE_PURPOSE } from '../Auth/auth.constant';
 import { consumeCode, issueCode } from '../Auth/auth.service';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { assertCanLeave, leftColumns, removeCreatorPerks } from '../CreatorProfile/creatorProfile.leave';
+import { endDataExport, removeDataExport } from '../DataExport/dataExport.service';
 import { deleteStripeCustomer } from '../Payment/payment.customer';
 import { forgetStudioClient, mailEndedRequests, removeStudioFiles, wipeStudio } from '../Studio/studio.account';
 import { deleteUserObjects } from '../Upload/upload.service';
@@ -129,6 +130,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
     await tx.creatorAccessRequest.deleteMany({ where: { userId } });
     await tx.userGenre.deleteMany({ where: { userId } });
     await tx.signupWaitlist.deleteMany({ where: { userId } });
+    await endDataExport(tx, userId, now);
     await forgetStudioClient(tx, userId);
     let requests: Awaited<ReturnType<typeof wipeStudio>> = [];
     if (profile) {
@@ -166,6 +168,7 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
   // Reason is kept in the log for product feedback only.
   logger.info({ reason: input.reason?.slice(0, 200) ?? null }, 'account deleted');
   await removeUserMedia(userId);
+  await removeDataExport(userId, now);
   if (profile) await removeStudioFiles(profile.id);
   if (ended?.length) await mailEndedRequests(ended);
   // Saved cards go with the account (T-060). Money records keep only the payment intent ids.

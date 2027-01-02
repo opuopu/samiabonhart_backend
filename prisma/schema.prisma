@@ -1148,6 +1148,8 @@ model Strike {
   user      User        @relation(fields: [userId], references: [id])
   level     StrikeLevel
   reason    String
+  /// Taken back by an admin. It no longer counts and the person no longer sees it.
+  liftedAt  DateTime?
   createdAt DateTime    @default(now())
 
   @@index([userId])
@@ -1232,6 +1234,8 @@ model Meetup {
   cancelledAt DateTime?
   /// Set when the start reminder went out to the host and attendees (ADR-0016). Sent once.
   reminderAt  DateTime?
+  /// Last time the host changed the time or place while people were booked.
+  changedAt   DateTime?
   createdAt   DateTime                              @default(now())
 
   rsvps MeetupRsvp[]
@@ -1250,6 +1254,8 @@ model MeetupRsvp {
   amountCents     Int               @default(0)
   paymentIntentId String?           @unique
   paymentStatus   SeatPaymentStatus @default(FREE)
+  /// Set when the time or place changed after this seat was taken: full refund until the start.
+  changedAt       DateTime?
   createdAt       DateTime          @default(now())
 
   @@id([meetupId, userId])
@@ -1282,10 +1288,13 @@ model Workshop {
   learn       String[]
   /// Set when the host or an admin cancels. Cancelled workshops are hidden and cannot be joined (ADR-0011).
   cancelledAt DateTime?
+  /// Set when the start reminder went out. Sent once.
+  reminderAt  DateTime?
   createdAt   DateTime  @default(now())
 
   enrolments WorkshopEnrolment[]
 
+  @@index([startsAt])
   @@map("workshops")
 }
 
@@ -2221,6 +2230,32 @@ model StudioRemoval {
   triedAt   DateTime?
 
   @@map("studio_removals")
+}
+
+enum DataExportStatus {
+  PREPARING
+  READY
+  FAILED
+}
+
+/// The copy of their data a person asked for, one row per person. No relation to User on purpose:
+/// the row must outlive the account until the file in storage is gone.
+model DataExport {
+  userId      String           @id
+  status      DataExportStatus @default(PREPARING)
+  requestedAt DateTime
+  tries       Int              @default(0)
+  /// Not picked up by the job before this time.
+  nextTryAt   DateTime
+  /// The one file that may be in storage. Only ever given out as a signed link.
+  storageKey  String?
+  readyAt     DateTime?
+  /// File and row are deleted after this time.
+  expiresAt   DateTime
+
+  @@index([status, nextTryAt])
+  @@index([expiresAt])
+  @@map("data_exports")
 }
 
 /// "Book a call" from an agency. Used only to reply.

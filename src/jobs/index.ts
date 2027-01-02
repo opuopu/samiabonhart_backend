@@ -5,7 +5,7 @@ import { expireSeatHolds, settleSeats } from '../modules/SeatPayment/seatPayment
 import { runCreditExpiry, runCreditExpiryReminders } from './creditJobs';
 import { runCallReminders } from './callJobs';
 import { runCompPlusReminders } from './compPlusJobs';
-import { runMeetupReminders } from './meetupJobs';
+import { runMeetupReminders, runWorkshopReminders } from './meetupJobs';
 import { runPlanProblems } from './planProblemJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
 import { runStudioDepositRefunds, runStudioRequestExpiry } from './studioBookingJobs';
@@ -15,6 +15,7 @@ import { runStudioEventReminders, runStudioFileCleanup, runStudioFileScan, runSt
 import { runStudioAccountFiles, runStudioClientPurge, runStudioRecordExpiry } from './studioRetentionJobs';
 import { runAttachmentScans } from '../modules/Attachment/attachment.scan';
 import { runUnsentUploadCleanup } from './uploadJobs';
+import { runDataExportCleanup, runDataExports } from '../modules/DataExport/dataExport.service';
 import { runDeliveryPreviews } from '../modules/Booking/booking.preview';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff, runAvailableNowResume } from '../modules/CreatorProfile/availableNow';
@@ -53,6 +54,9 @@ const JOBS: TJob[] = [
   { name: 'plus-problems', everyMs: DAY_MS, run: () => runPlanProblems() },
   { name: 'unsent-upload-cleanup', everyMs: 60 * 60 * 1000, run: () => runUnsentUploadCleanup() },
   { name: 'meetup-reminder', everyMs: 5 * 60 * 1000, run: () => runMeetupReminders() },
+  { name: 'workshop-reminder', everyMs: 5 * 60 * 1000, run: () => runWorkshopReminders() },
+  { name: 'data-export', run: () => runDataExports() },
+  { name: 'data-export-cleanup', everyMs: 60 * 60 * 1000, run: () => runDataExportCleanup() },
   { name: 'studio-request-expiry', run: () => runStudioRequestExpiry() },
   { name: 'studio-deposit-refund', everyMs: 5 * 60 * 1000, run: () => runStudioDepositRefunds() },
   { name: 'studio-contract-expiry', run: () => runStudioContractExpiry() },

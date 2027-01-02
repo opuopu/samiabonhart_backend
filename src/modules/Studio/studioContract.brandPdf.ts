@@ -129,7 +129,7 @@ function show(text: string, font: PDFFont): string {
   const has = glyphs.get(font);
   if (!has) return toPrintable(text).text.replace(/\s+/g, ' ');
   const known = (s: string) => [...s].every((c) => has.has(c.codePointAt(0) as number));
-  return [...text.normalize('NFC').replace(/[\u00ad\u200b-\u200d\ufe0f\ufeff]/g, '').replace(/\s+/g, ' ')]
+  return [...text.normalize('NFC').replace(/\u00ad|\u200b|\u200c|\u200d|\ufe0f|\ufeff/g, '').replace(/\s+/g, ' ')]
     .map((c) => {
       if (known(c)) return c;
       const plain = toPrintable(c).text;

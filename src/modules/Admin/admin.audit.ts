@@ -66,6 +66,9 @@ export async function auditCancel<T extends Record<string, unknown>>(adminId: st
   return withAudit(adminId, action, target, { ...out, ...why }, async () => out);
 }
 
+/** The same people as requireAdminRole below. Only they get the full files of a delivery. */
+export const mayDecideDisputes = (res: Response): boolean => ['OWNER', 'ADMIN'].includes(res.locals.adminRole);
+
 const requireRole = (message: string, ...roles: AdminRole[]) => (_req: Request, res: Response, next: NextFunction) => {
   if (!roles.includes(res.locals.adminRole)) return next(new AppError(httpStatus.FORBIDDEN, message));
   next();

@@ -3,6 +3,7 @@ import httpStatus from 'http-status';
 import { pageMeta, parsePage, str } from '../../lib/pagination';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
+import { mayDecideDisputes } from './admin.audit';
 import { listOffAppSigns } from './admin.offApp';
 import { setMeetupApproval } from './admin.meetups';
 import { AdminOffers } from './admin.offers';
@@ -47,7 +48,7 @@ export const AdminController = {
   grantPlus: act('Plus granted', (req, res) => AdminService.grantPlus(adminId(res), req.params.id, req.body.days ?? 365)),
   revokePlus: act('Free Plus ended', (req, res) => AdminService.revokePlus(adminId(res), req.params.id)),
   listBookings: list('Bookings', (p, q) => AdminService.listBookings(p, q)),
-  bookingDetail: act('Booking', (req) => AdminService.bookingDetail(req.params.id)),
+  bookingDetail: act('Booking', (req, res) => AdminService.bookingDetail(req.params.id, mayDecideDisputes(res))),
   unlockCheckIn: act('Check-in unlocked', (req, res) => AdminService.unlockCheckIn(adminId(res), req.params.id)),
   listDisputes: list('Disputes', (p) => AdminService.listDisputes(p)),
   resolveDispute: act('Dispute resolved', (req, res) => AdminService.resolveDispute(adminId(res), req.params.id, req.body)),

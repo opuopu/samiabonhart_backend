@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma';
 import { withAudit } from '../Admin/admin.audit';
 import { attachmentUrl, isAttachmentKey } from '../Attachment/attachment.out';
 import { tellChat } from '../Attachment/attachment.scan';
+import { fullFileUrl, isDeliveryKey, opensByPlainAddress } from '../Upload/upload.delivery';
 import { publicUrlFor } from '../Upload/upload.service';
 import { screenPhotoLater } from './moderation.ai';
 import { getModerationProvider, isScannableImage } from './moderation.provider';
@@ -38,7 +39,7 @@ export async function moderateUpload(ownerId: string, url: string, kind: MediaKi
     });
     const provider = getModerationProvider();
     if (!provider || item.status !== 'PENDING' || !isScannableImage(storageKey)) return item;
-    const labels = await provider.scanImage({ key: storageKey, url });
+    const labels = await provider.scanImage({ key: storageKey, url: (await fullFileUrl(url)) ?? url });
     return await prisma.moderationItem.update({
       where: { id: item.id },
       data: { status: labels.length > 0 ? 'FLAGGED' : 'OK', labels: labels as object[] },
@@ -87,9 +88,14 @@ export async function visibleUrl(url: string | null | undefined): Promise<string
 
 const owner = { select: { id: true, displayName: true, handle: true } };
 const message = { select: { id: true, body: true, bookingId: true, conversationId: true, createdAt: true } };
-/** Chat photos have no open address, so the admin gets a signed one. */
-const urlFor = async (key: string) => (isAttachmentKey(key) ? attachmentUrl(key) : publicUrlFor(key));
-const withUrl = async <T extends { storageKey: string | null }>(i: T) => ({ ...i, url: i.storageKey ? await urlFor(i.storageKey) : null });
+/** Chat photos have no open address, so the admin gets a signed one. Full delivery files only go to admins who may decide disputes. */
+async function urlFor(key: string, fullFiles: boolean): Promise<string | null> {
+  if (isAttachmentKey(key)) return attachmentUrl(key);
+  if (!isDeliveryKey(key) || (await opensByPlainAddress(key))) return publicUrlFor(key);
+  return fullFiles ? fullFileUrl(publicUrlFor(key)) : null;
+}
+/** Approve, dismiss and remove are for admins who may decide disputes, so they get the full file. */
+const withUrl = async <T extends { storageKey: string | null }>(i: T, fullFiles = true) => ({ ...i, url: i.storageKey ? await urlFor(i.storageKey, fullFiles) : null });
 const SOURCES = ['UPLOAD', 'AI'];
 const AI_STATUSES = ['OPEN', 'DISMISSED', 'ACTIONED'];
 
@@ -103,7 +109,7 @@ async function load(id: string) {
 }
 
 export const ModerationAdminService = {
-  async list(p: Page, q: Record<string, unknown>) {
+  async list(p: Page, q: Record<string, unknown>, fullFiles = false) {
     const status = str(q.status);
     const source = str(q.source)?.toUpperCase();
     const aiStatus = str(q.aiStatus)?.toUpperCase();
@@ -117,7 +123,7 @@ export const ModerationAdminService = {
       prisma.moderationItem.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' }, include: { owner, message } }),
       prisma.moderationItem.count({ where }),
     ]);
-    return { rows: await Promise.all(rows.map(withUrl)), total };
+    return { rows: await Promise.all(rows.map((r) => withUrl(r, fullFiles))), total };
   },
 
   async approve(adminId: string, id: string) {

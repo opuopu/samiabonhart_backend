@@ -30,10 +30,11 @@ import { cancelNotice, cleanCancel, TCancelInput } from './booking.cancelReason'
 import { AWAITING_DELIVERY, awaitsDelivery, deliveryDueAfter, deliveryDueFrom, deliveryInfo, isOverdue, needsDelivery } from './booking.delivery';
 import { arrivalInfo, assertCheckInOpen, assertOnTheWayOpen, sameStart } from './booking.arrival';
 import { partialRefundCentsOf, splitNotices } from './booking.disputeInfo';
-import { creatorReviewOf, fileInfo, moneyBackOf, myReviewOf } from './booking.extras';
+import { creatorReviewOf, moneyBackOf, myReviewOf } from './booking.extras';
+import { deliveriesOut } from './booking.files';
 import { assertTransition } from './booking.machine';
 import { assertNoContact, placeFor } from './booking.place';
-import { previewsSoon, withoutPreviewWork } from './booking.preview';
+import { previewsSoon } from './booking.preview';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
 import { SYSTEM_TEXT, systemNote } from './booking.system';
@@ -1570,16 +1571,12 @@ export async function getBooking(userId: string, bookingId: string) {
   ]);
   // The full file (the download) opens for the client only once payment is released. The creator always sees their own files.
   const unlocked = viewer === 'creator' || l.b.status === 'RELEASED';
-  // Older rows may hold a preview that is the full file: that must stay locked too.
-  const bare = (url: string) => url.split(/[?#]/)[0];
-  const full = new Set(deliveries.map((d) => bare(d.fileUrl)));
-  const safePreview = (url: string | null) => (url && !full.has(bare(url)) ? url : null);
   const [extra] = await withCounterparts([l.b], viewer);
   return {
     ...(await viewFor(l.b, viewer)),
     ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), myReview: await myReviewOf(l.b), moneyBack: await moneyBackOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b), myReview: await creatorReviewOf(bookingId, userId) }),
     ...extra,
-    deliveries: deliveries.map((d) => ({ ...withoutPreviewWork(d), ...fileInfo(d.fileUrl), ...(unlocked ? {} : { fileUrl: null, previewUrl: safePreview(d.previewUrl) }) })),
+    deliveries: await deliveriesOut(deliveries, unlocked),
     downloadsUnlocked: unlocked,
     changeRequests,
     deliveryNotes,

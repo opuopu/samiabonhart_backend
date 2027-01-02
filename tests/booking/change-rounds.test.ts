@@ -323,7 +323,7 @@ describe('admin booking detail', () => {
     const withRelations = () => ({ ...row(id), events: [], messages: [], ledger: ledger(id), reviews: [], reports: [], deliveries: h.db.delivery.rows });
     const read = async () => {
       vi.spyOn(h.db.booking, 'findUnique').mockResolvedValueOnce(withRelations());
-      return AdminService.bookingDetail(id);
+      return AdminService.bookingDetail(id, true);
     };
 
     const asked = await read();

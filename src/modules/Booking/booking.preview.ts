@@ -22,7 +22,7 @@ const MAX_ATTEMPTS = RETRY_MINUTES.length;
 const TRY_MS = 90_000;
 const MAX_PER_RUN = 200;
 
-type TPreviewWork = { previewKey?: unknown; previewAttempts?: unknown; previewRetryAt?: unknown };
+export type TPreviewWork = { previewKey?: unknown; previewAttempts?: unknown; previewRetryAt?: unknown };
 
 /** A delivery row for an answer: without the columns only the preview job needs. */
 export function withoutPreviewWork<T extends TPreviewWork>(row: T): Omit<T, keyof TPreviewWork> {

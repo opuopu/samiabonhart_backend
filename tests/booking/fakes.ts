@@ -19,6 +19,7 @@ function matchValue(actual: any, cond: any): boolean {
       const b = v instanceof Date ? v.getTime() : v;
       if (op === 'startsWith' && !String(actual).startsWith(v as string)) return false;
       if (op === 'endsWith' && !String(actual).endsWith(v as string)) return false;
+      if (op === 'contains' && !String(actual).includes(v as string)) return false;
       if (op === 'in' && !(v as any[]).includes(actual)) return false;
       if (op === 'notIn' && (v as any[]).includes(actual)) return false;
       if (op === 'lte' && !(a != null && a <= (b as any))) return false;

@@ -5,7 +5,7 @@ import { pageMeta, parsePage } from '../../lib/pagination';
 import validateRequest from '../../middlewares/validateRequest';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
-import { requireAdminRole } from '../Admin/admin.audit';
+import { mayDecideDisputes, requireAdminRole } from '../Admin/admin.audit';
 import { ModerationAdminService } from './moderation.service';
 
 // Mounted under /admin/moderation by the Admin router, which already checks the admin session.
@@ -16,7 +16,7 @@ const removeSchema = z.object({ body: z.object({ reason: z.string().max(500).opt
 
 const list = catchAsync(async (req, res) => {
   const p = parsePage(req.query);
-  const { rows, total } = await ModerationAdminService.list(p, req.query);
+  const { rows, total } = await ModerationAdminService.list(p, req.query, mayDecideDisputes(res));
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Moderation queue', data: rows, meta: pageMeta(p, total) });
 });
 const approve = catchAsync(async (req, res) => {

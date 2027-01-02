@@ -1,6 +1,7 @@
 import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
+import { opensByPlainAddress } from './upload.delivery';
 import { signedReadUrl, UploadService } from './upload.service';
 
 const presign = catchAsync(async (req, res) => {
@@ -8,10 +9,11 @@ const presign = catchAsync(async (req, res) => {
   respond(res, data, 'Upload URL created', httpStatus.CREATED);
 });
 
-/** File names are random and only shown to people allowed to see them, so the link itself is the key. */
+/** Open to anyone with the link: the apps load pictures without a login. Full delivery files are not served here. */
 const read = catchAsync(async (req, res) => {
-  const url = await signedReadUrl(`users/${req.params.userId}/${req.params.purpose}/${req.params.file}`);
-  if (!url) {
+  const key = `users/${req.params.userId}/${req.params.purpose}/${req.params.file}`;
+  const url = await signedReadUrl(key);
+  if (!url || !(await opensByPlainAddress(key))) {
     res.status(httpStatus.NOT_FOUND).json({ success: false, message: 'File not found' });
     return;
   }

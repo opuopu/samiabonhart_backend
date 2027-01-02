@@ -20,6 +20,7 @@ import { isDailyConfigured } from '../Booking/booking.daily';
 import { deliveryInfo } from '../Booking/booking.delivery';
 import { cancelReasonText } from '../Booking/booking.cancelReason';
 import { eventsWithNames, partialRefundCentsOf } from '../Booking/booking.disputeInfo';
+import { deliveriesOut } from '../Booking/booking.files';
 import { changeRequestsOf, noDeliveryRefundOf, reviewInfo } from '../Booking/booking.service';
 import { GENRE_LINKS_SELECT, tagsOf } from '../Genre/genre.links';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
@@ -271,7 +272,8 @@ export const AdminService = {
     return paged(p, prisma.booking.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: bookingWho }).then((rows) => rows.map((b) => ({ ...b, cancelReason: cancelReasonText(b.cancelReason) }))), prisma.booking.count({ where }));
   },
 
-  async bookingDetail(id: string) {
+  /** `fullFiles`: this admin may decide disputes, so the delivered files open. */
+  async bookingDetail(id: string, fullFiles = false) {
     const b = await prisma.booking.findUnique({
       where: { id },
       include: {
@@ -296,6 +298,7 @@ export const AdminService = {
     const paidByClientCents = b.ledger.filter((e) => e.kind === 'CHARGE' || e.kind === 'CREDIT_SPEND').reduce((n, e) => n + e.amountCents, 0);
     return {
       ...b, cancelReason: cancelReasonText(b.cancelReason), ...(await eventsWithNames(b.events)), ...(await reviewInfo(b)), ...(await deliveryInfo(b)),
+      deliveries: await deliveriesOut(b.deliveries ?? [], fullFiles),
       messages: await Promise.all((b.messages ?? []).map(withFiles)), reports: await Promise.all((b.reports ?? []).map(withFiles)),
       noDeliveryRefund: await noDeliveryRefundOf(b), partialRefundCents: await partialRefundCentsOf(b), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents,
     };

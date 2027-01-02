@@ -408,7 +408,8 @@ async function getAvailability(creatorUserId: string, date: string, now = new Da
     },
     select: { id: true, availability: true, vacationUntil: true },
   });
-  if (!creator) throw new AppError(404, 'Creator not found');
+  // An accepted booking between them can still be moved.
+  if (!creator || (viewerId && (await hiddenByBlock(viewerId, creatorUserId)))) throw new AppError(404, 'Creator not found');
   // Null when there is no time off, or when it is over.
   const vacationUntil = creator.vacationUntil && creator.vacationUntil > now ? creator.vacationUntil : null;
   if (vacationUntil) return { date, timezone: weeklyWindows(creator.availability, date).timezone, slots: [] as string[], vacationUntil };

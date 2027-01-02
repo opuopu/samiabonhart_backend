@@ -7,6 +7,7 @@ import { moneyText } from '../../lib/moneyText';
 import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
 import { prisma } from '../../lib/prisma';
+import { hiddenByBlock } from '../Block/block.hides';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { rule } from '../Booking/booking.rules';
 import { getOrCreateCustomer, sheetCustomer } from './payment.customer';
@@ -90,6 +91,8 @@ export async function startTipPayment(clientId: string, bookingId: string, wante
   if (!Number.isInteger(asked) || asked < MIN_TIP_CENTS) throw codedError(httpStatus.BAD_REQUEST, 'Tip is too small', 'TIP_TOO_SMALL');
   const paidRow = () => prisma.ledgerEntry.findFirst({ where: { idempotencyKey: tipKey(bookingId, 'charge') } });
   if (await paidRow()) throw alreadyPaid();
+  const creator = await prisma.creatorProfile.findUnique({ where: { id: booking.creatorId }, select: { userId: true } });
+  if (!creator || (await hiddenByBlock(clientId, creator.userId))) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
   if (!isPaymentConfigured()) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
 
   const provider = getPaymentProvider();

@@ -1,6 +1,7 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
+import { isBlockedEitherWay } from '../Block/block.hides';
 import { isLive, LIVE_WHERE } from '../CreatorProfile/creatorLive';
 import { publicOnline } from '../CreatorProfile/availableNow';
 import { haversineMi, roundMi } from '../Discovery/discovery.service';
@@ -10,6 +11,7 @@ const add = async (userId: string, creatorId: string) => {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { id: true, userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
   if (!creator || (creator.userId !== userId && !isLive(creator))) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   if (creator.userId === userId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot favorite yourself');
+  if (await isBlockedEitherWay(userId, creator.userId)) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   return prisma.favorite.upsert({
     where: { userId_creatorId: { userId, creatorId } },
     create: { userId, creatorId },

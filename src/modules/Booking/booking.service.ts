@@ -43,6 +43,7 @@ import { SYSTEM_TEXT, systemNote } from './booking.system';
 import { arrivalMinutes as arrivalSchema } from './booking.validation';
 import type { TChangeInput, TDeliverInput, TRequestInput } from './booking.validation';
 import { deadlineFor } from './booking.window';
+import { isBlockedEitherWay } from '../Block/block.hides';
 import { recordViolation } from '../Strike/violation.service';
 import { moderateUploads } from '../Moderation/moderation.service';
 import { DELIVERY_MAX_FILES } from '../Upload/upload.constant';
@@ -490,6 +491,7 @@ async function assertCanAsk(db: Tx, clientId: string, creatorId: string, groupId
   if (open.length > 0 && open.length >= askMax) throw new AppError(httpStatus.CONFLICT, `You can ask up to ${askMax} creators at once`);
 }
 
+const CANNOT_ACCEPT = 'This request can no longer be accepted. You can decline it';
 const GROUP_CLOSED = 'This request was already answered. Start a new one';
 
 export async function requestBooking(clientId: string, input: TRequestInput) {
@@ -504,6 +506,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: offer.creatorId } });
   if (!creator) throw new AppError(httpStatus.BAD_REQUEST, 'Creator is not taking bookings');
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot book yourself');
+  if (await isBlockedEitherWay(clientId, creator.userId)) throw new AppError(httpStatus.NOT_FOUND, 'Service not found');
   assertBookable(creator);
   // CRTR-09: a creator on vacation cannot receive requests.
   if (creator.vacationUntil && creator.vacationUntil.getTime() > now.getTime()) {
@@ -709,6 +712,7 @@ export async function getPaymentSecret(clientId: string, bookingId: string) {
   asClient(l, clientId);
   const noHold = () => new AppError(httpStatus.CONFLICT, 'No card payment is waiting for this booking');
   if (!l.b.paymentIntentId || (await pendingHoldIds([l.b])).size === 0) throw noHold();
+  if (await isBlockedEitherWay(clientId, l.creator.userId)) throw noHold();
   if (!isPaymentConfigured()) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
   const provider = getPaymentProvider();
   const pi = await provider.getClientSecret(l.b.paymentIntentId);
@@ -1077,6 +1081,7 @@ export async function accept(creatorUserId: string, bookingId: string, now = new
   if (l.b.status === 'TAKEN') throw new AppError(httpStatus.CONFLICT, TAKEN_MESSAGE);
   assertTransition(l.b.status, 'ACCEPTED');
   if (l.b.expiresAt.getTime() <= now.getTime()) throw new AppError(httpStatus.CONFLICT, 'This request has expired');
+  if (await isBlockedEitherWay(creatorUserId, l.b.clientId)) throw new AppError(httpStatus.CONFLICT, CANNOT_ACCEPT);
   await assertCreatorCanWork(creatorUserId, l.creator);
   // The card is charged here: not for a call that cannot happen yet.
   if (isRemote(l.b.format)) await assertRemoteOpen();

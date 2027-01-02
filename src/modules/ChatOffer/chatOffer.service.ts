@@ -71,7 +71,7 @@ export async function sendChatOffer(userId: string, input: TSendInput, now = new
   const { clientId, creator, side, status } = await loadChat(userId, ref);
   if (side !== 'creator') throw forbidden('Only the creator can send an offer');
   assertSelfLive(creator);
-  if (await isBlockedEitherWay(clientId, userId)) throw forbidden('You cannot message this user');
+  if (await isBlockedEitherWay(clientId, userId)) throw new AppError(httpStatus.NOT_FOUND, 'Chat not found');
   // Same rule as writing a message in this chat.
   if (status && !CHAT_OPEN_STATUSES.includes(status) && !(PRE_TRIP_STATUSES.includes(status) && (await isPlus(userId)))) {
     throw forbidden('This chat is closed');

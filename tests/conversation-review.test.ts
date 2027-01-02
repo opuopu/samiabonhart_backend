@@ -50,7 +50,7 @@ describe('conversations', () => {
   it('start fails when blocked', async () => {
     db.creatorProfile.findUnique.mockResolvedValue({ id: 'cp1', userId: 'creator', status: 'APPROVED' });
     db.block.findFirst.mockResolvedValue({ blockerId: 'creator' });
-    await expect(M.startConversation('client', 'cp1')).rejects.toThrow('cannot message');
+    await expect(M.startConversation('client', 'cp1')).rejects.toThrow('not found');
   });
 
   it('start upserts for an approved creator', async () => {

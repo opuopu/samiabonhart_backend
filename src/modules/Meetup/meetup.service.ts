@@ -158,7 +158,8 @@ export async function rsvp(userId: string, meetupId: string, now = new Date()) {
   const seat = await prisma.meetupRsvp.findUnique({ where: { meetupId_userId: { meetupId, userId } }, select: { paymentStatus: true } });
   if (!seat || seat.paymentStatus === 'REFUNDED') await assertAreaOpen(userId);
 
-  const blocked = seat ? null : await blockedWith(userId);
+  // A seat given back or not paid yet is not a seat.
+  const blocked = seat && !['REFUNDED', 'PENDING'].includes(seat.paymentStatus) ? null : await blockedWith(userId);
 
   const checks = async (tx: Tx) => {
     await lockMeetup(tx, meetupId);

@@ -5,6 +5,7 @@ import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker'
 import { isPlus } from '../../lib/plus';
 import { ruleBool } from '../../lib/ruleNumber';
 import { UpgradeRequiredError } from '../../lib/upgrade';
+import { isBlockedEitherWay } from '../Block/block.hides';
 import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 import { prisma } from '../../lib/prisma';
 import { isLive, TLiveFields } from '../CreatorProfile/creatorLive';
@@ -64,13 +65,7 @@ export async function getThread(bookingId: string, userId: string) {
   return { booking, isClient, otherId: isClient ? creatorUserId : booking.clientId, counterpart: toCounterpart(other), myName: toCounterpart(me).displayName };
 }
 
-export async function isBlockedEitherWay(a: string, b: string) {
-  const row = await prisma.block.findFirst({
-    where: { OR: [{ blockerId: a, blockedId: b }, { blockerId: b, blockedId: a }] },
-    select: { blockerId: true },
-  });
-  return row !== null;
-}
+export { isBlockedEitherWay };
 
 type TScope = { bookingId: string } | { conversationId: string };
 const roomOf = (scope: TScope) => ('bookingId' in scope ? threadRoom(scope.bookingId) : conversationRoom(scope.conversationId));
@@ -313,9 +308,7 @@ export async function startConversation(clientId: string, creatorProfileId: stri
   });
   if (!creator || !(await canWriteTo(clientId, creator))) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot message yourself');
-  if (await isBlockedEitherWay(clientId, creator.userId)) {
-    throw new AppError(httpStatus.FORBIDDEN, 'You cannot message this user');
-  }
+  if (await isBlockedEitherWay(clientId, creator.userId)) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   return prisma.conversation.upsert({
     where: { clientId_creatorId: { clientId, creatorId: creator.id } },
     create: { clientId, creatorId: creator.id },
@@ -410,9 +403,7 @@ export async function messageAhead(clientId: string, creatorProfileId: string, t
     throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   }
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot message yourself');
-  if (await isBlockedEitherWay(clientId, creator.userId)) {
-    throw new AppError(httpStatus.FORBIDDEN, 'You cannot message this user');
-  }
+  if (await isBlockedEitherWay(clientId, creator.userId)) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
 
   const check = checkContact(text);
   if (check.blocked) {

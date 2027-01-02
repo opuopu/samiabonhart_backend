@@ -108,7 +108,7 @@ describe('contact blocker', () => {
 describe('blocked users', () => {
   it('either side blocking stops the message', async () => {
     db.block.findFirst.mockResolvedValue({ blockerId: MAKER });
-    await expect(messageAhead(CLIENT, PROFILE, 'Hi')).rejects.toThrow('cannot message');
+    await expect(messageAhead(CLIENT, PROFILE, 'Hi')).rejects.toMatchObject({ statusCode: 404, message: 'Creator not found' });
     expect(db.message.create).not.toHaveBeenCalled();
   });
 

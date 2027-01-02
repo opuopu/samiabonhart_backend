@@ -50,7 +50,7 @@ const loadCreator = async (o: ChatOffer) => {
 /** Everything that can change after the offer was sent. Checked before paying and again before the charge. */
 async function assertCanHappen(o: ChatOffer, creator: TCreatorRow) {
   if (creator.status !== 'APPROVED') throw conflict(OFFER_UNAVAILABLE);
-  if (await isBlockedEitherWay(o.clientId, creator.userId)) throw new AppError(httpStatus.FORBIDDEN, 'You cannot book this user');
+  if (await isBlockedEitherWay(o.clientId, creator.userId)) throw conflict(OFFER_UNAVAILABLE);
   await assertCreatorCanWork(creator.userId, creator).catch((err) => {
     throw err instanceof AppError ? conflict(OFFER_UNAVAILABLE) : err; // the reason is the creator's business
   });

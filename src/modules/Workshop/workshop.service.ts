@@ -10,6 +10,7 @@ import {
   assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
 import { TAKEN_STATUSES, workshopCancelled } from '../SeatPayment/seatPayment.store';
+import { blockedWith } from '../Meetup/meetup.attendees';
 import { assertAreaOpen } from '../SignupArea/signupArea.service';
 import { MILES_TO_METERS } from '../Discovery/discovery.constant';
 import { haversineMi, roundMi } from '../Discovery/discovery.service';
@@ -174,10 +175,12 @@ export async function enrol(userId: string, workshopId: string, now = new Date()
   // Joining is a client action (ADR-0025). A seat they already have is left alone.
   const seat = await prisma.workshopEnrolment.findFirst({ where: { workshopId, userId }, select: { paymentStatus: true } });
   if (!seat || seat.paymentStatus === 'REFUNDED') await assertAreaOpen(userId);
+  // A seat given back or not paid yet is not a seat.
+  const blocked = seat && !['REFUNDED', 'PENDING'].includes(seat.paymentStatus) ? null : await blockedWith(userId);
 
   const checks = async (tx: Tx) => {
     const w = await tx.workshop.findUnique({ where: { id: workshopId }, select: { hostId: true, startsAt: true, seats: true, priceCents: true, cancelledAt: true } });
-    if (!w || workshopCancelled(w)) throw notFound();
+    if (!w || workshopCancelled(w) || blocked?.has(w.hostId)) throw notFound();
     if (w.hostId === userId) throw new AppError(httpStatus.BAD_REQUEST, 'You are hosting this workshop.');
     if (w.startsAt <= now) throw new AppError(httpStatus.BAD_REQUEST, 'This workshop has already started.');
     const already = await tx.workshopEnrolment.findFirst({ where: { workshopId, userId } });

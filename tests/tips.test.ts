@@ -4,7 +4,8 @@ const h = vi.hoisted(() => ({ ledger: [] as any[] }));
 const db = vi.hoisted(() => ({
   $queryRaw: vi.fn(),
   user: { findUnique: vi.fn(), updateMany: vi.fn() },
-  booking: { findUnique: vi.fn() },
+  booking: { findUnique: vi.fn(), count: vi.fn() },
+  block: { findFirst: vi.fn().mockResolvedValue(null) },
   review: { findUnique: vi.fn(), update: vi.fn() },
   creatorProfile: { findUnique: vi.fn() },
   ledgerEntry: { findFirst: vi.fn(), createMany: vi.fn() },

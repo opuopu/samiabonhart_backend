@@ -116,7 +116,7 @@ describe('sending', () => {
     expect((await call(CLIENT, 'post', '/chat-offers', body())).status).toBe(403);
     expect((await call('stranger', 'post', '/chat-offers', body())).status).toBe(403);
     await h.db.block.create({ data: { blockerId: CLIENT, blockedId: MAKER } });
-    expect((await send()).status).toBe(403);
+    expect((await send()).status).toBe(404);
     expect(h.db.chatOffer.rows).toHaveLength(0);
   });
 
@@ -200,7 +200,7 @@ describe('decline, cancel and expiry', () => {
   it('declines across a block without telling anyone', async () => {
     const o = await sent();
     await h.db.block.create({ data: { blockerId: CLIENT, blockedId: MAKER } });
-    expect((await accept(o.id)).status).toBe(403);
+    expect((await accept(o.id)).status).toBe(409);
     expect((await call(CLIENT, 'post', `/chat-offers/${o.id}/decline`)).status).toBe(200);
     await settle();
     expect(told('chat_offer.declined')).toHaveLength(0);

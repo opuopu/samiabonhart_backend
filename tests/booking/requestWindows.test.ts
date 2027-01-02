@@ -648,6 +648,20 @@ describe('"Available now" switch', () => {
     expect(await runAvailableNowResume()).toBe(1);
   });
 
+  it('"Stay off" can be undone during the job: it waits and comes on after it', async () => {
+    const a = await askNow(1);
+    await acceptNow(1, a.id);
+    await CreatorProfileService.setOnline(user(1), false);
+    expect(creatorRow(1)).toMatchObject({ online: false, onlineOffReason: null, availableUntil: null });
+    await CreatorProfileService.setOnline(user(1), true);
+    expect(creatorRow(1)).toMatchObject({ online: false, onlineOffReason: 'BOOKED' });
+    expect(creatorRow(1).availableUntil.getTime()).toBeGreaterThan(Date.now());
+    expect(await runAvailableNowResume()).toBe(0);
+    row(a.id).status = 'DELIVERED';
+    expect(await runAvailableNowResume()).toBe(1);
+    expect(creatorRow(1)).toMatchObject({ online: true, onlineOffReason: null });
+  });
+
   it('stays off when the time is over, when switched off by hand, or when not live any more', async () => {
     for (const n of [1, 2, 3]) Object.assign(creatorRow(n), { online: false, onlineOffReason: 'BOOKED', availableUntil: at(60) });
     creatorRow(1).availableUntil = at(-1);
@@ -657,7 +671,7 @@ describe('"Available now" switch', () => {
     expect([1, 2, 3].map((n) => creatorRow(n).online)).toEqual([false, false, false]);
   });
 
-  it('never two Now jobs at once: no second accept, no switching on, and a missed request is not counted', async () => {
+  it('never two Now jobs at once: no second accept, switching on waits, and a missed request is not counted', async () => {
     const other = 'client-2';
     await h.db.user.create({ data: { id: other, email: 'c2@x.io', stripeCustomerId: 'cus_2' } });
     const a = await askNow(1);
@@ -667,7 +681,7 @@ describe('"Available now" switch', () => {
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { code: 'ON_NOW_JOB' } });
     expect(calls('capture')).toHaveLength(1);
-    await expect(CreatorProfileService.setOnline(user(1), true)).rejects.toMatchObject({ code: 'ON_NOW_JOB' });
+    expect((await CreatorProfileService.setOnline(user(1), true)).online).toBe(false);
     await runExpiry(at(21));
     expect(creatorRow(1).nowIgnoredCount).toBe(0);
   });

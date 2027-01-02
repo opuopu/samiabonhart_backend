@@ -8,7 +8,7 @@ import { isPlus } from '../../lib/plus';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { dayText } from '../../lib/dateText';
 import { prisma } from '../../lib/prisma';
-import { hasNowJob, lockNowJobs } from './availableNow';
+import { hasNowJob, lockNowJobs, PAUSED } from './availableNow';
 import { AVAILABLE_NOW_FLOOR_MIN, FREE_PROFILE_STYLES, needsGear } from './creatorProfile.constant';
 import { recordViolation } from '../Strike/violation.service';
 import { recalcCreatorMarket } from '../SignupArea/market.service';
@@ -144,20 +144,18 @@ const update = async (userId: string, input: TUpdate) => {
   return { ...rest, ...market, genres: tagsOf(genres), needsGear: needsGear(rest) };
 };
 
-/** "Available now" switch. On: ends by itself after AVAILABLE_NOW_MAX_MIN (8 hours at the least), and the old off reason is cleared (ADR-0019). Only a live creator can switch it on (ADR-0025), and never during a Now job. */
+/** "Available now" switch. On: ends by itself after AVAILABLE_NOW_MAX_MIN (8 hours at the least), and the old off reason is cleared (ADR-0019). Only a live creator can switch it on (ADR-0025). During a Now job it waits, paused, and comes on when the job ends. */
 const setOnline = async (userId: string, online: boolean, now = new Date()) => {
   const creator = await getOwnCreator(userId);
   if (online) assertSelfLive(creator);
   const availableUntil = online ? new Date(now.getTime() + Math.max(AVAILABLE_NOW_FLOOR_MIN, await ruleNumber('AVAILABLE_NOW_MAX_MIN')) * 60_000) : null;
   return prisma.$transaction(async (tx) => {
     await lockNowJobs(tx, creator.id);
-    if (online && (await hasNowJob(tx, creator.id, now))) {
-      throw codedError(httpStatus.CONFLICT, 'You are on a Now job. You can be available now again when it ends.', 'ON_NOW_JOB');
-    }
+    const waits = online && (await hasNowJob(tx, creator.id, now));
     return tx.creatorProfile.update({
       // Still live at the moment of writing, so a market or payout that closes meanwhile wins.
       where: { id: creator.id, ...(online ? LIVE_WHERE : {}) },
-      data: { online, availableUntil, onlineOffReason: null, ...(online ? { nowIgnoredCount: 0 } : {}) },
+      data: waits ? { ...PAUSED, availableUntil } : { online, availableUntil, onlineOffReason: null, ...(online ? { nowIgnoredCount: 0 } : {}) },
     });
   });
 };

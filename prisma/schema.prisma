@@ -2071,9 +2071,11 @@ model StudioContract {
   /// CONTENT_SHOOT, USAGE_RIGHTS, RETAINER or OWN_PDF.
   templateKey  String               @db.VarChar(40)
   fields       Json                 @default("{}")
-  /// Exact text the client signs, fixed when sent. Empty for OWN_PDF.
+  /// The numbered contract with its filled values, fixed when sent. Empty for OWN_PDF and for contracts sent before 0038.
+  document     Json?
+  /// Exact text both sides sign, with the creator's signature, fixed when sent. For OWN_PDF it names the file by its SHA-256.
   bodyText     String               @default("")
-  /// SHA-256 of bodyText or of the uploaded PDF, fixed when sent.
+  /// SHA-256 of bodyText, fixed when sent. OWN_PDF sent before 0038: of the uploaded PDF.
   bodyHash     String?
   status       StudioContractStatus @default(DRAFT)
   publicToken  String?              @unique

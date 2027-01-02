@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import jwt from 'jsonwebtoken';
 import { PDFDocument } from 'pdf-lib';
 import request from 'supertest';
@@ -29,13 +30,29 @@ vi.mock('../src/modules/Upload/upload.service', async (orig) => ({
 import app from '../src/app';
 import { runStudioContractExpiry, runStudioSignedCopies } from '../src/jobs/studioContractJobs';
 import { clearBusinessRuleCache } from '../src/lib/businessRules';
+import { contractPdf, deviceName } from '../src/modules/Studio/studioContract.brandPdf';
 import { pdfProblem, signedPdf, toPrintable } from '../src/modules/Studio/studioContract.pdf';
+import { buildDocument, CONSENT_SHORT, CONSENT_TEXT, documentText, listTemplates, OLD_CONSENT_TEXT, TFieldValues } from '../src/modules/Studio/studioContract.templates';
 
 const ID = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [CLIENT, MAKORA, OTHER_CLIENT, FILE] = [ID(1), ID(2), ID(3), ID(4)];
 const FIELDS = {
-  shootDate: '2027-02-01', location: 'Miami Beach', deliverables: '20 edited photos', deliveryDate: '2027-02-10', feeCents: 45000, cancelDays: 3, usage: 'Instagram and website',
+  services: 'a beach shoot', shootDate: '2027-02-01', location: 'Miami Beach', startTime: '1:00 PM', hours: 2, deliverables: '20 edited photos', format: 'JPG',
+  deliveryDate: '2027-02-10', deliveryMethod: 'a Makora Studio download link', revisionRounds: 2, revisionDays: 5, feeCents: 45000, balanceDate: '2027-02-10',
+  cancelHours: 48, licenceType: 'NON_EXCLUSIVE', purposes: 'Instagram and website', territory: 'the United States', term: '12 months', copyright: 'CREATOR',
+  governingState: 'Florida',
 };
+const LICENCE_FIELDS = {
+  content: '10 photos of the spring menu', licenceType: 'EXCLUSIVE', uses: 'websites, paid ads', territory: 'worldwide', term: '12 months', startDate: '2027-02-01',
+  feeCents: 120050, feePeriod: 'PER_YEAR', renewalFee: 'to be agreed', paidAds: 'INCLUDED', creditRequired: 'NOT_REQUIRED', paymentGraceDays: 14, governingState: 'Texas',
+};
+const RETAINER_FIELDS = {
+  monthlyWork: '8 short videos', monthlyFeeCents: 90000, invoiceDay: 1, dueDays: 7, startDate: '2027-02-01', unusedWork: 'ROLL_OVER', revisionRounds: 1,
+  replyDays: 2, feedbackDays: 3, licenceType: 'EXCLUSIVE', purposes: 'social media', territory: 'Worldwide', term: '1 year', noticeDays: 30, pauseDays: 30,
+  governingState: 'Ohio',
+};
+const SEND = { signerName: 'Anna B. Lee', agree: true };
+const sha = (t: string) => createHash('sha256').update(t).digest('hex');
 const row = (id: string) => h.db.studioContract.rows.find((r: any) => r.id === id);
 const as = (user: string, method: 'get' | 'post' | 'patch' | 'delete', path: string, body: object = {}) => {
   const r = request(app)[method](`/api/v1/studio${path}`).set('Authorization', `Bearer ${jwt.sign({ id: user }, 'test-secret')}`);
@@ -48,13 +65,26 @@ const pub = (method: 'get' | 'post', path: string, body: object = {}) => {
   return method === 'get' ? r : r.send(body);
 };
 const make = (extra: object = {}) => as('anna', 'post', '/contracts', { title: 'Beach shoot', clientId: CLIENT, templateKey: 'CONTENT_SHOOT', fields: FIELDS, ...extra });
-const sent = async (extra: object = {}) => {
+const sent = async (extra: { templateKey?: string; [k: string]: unknown } = {}) => {
   const id = (await make(extra)).body.data.id as string;
-  const res = await as('anna', 'post', `/contracts/${id}/send`);
+  const res = await as('anna', 'post', `/contracts/${id}/send`, { ...SEND, ...(extra.templateKey === 'OWN_PDF' ? { ownsDocument: true } : {}) });
   expect(res.status).toBe(200);
   return { id, token: row(id).publicToken as string, hash: row(id).bodyHash as string };
 };
 const signBody = (hash: string) => ({ fullName: 'Lena Ortiz', agree: true, hash });
+/** A contract as it was sent before the creator signed too. */
+const oldSent = async (status: 'SENT' | 'SIGNED' = 'SENT', templateKey = 'CONTENT_SHOOT') => {
+  const { id, token } = await sent();
+  const bytes = templateKey === 'OWN_PDF' ? await plainPdf() : null;
+  const bodyText = bytes ? '' : 'Beach shoot\n\n1. The shoot\nOld wording.';
+  const hash = bytes ? createHash('sha256').update(bytes).digest('hex') : sha(bodyText);
+  Object.assign(row(id), {
+    templateKey, bodyText, bodyHash: hash, document: null, status, fields: { usage: 'Instagram', cancelDays: 3, feeCents: 45000, location: 'Miami' },
+    audit: [{ kind: 'SENT', at: '2027-01-01T10:00:00.000Z', hash, clientEmail: 'lena@x.test', clientName: 'Lena Ortiz', creatorName: 'Anna Lee', businessName: 'Anna Studio' }],
+  });
+  if (bytes) h.store.set(`studio/c-anna/contracts/${id}/sent-${hash}.pdf`, bytes);
+  return { id, token, hash, bodyText };
+};
 const plainPdf = async () => {
   const d = await PDFDocument.create();
   d.addPage();
@@ -66,6 +96,7 @@ const lockedPdf = async () => {
   d.context.trailerInfo.Encrypt = d.context.register(d.context.obj({ Filter: 'Standard', V: 1, R: 2 }));
   return Buffer.from(await d.save({ useObjectStreams: false }));
 };
+const sha256File = (key: string) => createHash('sha256').update(h.store.get(key) as Buffer).digest('hex');
 const ownPdf = { templateKey: 'OWN_PDF', fields: undefined, fileId: FILE };
 
 beforeEach(async () => {
@@ -79,7 +110,7 @@ beforeEach(async () => {
   h.db = db;
   for (const t of ['subscription', 'studioProfile', 'studioClient', 'studioProject', 'studioFile', 'adminUser']) db[t] = table(t);
   const contracts: any = table('studioContract', () => ({
-    status: 'DRAFT', bodyText: '', bodyHash: null, publicToken: null, sentAt: null, viewedAt: null, expiresAt: null, decidedAt: null, signerName: null,
+    status: 'DRAFT', document: null, bodyText: '', bodyHash: null, publicToken: null, sentAt: null, viewedAt: null, expiresAt: null, decidedAt: null, signerName: null,
     signedKey: null, signedMailAt: null, consentText: null, audit: [], updatedAt: new Date(1000),
   }));
   const join = (c: any) => c && ({
@@ -121,7 +152,7 @@ describe('who may use contracts', () => {
   it('never reaches another creator', async () => {
     const { id } = await sent();
     for (const [method, path] of [['get', ''], ['patch', ''], ['delete', ''], ['post', '/send'], ['post', '/resend'], ['post', '/void'], ['get', '/pdf']] as const) {
-      expect((await as('bea', method, `/contracts/${id}${path}`)).status, method + path).toBe(404);
+      expect((await as('bea', method, `/contracts/${id}${path}`, path === '/send' ? SEND : {})).status, method + path).toBe(404);
     }
     expect((await as('bea', 'get', '/contracts')).body.data).toEqual([]);
     expect((await make({ clientId: OTHER_CLIENT })).status).toBe(404);
@@ -133,7 +164,7 @@ describe('who may use contracts', () => {
     expect((await make({ clientId: MAKORA })).body.code).toBe('STUDIO_MAKORA_CLIENT');
     const { id } = (await make()).body.data;
     h.db.studioClient.rows[0].makoraUserId = 'lena';
-    const res = await as('anna', 'post', `/contracts/${id}/send`);
+    const res = await as('anna', 'post', `/contracts/${id}/send`, SEND);
     expect([res.status, res.body.code]).toEqual([409, 'STUDIO_MAKORA_CLIENT']);
   });
 });
@@ -142,10 +173,10 @@ describe('sending', () => {
   it('fixes the text and its hash, and refuses changes afterwards', async () => {
     const { id, token, hash } = await sent();
     expect(token.length).toBeGreaterThanOrEqual(32);
-    expect(row(id).bodyText).toContain('$450.00');
-    expect(row(id).bodyText).toContain('General form, not legal advice');
+    expect(row(id).bodyText).toContain('The total fee is $450.');
+    expect(row(id).bodyText).toContain('This is a general form, not legal advice.');
     expect(h.sendEmail.mock.calls[0][0]).toMatchObject({ to: 'lena@x.test', fromName: 'Anna Studio via Makora', replyTo: 'anna@x.test' });
-    for (const r of [await as('anna', 'patch', `/contracts/${id}`, { title: 'Other' }), await as('anna', 'delete', `/contracts/${id}`), await as('anna', 'post', `/contracts/${id}/send`)]) {
+    for (const r of [await as('anna', 'patch', `/contracts/${id}`, { title: 'Other' }), await as('anna', 'delete', `/contracts/${id}`), await as('anna', 'post', `/contracts/${id}/send`, SEND)]) {
       expect(r.body.code).toBe('STUDIO_CONTRACT_SENT');
     }
     expect(row(id)).toMatchObject({ title: 'Beach shoot', bodyHash: hash });
@@ -153,9 +184,9 @@ describe('sending', () => {
 
   it('names missing fields and letters the PDF cannot show', async () => {
     const a = (await make({ fields: { location: 'Miami' } })).body.data;
-    expect((await as('anna', 'post', `/contracts/${a.id}/send`)).body).toMatchObject({ code: 'STUDIO_CONTRACT_FIELDS' });
-    const b = (await make({ title: 'Shoot 撮影' })).body.data;
-    expect((await as('anna', 'post', `/contracts/${b.id}/send`)).body).toMatchObject({ code: 'STUDIO_CONTRACT_TEXT' });
+    expect((await as('anna', 'post', `/contracts/${a.id}/send`, SEND)).body).toMatchObject({ code: 'STUDIO_CONTRACT_FIELDS' });
+    const b = (await make({ fields: { ...FIELDS, services: 'Shoot 撮影' } })).body.data;
+    expect((await as('anna', 'post', `/contracts/${b.id}/send`, SEND)).body).toMatchObject({ code: 'STUDIO_CONTRACT_TEXT' });
     expect((await make({ fields: { ...FIELDS, feeCents: -1 } })).status).toBe(400);
   });
 
@@ -163,13 +194,13 @@ describe('sending', () => {
     const { id } = (await make(ownPdf)).body.data;
     for (const bytes of [Buffer.from('%PDF-1.7 broken'), Buffer.from('hello'), await lockedPdf()]) {
       h.store.set('studio/c-anna/up.pdf', bytes);
-      const res = await as('anna', 'post', `/contracts/${id}/send`);
+      const res = await as('anna', 'post', `/contracts/${id}/send`, { ...SEND, ownsDocument: true });
       expect([res.status, res.body.code]).toEqual([400, 'STUDIO_CONTRACT_PDF']);
       expect(row(id).status).toBe('DRAFT');
     }
     expect(await pdfProblem(await lockedPdf())).toBe('ENCRYPTED');
     h.store.set('studio/c-anna/up.pdf', await plainPdf());
-    expect((await as('anna', 'post', `/contracts/${id}/send`)).status).toBe(200);
+    expect((await as('anna', 'post', `/contracts/${id}/send`, { ...SEND, ownsDocument: true })).status).toBe(200);
   });
 });
 
@@ -189,7 +220,7 @@ describe('the deposit', () => {
     // Saved before this rule.
     row(id).fields = TOO_HIGH;
     refused(await as('anna', 'post', `/contracts/${id}/duplicate`));
-    refused(await as('anna', 'post', `/contracts/${id}/send`));
+    refused(await as('anna', 'post', `/contracts/${id}/send`, SEND));
     expect(row(id).status).toBe('DRAFT');
     expect(h.db.studioContract.rows).toHaveLength(1);
     expect(h.sendEmail).not.toHaveBeenCalled();
@@ -197,31 +228,206 @@ describe('the deposit', () => {
 
   it('reads well below, at and without the price', async () => {
     const text = async (fields: object) => (await make({ fields: { ...FIELDS, feeCents: 80_000, ...fields } })).body.data.previewText;
-    expect(await text({ depositCents: 20_000 })).toContain('will pay $800.00. Of this, $200.00 is a deposit, due before the shoot.');
-    const full = await text({ depositCents: 80_000 });
-    expect(full).toContain('will pay $800.00. The full amount is a deposit, due before the shoot.');
-    expect(full).not.toContain('Of this');
-    expect(await text({ depositCents: 0 })).not.toContain('is a deposit');
+    expect(await text({ depositCents: 20_000 })).toContain('The total fee is $800. A deposit of 25% ($200) is due on signing. The balance is due by Feb 10, 2027. Payment is');
+    expect(await text({ depositCents: 33_333 })).toContain('A deposit of $333.33 is due on signing.');
+    expect(await text({ depositCents: 80_000 })).toContain('A deposit of 100% ($800) is due on signing. Payment is');
+    expect(await text({ depositCents: 0 })).toContain('The total fee is $800. The balance is due by');
     // A draft without a price yet can be saved.
     expect((await make({ fields: { depositCents: 20_000 } })).status).toBe(201);
   });
 
   it('leaves the text of a sent contract as it was', async () => {
-    const { id, token, hash } = await sent();
-    Object.assign(row(id), { fields: TOO_HIGH, bodyText: 'Old text, 7 day(s)' });
-    expect((await as('anna', 'get', `/contracts/${id}`)).body.data.previewText).toBe('Old text, 7 day(s)');
-    expect((await pub('get', token)).body.data).toMatchObject({ bodyText: 'Old text, 7 day(s)', hash });
+    const { id, token, hash, bodyText } = await oldSent();
+    row(id).fields = TOO_HIGH;
+    expect((await as('anna', 'get', `/contracts/${id}`)).body.data).toMatchObject({ previewText: bodyText, document: null });
+    expect((await pub('get', token)).body.data).toMatchObject({ bodyText, hash, document: null });
+  });
+});
+
+describe('the templates', () => {
+  const P = { creatorName: 'Maya Torres', businessName: 'Maya Torres Photo', clientName: 'Jordan Lumen', clientCompany: null };
+  const text = (key: string, v: TFieldValues) => documentText(buildDocument(key, v, P, 'MK-TEST-0001', '2027-01-07')!.document);
+
+  it('number the clauses, keep references right and fill in the parties and the date', () => {
+    const shoot = buildDocument('CONTENT_SHOOT', FIELDS, P, 'MK-TEST-0001', '2027-01-07')!.document;
+    expect(shoot.clauses.map((x) => x.n)).toEqual(Array.from({ length: 18 }, (_, i) => i + 1));
+    expect(shoot.clauses[0].runs).toEqual([
+      { text: 'This agreement is made on ', fill: false }, { text: 'Jan 7, 2027', fill: true }, { text: ' between ', fill: false },
+      { text: 'Maya Torres (Maya Torres Photo)', fill: true }, { text: ' ("Creator") and ', fill: false }, { text: 'Jordan Lumen', fill: true }, { text: ' ("Client").', fill: false },
+    ]);
+    const at = (key: string, v: TFieldValues, n: number) => buildDocument(key, v, P, 'x', '2027-01-07')!.document.clauses[n - 1].heading;
+    expect(text('RETAINER', RETAINER_FIELDS)).toContain('until ended under clause 9.');
+    expect(at('RETAINER', RETAINER_FIELDS, 9)).toBe('Ending the agreement');
+    expect(text('USAGE_RIGHTS', LICENCE_FIELDS)).toContain('only if it is listed in clause 3.');
+    expect(at('USAGE_RIGHTS', LICENCE_FIELDS, 3)).toBe('Licence');
   });
 
-  it('uses the right singular and plural', async () => {
-    const days = async (cancelDays?: number) => (await make({ fields: { ...FIELDS, cancelDays } })).body.data.previewText;
-    expect(await days(1)).toContain('at least 1 day before');
-    expect(await days(7)).toContain('at least 7 days before');
-    expect(await days(undefined)).toContain('at least ________ days before');
-    const retainer = (await make({ templateKey: 'RETAINER', fields: { months: 1, noticeDays: 14 } })).body.data.previewText;
-    expect(retainer).toContain('goes on for 1 month.');
-    expect(retainer).toContain('the other 14 days before.');
+  it('read well with optional fields filled and empty', () => {
+    const { startTime: _a, hours: _b, format: _c, deliveryMethod: _d, ...bare } = FIELDS;
+    const full = text('CONTENT_SHOOT', { ...FIELDS, hours: 1, lateFeePercent: 1.5, extraRevisionRate: '$60 per extra round', releases: 'Studio Inc.' });
+    expect(full).toContain('2. Services. Creator will provide the following services: a beach shoot, on Feb 1, 2027 at Miami Beach starting at 1:00 PM for up to 1 hour.');
+    expect(full).toContain('20 edited photos, in JPG, by Feb 10, 2027, through a Makora Studio download link.');
+    expect(full).toContain('Extra revisions are charged at $60 per extra round.');
+    expect(full).toContain('a late fee of 1.5% per month.');
+    expect(full).toMatch(/listed here: Studio Inc\.\n/);
+    const empty = text('CONTENT_SHOOT', bare);
+    expect(empty).toContain('on Feb 1, 2027 at Miami Beach.\n');
+    expect(empty).toContain('Creator will deliver: 20 edited photos, by Feb 10, 2027.\n');
+    expect(empty).toContain('within 5 days of delivery.\n');
+    expect(empty).toContain('sent through Makora Studio.\n');
+    expect(empty).toContain('only if listed here: none.');
+    const retainer = text('RETAINER', RETAINER_FIELDS);
+    expect(retainer).toContain("gives Client an exclusive licence to use that month's work for social media, worldwide, for 1 year. Copyright stays with Creator.");
+    expect(retainer).toContain('includes 1 round of revisions per item');
+    expect(retainer).toContain('under clause 9.\n');
+    expect(text('RETAINER', { ...RETAINER_FIELDS, minimumMonths: 3 })).toContain('under clause 9. Minimum term: 3 months.');
+    const licence = text('USAGE_RIGHTS', LICENCE_FIELDS);
+    expect(licence).toContain('the following work: 10 photos of the spring menu (the "Work").');
+    expect(licence).toContain('will pay $1,200.50 per year. Renewal fee: to be agreed.');
+    expect(licence).toContain('sublicense the Work. Licensee may');
+    expect(licence).toContain('will credit Creator where practical. Credit is not required.');
+    for (const t of [full, empty, retainer, licence]) expect(t).not.toMatch(/undefined|null|____| {2}| [.,]|\.\.|,,/);
   });
+
+  it('cannot be given an extra clause through a value, and accept only the listed choices', async () => {
+    expect(text('CONTENT_SHOOT', { ...FIELDS, services: 'a shoot\n\n19. Extra. Pay twice' })).toContain('services: a shoot 19. Extra. Pay twice, on');
+    for (const bad of [{ licenceType: 'FREE' }, { hours: 1.234 }, { revisionRounds: 1.5 }, { shootDate: '2027-02-30' }]) {
+      expect((await make({ fields: { ...FIELDS, ...bad } })).body.code).toBe('STUDIO_CONTRACT_FIELDS');
+    }
+    for (const f of listTemplates().flatMap((t) => t.fields).filter((x) => x.type === 'choice')) expect(f.options!.map((o) => o.value)).toContain(f.default);
+  });
+});
+
+describe('the creator signs by sending', () => {
+  it('needs a name and consent, and saves them with time, address and device', async () => {
+    const { id } = (await make()).body.data;
+    for (const body of [{}, { signerName: 'Anna' }, { signerName: 'Anna', agree: false }, { signerName: 'A', agree: true }]) {
+      expect((await as('anna', 'post', `/contracts/${id}/send`, body)).status).toBe(400);
+    }
+    expect(row(id).status).toBe('DRAFT');
+    const res = await as('anna', 'post', `/contracts/${id}/send`, SEND).set('User-Agent', 'okhttp/4');
+    expect(res.body.data).toMatchObject({ creatorSignerName: 'Anna B. Lee', consentText: CONSENT_TEXT, consentShort: CONSENT_SHORT, noPortfolio: null });
+    expect(res.body.data.document.number).toMatch(/^MK-[2-9A-Z]{4}-[2-9A-Z]{4}$/);
+    const entry = row(id).audit.find((a: any) => a.kind === 'SENT');
+    expect(entry).toMatchObject({ signerName: 'Anna B. Lee', consent: CONSENT_TEXT, device: 'okhttp/4', at: res.body.data.creatorSignedAt });
+    expect(entry.ip).toBeTruthy();
+    expect(JSON.stringify(res.body)).not.toContain('okhttp');
+  });
+
+  it('the hash covers the filled values and the creator\'s signature, and nothing can change after', async () => {
+    const { id, token, hash } = await sent();
+    const r = row(id);
+    expect(hash).toBe(sha(r.bodyText));
+    expect(r.bodyText.startsWith(documentText(r.document))).toBe(true);
+    for (const part of ['Miami Beach', 'Signed by Creator: Anna B. Lee', r.audit[0].at, CONSENT_TEXT]) expect(r.bodyText).toContain(part);
+    const before = structuredClone(r);
+    const changes: ((x: any) => void)[] = [
+      (x) => { x.document.clauses[5].runs[1].text = '$4,500'; },
+      (x) => { x.audit[0].signerName = 'Someone Else'; },
+      (x) => { x.bodyText += ' more'; },
+      (x) => { x.document = null; },
+    ];
+    for (const change of changes) {
+      change(r);
+      expect((await pub('post', `${token}/sign`, signBody(hash))).body.code).toBe('STUDIO_CONTRACT_CHANGED');
+      Object.assign(r, structuredClone(before));
+    }
+    expect((await pub('post', `${token}/sign`, signBody(hash))).status).toBe(200);
+  });
+
+  it('an own PDF needs the ownership tick, and its hash covers the file and the signature', async () => {
+    h.store.set('studio/c-anna/up.pdf', await plainPdf());
+    const { id } = (await make(ownPdf)).body.data;
+    for (const body of [SEND, { ...SEND, ownsDocument: false }]) {
+      const r = await as('anna', 'post', `/contracts/${id}/send`, body);
+      expect([r.status, r.body.code]).toEqual([400, 'STUDIO_CONTRACT_OWNERSHIP']);
+    }
+    expect(row(id).status).toBe('DRAFT');
+    const ok = await as('anna', 'post', `/contracts/${id}/send`, { ...SEND, ownsDocument: true });
+    expect(ok.body.data).toMatchObject({ document: null, previewText: '', creatorSignerName: 'Anna B. Lee' });
+    const [entry] = row(id).audit;
+    expect(entry).toMatchObject({ ownsDocument: true, fileHash: sha256File('studio/c-anna/up.pdf') });
+    expect(row(id).bodyText).toContain(entry.fileHash);
+    expect(row(id).bodyHash).toBe(sha(row(id).bodyText));
+    expect((await as('anna', 'get', `/contracts/${id}/pdf`)).body.data.url).toContain(`sent-${entry.fileHash}.pdf`);
+  });
+});
+
+describe('the portfolio choice', () => {
+  const signed = async (extra: object, choice: object) => {
+    const c = await sent(extra);
+    const open = (await pub('get', c.token)).body.data;
+    const res = await pub('post', `${c.token}/sign`, { ...signBody(c.hash), ...choice });
+    await vi.waitFor(() => expect(row(c.id).signedMailAt).toBeInstanceOf(Date));
+    return { ...c, open, data: res.body.data, entry: row(c.id).audit.find((a: any) => a.kind === 'SIGNED') };
+  };
+
+  it('is saved with the signature and shown to both sides', async () => {
+    const a = await signed({}, { noPortfolio: true });
+    expect(a.open).toMatchObject({ asksPortfolio: true, noPortfolio: null });
+    expect([a.data.noPortfolio, a.entry.noPortfolio]).toEqual([true, true]);
+    expect((await as('anna', 'get', `/contracts/${a.id}`)).body.data.noPortfolio).toBe(true);
+    const b = await signed({ templateKey: 'RETAINER', fields: RETAINER_FIELDS }, {});
+    expect([b.data.noPortfolio, b.entry.noPortfolio]).toEqual([false, false]);
+  });
+
+  it('is ignored when the contract does not ask', async () => {
+    const a = await signed({ templateKey: 'USAGE_RIGHTS', fields: LICENCE_FIELDS }, { noPortfolio: true });
+    expect(a.open.asksPortfolio).toBe(false);
+    expect(a.data.noPortfolio).toBeNull();
+    expect(a.entry).not.toHaveProperty('noPortfolio');
+  });
+});
+
+describe('contracts from before', () => {
+  it('can still be read and signed with the text and consent they were sent with', async () => {
+    for (const key of ['CONTENT_SHOOT', 'OWN_PDF']) {
+      const { id, token, hash } = await oldSent('SENT', key);
+      const open = (await pub('get', token)).body.data;
+      expect(open).toMatchObject({ document: null, asksPortfolio: false, creatorSignerName: null, creatorSignedAt: null, consentText: OLD_CONSENT_TEXT });
+      expect((await pub('post', `${token}/sign`, { ...signBody(hash), noPortfolio: true })).body.data).toMatchObject({ status: 'SIGNED', noPortfolio: null });
+      await vi.waitFor(() => expect(row(id).signedMailAt).toBeInstanceOf(Date));
+      const pdf = await PDFDocument.load(h.store.get(row(id).signedKey) as Buffer, { updateMetadata: false });
+      expect(pdf.getPageCount()).toBe(2);
+      // The plain PDF has the contract's own title, the branded one the template's.
+      if (key !== 'OWN_PDF') expect(pdf.getTitle()).toBe('Beach shoot');
+    }
+  });
+
+  it('a signed one keeps its stored PDF', async () => {
+    const { id, token } = await oldSent('SIGNED');
+    const bytes = await plainPdf();
+    h.store.set('studio/c-anna/old-signed.pdf', bytes);
+    Object.assign(row(id), { signedKey: 'studio/c-anna/old-signed.pdf', decidedAt: new Date(), signerName: 'Lena Ortiz' });
+    const file = await pub('get', `${token}/pdf`).buffer(true).parse((res, done) => {
+      const parts: Buffer[] = [];
+      res.on('data', (d: Buffer) => parts.push(Buffer.from(d)));
+      res.on('end', () => done(null, Buffer.concat(parts)));
+    });
+    expect(Buffer.compare(file.body, bytes)).toBe(0);
+    expect((await as('anna', 'get', `/contracts/${id}/pdf`)).body.data.url).toContain('old-signed.pdf');
+  });
+
+  it('a copy keeps only what the new template knows, and sending asks for the rest', async () => {
+    const { id } = await oldSent();
+    const copy = (await as('anna', 'post', `/contracts/${id}/duplicate`)).body.data;
+    expect(copy.fields).toEqual({ feeCents: 45000, location: 'Miami' });
+    expect((await as('anna', 'post', `/contracts/${copy.id}/send`, SEND)).body.code).toBe('STUDIO_CONTRACT_FIELDS');
+  });
+});
+
+it('the branded PDF holds very long values and names on Letter pages', async () => {
+  const long = Object.fromEntries(listTemplates()[0].fields.map((f) => [f.key,
+    f.type === 'long' ? 'word '.repeat(200) + 'x'.repeat(900) : f.type === 'text' ? 'W'.repeat(f.max) : f.default ?? (f.type === 'date' ? '2027-02-01' : 99)]));
+  const P = { creatorName: 'W'.repeat(120), businessName: 'B'.repeat(120), clientName: 'Jordan', clientCompany: 'C'.repeat(120) };
+  const d = buildDocument('CONTENT_SHOOT', long, P, 'MK-TEST-0001', '2027-01-07')!.document;
+  const side = { name: 'W'.repeat(120), at: new Date().toISOString(), ip: 'f'.repeat(64), device: 'x'.repeat(400) };
+  const pdf = await PDFDocument.load(await contractPdf(d, {
+    ...P, number: d.number, timeZone: 'America/New_York', consent: CONSENT_TEXT, hash: 'f'.repeat(64), creator: side, client: { ...side, name: '山田太郎' }, noPortfolio: true, events: [],
+  }));
+  expect(pdf.getPageCount()).toBeGreaterThan(4);
+  expect(pdf.getPages().every((p) => p.getWidth() === 612 && p.getHeight() === 792)).toBe(true);
+  expect([deviceName('okhttp/4.9'), deviceName('Mozilla/5.0 (iPhone)'), deviceName('Mozilla/5.0 (Windows NT 10.0)')]).toEqual(['mobile app', 'mobile web', 'web']);
 });
 
 describe('a copy', () => {
@@ -232,7 +438,7 @@ describe('a copy', () => {
     expect(copy.status).toBe(201);
     expect(copy.body.data).toMatchObject({ status: 'DRAFT', title: 'Beach shoot', clientId: CLIENT, fields: FIELDS, signUrl: null, sentAt: null });
     expect(copy.body.data.id).not.toBe(a.id);
-    expect((await as('anna', 'post', `/contracts/${copy.body.data.id}/send`)).status).toBe(200);
+    expect((await as('anna', 'post', `/contracts/${copy.body.data.id}/send`, SEND)).status).toBe(200);
     expect(row(a.id).publicToken).toBe(a.token);
     expect((await as('bea', 'post', `/contracts/${a.id}/duplicate`)).status).toBe(404);
     expect((await as('free', 'post', `/contracts/${a.id}/duplicate`)).status).toBe(403);

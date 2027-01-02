@@ -20,6 +20,9 @@ export type TrustedRules = {
   requiresVerified: boolean;
 };
 
+/** Share of cancelled bookings, 0..1. 0 without any booking. */
+export const cancelRateOf = (s: Pick<TrustedStats, 'completedCount' | 'cancelCount'>) => s.cancelCount / Math.max(1, s.completedCount + s.cancelCount);
+
 /** Pure rule check. All thresholds come from BusinessRule (inclusive edges). */
 export function meetsTrusted(s: TrustedStats, r: TrustedRules): boolean {
   if (s.hasTrustedLossStrike) return false;
@@ -27,9 +30,7 @@ export function meetsTrusted(s: TrustedStats, r: TrustedRules): boolean {
   if (s.completedCount < r.minBookings) return false;
   if (s.uniqueClients < r.minClients) return false;
   if (s.ratingCount === 0 || s.ratingSum / s.ratingCount < r.minRating) return false;
-  const total = s.completedCount + s.cancelCount;
-  if (total > 0 && s.cancelCount / total > r.maxCancelRate) return false;
-  return true;
+  return cancelRateOf(s) <= r.maxCancelRate;
 }
 
 export async function loadTrustedRules(): Promise<TrustedRules> {

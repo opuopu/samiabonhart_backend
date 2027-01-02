@@ -38,7 +38,7 @@ router.post('/:id/request-change', anyUser, idem, validateRequest(V.requestChang
 // Creator side
 router.post('/:id/accept', creator, idem, requireVerifiedCreator, C.accept);
 router.post('/:id/decline', creator, idem, C.decline);
-router.post('/:id/creator-cancel', creator, idem, C.creatorCancel);
+router.post('/:id/creator-cancel', creator, idem, validateRequest(V.creatorCancel), C.creatorCancel);
 router.post('/:id/on-the-way', creator, C.onTheWay);
 router.post('/:id/check-in', creator, validateRequest(V.checkIn), C.checkIn);
 router.post('/:id/client-no-show', creator, idem, validateRequest(V.clientNoShow), C.clientNoShow);

@@ -52,7 +52,7 @@ const getMyStats = async (userId: string) => {
     prisma.review.findMany({
       where: { subjectId: userId, booking: { clientId: userId } },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, rating: true, text: true, createdAt: true, author: { select: { displayName: true, handle: true, avatarUrl: true } } },
+      select: { id: true, rating: true, chips: true, text: true, createdAt: true, author: { select: { displayName: true, handle: true, avatarUrl: true } } },
     }),
   ]);
   const sum = reviews.reduce((n, r) => n + r.rating, 0);
@@ -62,7 +62,7 @@ const getMyStats = async (userId: string) => {
     rating: reviews.length ? Math.round((sum / reviews.length) * 10) / 10 : null,
     ratingCount: reviews.length,
     reviews: reviews.slice(0, 10).map((r) => ({
-      id: r.id, rating: r.rating, text: r.text, createdAt: r.createdAt,
+      id: r.id, rating: r.rating, chips: r.chips, text: r.text, createdAt: r.createdAt,
       by: r.author.displayName || r.author.handle || null, avatarUrl: r.author.avatarUrl,
     })),
   };

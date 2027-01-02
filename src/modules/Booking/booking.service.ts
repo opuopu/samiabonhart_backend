@@ -26,10 +26,11 @@ import { getPaymentProvider, isDefiniteRejection, isPaymentConfigured } from '..
 import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
 import { assertClientMissedCall, callInfo } from './booking.call';
+import { cancelNotice, cleanCancel, TCancelInput } from './booking.cancelReason';
 import { AWAITING_DELIVERY, awaitsDelivery, deliveryDueAfter, deliveryDueFrom, deliveryInfo, isOverdue, needsDelivery } from './booking.delivery';
 import { arrivalInfo, assertCheckInOpen, assertOnTheWayOpen, sameStart } from './booking.arrival';
 import { partialRefundCentsOf, splitNotices } from './booking.disputeInfo';
-import { fileInfo, moneyBackOf, myReviewOf } from './booking.extras';
+import { creatorReviewOf, fileInfo, moneyBackOf, myReviewOf } from './booking.extras';
 import { assertTransition } from './booking.machine';
 import { assertNoContact, placeFor } from './booking.place';
 import { previewsSoon, withoutPreviewWork } from './booking.preview';
@@ -121,9 +122,10 @@ function tellCreatorOfRequest(creatorUserId: string, b: Pick<TBookingRow, 'id' |
 /**
  * NOTIF-01: tell the people involved after a booking status change. Never throws.
  * `seen` is false when the card hold was never confirmed, so the creator never knew about the request.
+ * `cancelReason` is what the creator picked when they cancelled.
  * `back` is what the client gets back: a released card hold, credit, or nothing (all paid by a referral discount).
  */
-function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen = true, back: 'HOLD' | 'CREDIT' | 'NONE' = 'HOLD') {
+function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen = true, back: 'HOLD' | 'CREDIT' | 'NONE' = 'HOLD', cancelReason?: string | null) {
   const moneyBack = { HOLD: 'The hold was released. You were not charged.', CREDIT: 'Your credit is back.', NONE: 'You were not charged.' }[back];
   const { b, creator } = l;
   const p = { bookingId: b.id };
@@ -154,7 +156,7 @@ function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen =
       if (b.status !== 'REQUESTED') tell(maker, 'booking.cancelled', p, 'Booking cancelled', 'The client cancelled this booking.');
       return;
     case 'CANCELLED_BY_CREATOR':
-      return tell(client, 'booking.cancelled', p, 'Booking cancelled', `The creator cancelled. ${back === 'NONE' ? moneyBack : 'Your refund is on its way.'}`);
+      return tell(client, 'booking.cancelled', p, 'Booking cancelled', `${cancelNotice(creator.displayName, cancelReason)} ${back === 'NONE' ? moneyBack : 'Your refund is on its way.'}`);
     case 'RELEASED':
       tell(client, 'payment.released', p, 'Payment released', 'Payment was released to the creator. You can leave a review.');
       return tell(maker, 'payment.released', p, 'Payment released', 'The booking is complete. Your payout is scheduled.');
@@ -328,6 +330,8 @@ async function finish(
     tellAs?: { announce: () => void; note?: string };
     /** Both sides get a receipt, as after a release. */
     paidInFull?: boolean;
+    /** Saved with a cancel by the creator. The note is never sent to anyone. */
+    cancel?: { cancelReason: string | null; cancelNote: string | null };
   } = {},
 ) {
   const { b, creator } = l;
@@ -345,7 +349,7 @@ async function finish(
   await prisma.$transaction(async (tx) => {
     await transition(
       tx, b, to, actorId,
-      { ...extra.data, ...(holdToRelease ? { voidPending: true } : {}) },
+      { ...extra.data, ...extra.cancel, ...(holdToRelease ? { voidPending: true } : {}) },
       { ...extra.meta, settlement: s },
       captured ? (extra.guard ?? {}) : { ...extra.guard, acceptClaimedAt: null },
     );
@@ -374,7 +378,7 @@ async function finish(
   if (holdToRelease) await releaseHold(b);
   if (isUnpaidChatOffer(b)) return;
   if (extra.tellAs) extra.tellAs.announce();
-  else announce(l, to, actorId, extra.seen, holdToRelease ? 'HOLD' : s.toCardCents + s.toCreditCents > 0 ? 'CREDIT' : 'NONE');
+  else announce(l, to, actorId, extra.seen, holdToRelease ? 'HOLD' : s.toCardCents + s.toCreditCents > 0 ? 'CREDIT' : 'NONE', extra.cancel?.cancelReason);
   // PAY-08: email receipts (best effort, never throws).
   void emailBookingReceipts(b.id, extra.paidInFull ? 'RELEASED' : to, s.toCardCents + s.toCreditCents, captured);
   // CHAT-03: cancellation row, then the chat locks (CHAT_OPEN_STATUSES excludes cancelled).
@@ -384,7 +388,7 @@ async function finish(
   }
 }
 
-type TCloseExtra = Pick<NonNullable<Parameters<typeof finish>[4]>, 'countCancel' | 'guard' | 'inTx' | 'seen' | 'now'>;
+type TCloseExtra = Pick<NonNullable<Parameters<typeof finish>[4]>, 'countCancel' | 'guard' | 'inTx' | 'seen' | 'now' | 'cancel'>;
 
 /** Everything goes back to the client: hold released if never accepted, full refund if already charged. */
 async function fullRefund(l: TLoaded, to: TBookingStatus, tier: TCancelTier, actorId: string | null, extra: TCloseExtra = {}) {
@@ -433,9 +437,10 @@ async function deliveryNotesOf(bookingId: string) {
 
 /** Booking as one party sees it: the creator never sees the check-in code, nor the exact place before accept. */
 export async function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
-  const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, chatOfferId, referralDiscountCents, ...row } = b;
+  const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, chatOfferId, referralDiscountCents, cancelReason, cancelNote, ...row } = b;
   const rest = { ...row, call: await callInfo(b), ...(await reviewInfo(b)), ...(await deliveryInfo(b)) };
   void chatOfferId; void paymentIntentId; void acceptClaimedAt; void voidPending;
+  void cancelReason; void cancelNote; // for the admins: a safety concern must not reach the client
   if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents };
   // The creator is not told that other creators were asked too, nor about the discount Makora pays.
   return {
@@ -1124,10 +1129,12 @@ export async function decline(creatorUserId: string, bookingId: string) {
   });
 }
 
-export async function cancelByCreator(creatorUserId: string, bookingId: string) {
+export async function cancelByCreator(creatorUserId: string, bookingId: string, input: TCancelInput = {}) {
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
-  await fullRefund(l, 'CANCELLED_BY_CREATOR', 'CREATOR_CANCEL', creatorUserId, { countCancel: true });
+  assertTransition(l.b.status, 'CANCELLED_BY_CREATOR');
+  const cancel = await cleanCancel(creatorUserId, input);
+  await fullRefund(l, 'CANCELLED_BY_CREATOR', 'CREATOR_CANCEL', creatorUserId, { countCancel: true, cancel });
 }
 
 export async function onTheWay(creatorUserId: string, bookingId: string, now = new Date()) {
@@ -1570,7 +1577,7 @@ export async function getBooking(userId: string, bookingId: string) {
   const [extra] = await withCounterparts([l.b], viewer);
   return {
     ...(await viewFor(l.b, viewer)),
-    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), myReview: await myReviewOf(l.b), moneyBack: await moneyBackOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
+    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), myReview: await myReviewOf(l.b), moneyBack: await moneyBackOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b), myReview: await creatorReviewOf(bookingId, userId) }),
     ...extra,
     deliveries: deliveries.map((d) => ({ ...withoutPreviewWork(d), ...fileInfo(d.fileUrl), ...(unlocked ? {} : { fileUrl: null, previewUrl: safePreview(d.previewUrl) }) })),
     downloadsUnlocked: unlocked,

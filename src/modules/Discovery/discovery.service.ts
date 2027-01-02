@@ -416,7 +416,9 @@ async function getAvailability(creatorUserId: string, date: string, now = new Da
     select: { id: true, availability: true, vacationUntil: true },
   });
   if (!creator) throw new AppError(404, 'Creator not found');
-  if (creator.vacationUntil && creator.vacationUntil.getTime() > now.getTime()) return { date, timezone: weeklyWindows(creator.availability, date).timezone, slots: [] as string[] };
+  // Null when there is no time off, or when it is over.
+  const vacationUntil = creator.vacationUntil && creator.vacationUntil > now ? creator.vacationUntil : null;
+  if (vacationUntil) return { date, timezone: weeklyWindows(creator.availability, date).timezone, slots: [] as string[], vacationUntil };
   const { timezone, windows } = weeklyWindows(creator.availability, date);
   const dayStart = zonedToUtc(date, 0, timezone);
   const dayEnd = zonedToUtc(date, 24 * 60, timezone);
@@ -431,7 +433,7 @@ async function getAvailability(creatorUserId: string, date: string, now = new Da
     select: { startsAt: true, durationMin: true },
   });
   const busy = [...booked.map((b) => [b.startsAt.getTime(), b.startsAt.getTime() + b.durationMin * 60_000]), ...(await studioTimes(prisma, creator.id, dayStart, dayEnd))];
-  return { date, timezone, slots: freeSlots(windows, date, timezone, busy, now) };
+  return { date, timezone, slots: freeSlots(windows, date, timezone, busy, now), vacationUntil };
 }
 
 async function listCities() {

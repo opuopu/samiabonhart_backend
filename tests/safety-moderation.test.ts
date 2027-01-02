@@ -173,7 +173,7 @@ describe('REV-02 report a review', () => {
   });
 
   it('reports the review author and links the review and booking', async () => {
-    db.review.findUnique.mockResolvedValue({ id: 'r1', authorId: 'author', bookingId: 'b1' });
+    db.review.findUnique.mockResolvedValue({ id: 'r1', authorId: 'author', bookingId: 'b1', subjectId: 'maker', booking: { creator: { userId: 'maker' } } });
     db.report.findFirst.mockResolvedValue(null);
     db.report.create.mockImplementation(async ({ data }) => ({ id: 'rep1', ...data }));
     const rep = await ReportService.create('me', { reviewId: 'r1', reason: 'FAKE_OR_ABUSIVE_REVIEW' });
@@ -181,11 +181,11 @@ describe('REV-02 report a review', () => {
   });
 
   it('rejects your own review and missing reviews; repeats return the open report', async () => {
-    db.review.findUnique.mockResolvedValueOnce({ id: 'r1', authorId: 'me', bookingId: 'b1' });
+    db.review.findUnique.mockResolvedValueOnce({ id: 'r1', authorId: 'me', bookingId: 'b1', subjectId: 'maker', booking: { creator: { userId: 'maker' } } });
     await expect(ReportService.create('me', { reviewId: 'r1', reason: 'SPAM' })).rejects.toThrow('own review');
     db.review.findUnique.mockResolvedValueOnce(null);
     await expect(ReportService.create('me', { reviewId: 'r9', reason: 'SPAM' })).rejects.toThrow('not found');
-    db.review.findUnique.mockResolvedValueOnce({ id: 'r1', authorId: 'author', bookingId: 'b1' });
+    db.review.findUnique.mockResolvedValueOnce({ id: 'r1', authorId: 'author', bookingId: 'b1', subjectId: 'maker', booking: { creator: { userId: 'maker' } } });
     db.report.findFirst.mockResolvedValueOnce({ id: 'old' });
     expect(await ReportService.create('me', { reviewId: 'r1', reason: 'SPAM' })).toEqual({ id: 'old' });
     expect(db.report.create).not.toHaveBeenCalled();

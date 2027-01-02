@@ -63,9 +63,11 @@ describe('vacation hides creators from discovery', () => {
     const base = { id: 'c1', availability: { timezone: 'UTC', weekly } };
     const now = new Date('2030-01-01T00:00:00Z');
     m.cpFind.mockResolvedValueOnce({ ...base, vacationUntil: new Date('2030-01-10T00:00:00Z') });
-    expect((await DiscoveryService.getAvailability('u1', '2030-01-05', now)).slots).toEqual([]);
+    expect(await DiscoveryService.getAvailability('u1', '2030-01-05', now)).toMatchObject({ slots: [], vacationUntil: new Date('2030-01-10T00:00:00Z') });
     m.cpFind.mockResolvedValueOnce({ ...base, vacationUntil: new Date('2029-12-31T00:00:00Z') });
-    expect((await DiscoveryService.getAvailability('u1', '2030-01-05', now)).slots.length).toBeGreaterThan(0);
+    const after = await DiscoveryService.getAvailability('u1', '2030-01-05', now);
+    expect(after.slots.length).toBeGreaterThan(0);
+    expect(after.vacationUntil).toBeNull(); // over
   });
 });
 

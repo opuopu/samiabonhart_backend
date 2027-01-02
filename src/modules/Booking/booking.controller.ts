@@ -80,7 +80,7 @@ export const BookingController = {
     ok(res, 'Booking declined', null);
   }),
   creatorCancel: catchAsync(async (req, res) => {
-    await BookingService.cancelByCreator(await currentUserId(req), req.params.id);
+    await BookingService.cancelByCreator(await currentUserId(req), req.params.id, req.body);
     ok(res, 'Booking cancelled, client fully refunded', null);
   }),
   onTheWay: catchAsync(async (req, res) => {

@@ -24,6 +24,12 @@ export async function myReviewOf(b: { id: string; clientId: string; status: stri
   };
 }
 
+/** What the creator wrote about the client of this booking. */
+export async function creatorReviewOf(bookingId: string, creatorUserId: string) {
+  const r = await prisma.review.findFirst({ where: { bookingId, authorId: creatorUserId } });
+  return r && { rating: r.rating, chips: r.chips ?? [], text: r.text ?? null, reply: r.reply ?? null };
+}
+
 const CLOSED = ['DECLINED', 'EXPIRED', 'TAKEN', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'REFUNDED'];
 
 /** What came back to the client when the booking closed, from the ledger. Null while it is open or was paid out. */

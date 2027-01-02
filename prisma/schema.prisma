@@ -759,6 +759,9 @@ model Booking {
   cancelledAt           DateTime?
   cancelledBy           String?
   cancelTier            CancelTier?
+  /// Why the creator cancelled (a key of booking.cancelReason.ts) and their note. Both are for admins only.
+  cancelReason          String?
+  cancelNote            String?
   shareToken            String?        @unique
   createdAt             DateTime       @default(now())
   updatedAt             DateTime       @updatedAt
@@ -1112,6 +1115,8 @@ model Report {
   bookingId       String?
   booking         Booking?     @relation(fields: [bookingId], references: [id])
   reviewId        String?
+  /// "<reporter>:<review>", so a person reports a review once.
+  reviewKey       String?      @unique
   review          Review?      @relation(fields: [reviewId], references: [id])
   reason          String
   details         String?
@@ -1327,27 +1332,32 @@ model Favorite {
 // ==================== PLUS ====================
 
 model Subscription {
-  id               String             @id @default(uuid())
-  userId           String
-  user             User               @relation(fields: [userId], references: [id])
-  product          String
-  tier             SubscriptionTier   @default(PLUS)
-  period           SubscriptionPeriod
-  status           SubscriptionStatus
-  trial            Boolean            @default(false)
-  periodEnd        DateTime?
+  id                  String             @id @default(uuid())
+  userId              String
+  user                User               @relation(fields: [userId], references: [id])
+  product             String
+  tier                SubscriptionTier   @default(PLUS)
+  period              SubscriptionPeriod
+  status              SubscriptionStatus
+  trial               Boolean            @default(false)
+  periodEnd           DateTime?
   /// End of the paid period, without the store's own grace. Studio stays usable STUDIO_GRACE_DAYS from here. Empty = no such days (refunded, revoked).
-  graceFrom        DateTime?
-  store            SubscriptionStore
-  rcAppUserId      String?
-  lastEventId      String?
-  grantedById      String?
-  reminderAt       DateTime?
+  graceFrom           DateTime?
+  store               SubscriptionStore
+  rcAppUserId         String?
+  lastEventId         String?
+  grantedById         String?
+  reminderAt          DateTime?
   /// When a store trial started and when it turned into a paid plan (ADR-0016 metrics).
-  trialStartedAt   DateTime?
-  trialConvertedAt DateTime?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
+  trialStartedAt      DateTime?
+  trialConvertedAt    DateTime?
+  /// Since when the payment fails and since when the plan is over, and when the user was told. Empty again once a new period is paid.
+  paymentFailedAt     DateTime?
+  paymentFailedToldAt DateTime?
+  endedAt             DateTime?
+  endedToldAt         DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
 
   @@index([userId, status])
   @@map("subscriptions")
@@ -2048,6 +2058,8 @@ model StudioInvoice {
   toSnapshot    Json?
   publicToken   String?             @unique
   sentAt        DateTime?
+  /// When the creator got their email copy. Once per invoice.
+  creatorCopyAt DateTime?
   viewedAt      DateTime?
   paidAt        DateTime?
   voidedAt      DateTime?
@@ -2228,4 +2240,13 @@ model AgencyLead {
 
   @@index([status, createdAt])
   @@map("agency_leads")
+}
+
+/// An upload for a chat, help ticket or report. The file is removed a day later: what was sent is a copy of its own.
+model PendingUpload {
+  key       String   @id
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("pending_uploads")
 }

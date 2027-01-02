@@ -139,7 +139,7 @@ describe('deliveries', () => {
     expect((await S.getBooking(CLIENT, id)).myReview).toMatchObject({ tipPaid: true, tipOpen: false });
     review.tipCents = 0;
     expect((await S.getBooking(CLIENT, id)).myReview).toMatchObject({ tipPaid: false, tipOpen: false });
-    expect(await S.getBooking(CREATOR, id)).not.toHaveProperty('myReview');
+    expect(await S.getBooking(CREATOR, id)).toMatchObject({ myReview: null });
   });
 });
 

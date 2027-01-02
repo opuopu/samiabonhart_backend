@@ -1,4 +1,5 @@
 import httpStatus from 'http-status';
+import type { Report } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
 import { saveWithFiles } from '../Attachment/attachment.service';
@@ -48,27 +49,42 @@ async function addFiles<T extends { id: string }>(report: T, reporterId: string,
   return report;
 }
 
+const notFoundReview = () => new AppError(httpStatus.NOT_FOUND, 'Review not found');
+
 /**
- * REV-02: anyone signed in can report a review they can see, except their own. The report targets
- * the review's author. A second open report from the same person returns the first one.
+ * REV-02: anyone who can read a review can report it, except its author. A review of a creator is on their profile for
+ * everyone; a review of a client is only shown to that client. The report targets the author. One report per person
+ * and review: sent again it returns the first one, also after the team closed it.
  */
 async function reportReview(reporterId: string, input: { reviewId: string; reason: string; details?: string; attachments: TSentFile[] }) {
-  const review = await prisma.review.findUnique({ where: { id: input.reviewId }, select: { id: true, authorId: true, bookingId: true } });
-  if (!review) throw new AppError(httpStatus.NOT_FOUND, 'Review not found');
+  const review = await prisma.review.findUnique({ where: { id: input.reviewId }, select: { id: true, authorId: true, subjectId: true, bookingId: true, booking: { select: { creator: { select: { userId: true } } } } } });
+  if (!review) throw notFoundReview();
   if (review.authorId === reporterId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot report your own review');
-  const open = await prisma.report.findFirst({ where: { reporterId, reviewId: review.id, status: { in: ['OPEN', 'REVIEWING'] } } });
-  if (open) return addFiles(open, reporterId, input.attachments);
-  const report = await saveWithFiles(reporterId, 'report', input.attachments, (files) => prisma.report.create({
-    data: {
-      reporterId,
-      targetUserId: review.authorId,
-      bookingId: review.bookingId,
-      reviewId: review.id,
-      reason: input.reason,
-      details: input.details,
-      ...created(files),
-    },
-  }));
+  if (review.subjectId !== reporterId && review.subjectId !== review.booking.creator.userId) throw notFoundReview();
+  const earlier = () => prisma.report.findFirst({ where: { reporterId, reviewId: review.id } });
+  const again = (r: Report) => (r.status === 'OPEN' || r.status === 'REVIEWING' ? addFiles(r, reporterId, input.attachments) : r);
+  const first = await earlier();
+  if (first) return again(first);
+  let report: Report;
+  try {
+    report = await saveWithFiles(reporterId, 'report', input.attachments, (files) => prisma.report.create({
+      data: {
+        reporterId,
+        targetUserId: review.authorId,
+        bookingId: review.bookingId,
+        reviewId: review.id,
+        reviewKey: `${reporterId}:${review.id}`,
+        reason: input.reason,
+        details: input.details,
+        ...created(files),
+      },
+    }));
+  } catch (err) {
+    // Sent twice at the same moment: the table let one through.
+    const other = await earlier();
+    if (other) return again(other);
+    throw err;
+  }
   classifyReportLater(report.id);
   return report;
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DELIVERY_MAX_FILES } from '../Upload/upload.constant';
+import { creatorCancelBody } from './booking.cancelReason';
 import { ARRIVAL_MINUTES } from './booking.constant';
 
 const startsAt = z.string().datetime({ offset: true });
@@ -58,6 +59,7 @@ export const BookingValidation = {
   checkIn: z.object({ body: z.object({ code: z.string().regex(/^\d{4}$/, 'Code is 4 digits') }) }),
   // The creator must say they are at the agreed place; the answer is kept in the booking event.
   clientNoShow: z.object({ body: z.object({ atPlace: z.literal(true, { errorMap: () => ({ message: 'Confirm that you are at the agreed place' }) }) }) }),
+  creatorCancel: z.object({ body: creatorCancelBody }),
   deliver: z.object({ body: deliverBody }),
   report: z.object({ body: z.object({ reason: z.string().min(3).max(1000) }) }),
   requestChange: z.object({ body: changeBody }),

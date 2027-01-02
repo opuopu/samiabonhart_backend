@@ -18,6 +18,7 @@ import { tell } from '../../lib/tell';
 import { TRANSITIONS } from '../Booking/booking.constant';
 import { isDailyConfigured } from '../Booking/booking.daily';
 import { deliveryInfo } from '../Booking/booking.delivery';
+import { cancelReasonText } from '../Booking/booking.cancelReason';
 import { eventsWithNames, partialRefundCentsOf } from '../Booking/booking.disputeInfo';
 import { changeRequestsOf, noDeliveryRefundOf, reviewInfo } from '../Booking/booking.service';
 import { GENRE_LINKS_SELECT, tagsOf } from '../Genre/genre.links';
@@ -235,7 +236,7 @@ export const AdminService = {
     if (!u) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
     const periodEnd = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
     return withAudit(adminId, 'PLUS_GRANT', `user:${userId}`, { days }, async (tx) => {
-      const data = { status: 'ACTIVE' as const, period: 'ANNUAL' as const, product: COMP_PRODUCT, trial: false, periodEnd, grantedById: adminId, reminderAt: null };
+      const data = { status: 'ACTIVE' as const, period: 'ANNUAL' as const, product: COMP_PRODUCT, trial: false, periodEnd, grantedById: adminId, reminderAt: null, endedAt: null, endedToldAt: null };
       const had = await tx.subscription.findFirst({ where: { userId, store: 'COMP', grantedById: { not: null } }, orderBy: { createdAt: 'desc' } });
       return had
         ? tx.subscription.update({ where: { id: had.id }, data })
@@ -267,7 +268,7 @@ export const AdminService = {
       ...bookingText(q.q),
       ...range(q, 'createdAt'),
     };
-    return paged(p, prisma.booking.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: bookingWho }), prisma.booking.count({ where }));
+    return paged(p, prisma.booking.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: bookingWho }).then((rows) => rows.map((b) => ({ ...b, cancelReason: cancelReasonText(b.cancelReason) }))), prisma.booking.count({ where }));
   },
 
   async bookingDetail(id: string) {
@@ -294,7 +295,7 @@ export const AdminService = {
     // Card and credit the client paid. The part Makora paid is referralDiscountCents (ADR-0021).
     const paidByClientCents = b.ledger.filter((e) => e.kind === 'CHARGE' || e.kind === 'CREDIT_SPEND').reduce((n, e) => n + e.amountCents, 0);
     return {
-      ...b, ...(await eventsWithNames(b.events)), ...(await reviewInfo(b)), ...(await deliveryInfo(b)),
+      ...b, cancelReason: cancelReasonText(b.cancelReason), ...(await eventsWithNames(b.events)), ...(await reviewInfo(b)), ...(await deliveryInfo(b)),
       messages: await Promise.all((b.messages ?? []).map(withFiles)), reports: await Promise.all((b.reports ?? []).map(withFiles)),
       noDeliveryRefund: await noDeliveryRefundOf(b), partialRefundCents: await partialRefundCentsOf(b), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents,
     };

@@ -17,6 +17,8 @@ export type TSeat = {
   startsAt: Date;
   cancelled: boolean;
   createdAt: Date;
+  /** The host changed the time or place after this seat was taken: all the money back until the start. */
+  fullRefund?: boolean;
 };
 
 /** Seats that hold or will hold a place. REFUNDED seats are given up. */

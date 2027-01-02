@@ -6,6 +6,7 @@ import sendResponse from '../../utils/sendResponse';
 import { listOffAppSigns } from './admin.offApp';
 import { setMeetupApproval } from './admin.meetups';
 import { AdminOffers } from './admin.offers';
+import { liftStrike } from './admin.strikes';
 import { AdminSuspension } from './admin.suspension';
 import { AdminService } from './admin.service';
 import { listWaiting, notifyWaitlist, waitingCsv } from '../SignupArea/market.admin';
@@ -54,6 +55,7 @@ export const AdminController = {
   listReports: list('Reports', (p, q) => AdminService.listReports(p, q)),
   updateReport: act('Report updated', (req, res) => AdminService.updateReport(adminId(res), req.params.id, req.body.status, req.body.strikeReason)),
   listStrikes: list('Strikes', (p, q) => AdminService.listStrikes(p, q)),
+  liftStrike: act('Strike lifted', (req, res) => liftStrike(adminId(res), req.params.id, req.body.reason)),
   listMeetups: list('Meetups', (p, q) => AdminService.listMeetups(p, q)),
   listWorkshops: list('Workshops', (p, q) => AdminService.listWorkshops(p, q)),
   setMeetupApproval: act('Meetup updated', (req, res) => setMeetupApproval(adminId(res), req.params.id, req.body.approved, req.body.reason)),

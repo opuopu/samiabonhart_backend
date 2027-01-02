@@ -59,7 +59,7 @@ export async function refreshTrusted(creatorId: string, rules?: TrustedRules): P
   const r = rules ?? (await loadTrustedRules());
   const [uniqueClients, lossStrikes, user] = await Promise.all([
     countUniqueClients(prisma, creatorId),
-    prisma.strike.count({ where: { userId: c.userId, level: { in: ['TRUSTED_LOSS', 'REMOVAL'] } } }),
+    prisma.strike.count({ where: { userId: c.userId, level: { in: ['TRUSTED_LOSS', 'REMOVAL'] }, liftedAt: null } }),
     prisma.user.findUnique({ where: { id: c.userId }, select: { idStatus: true, blueCheck: true } }),
   ]);
   const trusted = meetsTrusted(

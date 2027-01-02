@@ -54,6 +54,7 @@ router.get('/reports', C.listReports);
 router.get('/off-app-signs', C.listOffAppSigns);
 router.patch('/reports/:id', requireAdminForReportAction, validateRequest(V.reportUpdateSchema), C.updateReport);
 router.get('/strikes', A, C.listStrikes);
+router.post('/strikes/:id/lift', A, validateRequest(V.strikeLiftSchema), C.liftStrike);
 router.get('/meetups', A, C.listMeetups);
 router.patch('/meetups/:id/approval', A, validateRequest(V.meetupApprovalSchema), C.setMeetupApproval);
 router.get('/workshops', A, C.listWorkshops);

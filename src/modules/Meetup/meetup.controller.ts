@@ -2,10 +2,15 @@ import httpStatus from 'http-status';
 import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
 import { auditCancel } from '../Admin/admin.audit';
+import { updateMeetup } from './meetup.edit';
 import { MeetupService } from './meetup.service';
 
 const create = catchAsync(async (req, res) => {
   respond(res, await MeetupService.createMeetup(req.user.id, req.body), 'Meetup sent for approval', httpStatus.CREATED);
+});
+const update = catchAsync(async (req, res) => {
+  const meetup = await updateMeetup(req.user.id, req.params.id, req.body);
+  respond(res, meetup, meetup.approved ? 'Meetup updated' : 'Meetup sent for approval');
 });
 const list = catchAsync(async (req, res) => {
   const lat = Number(req.query.lat);
@@ -36,4 +41,4 @@ const adminCancel = catchAsync(async (req, res) => {
   respond(res, out, 'Meetup cancelled');
 });
 
-export const MeetupController = { create, list, get, join, leave, cancel, adminCancel };
+export const MeetupController = { create, update, list, get, join, leave, cancel, adminCancel };

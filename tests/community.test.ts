@@ -6,6 +6,9 @@ const db = vi.hoisted(() => {
     meetup: { findUnique: vi.fn(), create: vi.fn() },
     meetupRsvp: { findUnique: vi.fn(), count: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
     meetupChatMessage: { findMany: vi.fn(), create: vi.fn() },
+    strike: { findFirst: vi.fn() },
+    block: { findMany: vi.fn().mockResolvedValue([]) },
+    favorite: { findMany: vi.fn().mockResolvedValue([]) },
     invite: { findUnique: vi.fn(), findFirst: vi.fn(), create: vi.fn() },
     creditEntry: { findFirst: vi.fn(), createMany: vi.fn() },
     ledgerEntry: { createMany: vi.fn().mockResolvedValue({ count: 2 }) },
@@ -35,6 +38,8 @@ const input = { title: 'Reel jam', placeText: 'Central Park', lat: 40.7812, lng:
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(isPlus).mockResolvedValue(true);
+  db.strike.findFirst.mockResolvedValue(null);
+  db.block.findMany.mockResolvedValue([]);
   db.user.findUnique.mockResolvedValue({ idStatus: 'VERIFIED', role: 'CREATOR', blueCheck: true });
   db.meetup.create.mockImplementation(async ({ data }: any) => ({ id: 'm1', ...data }));
 });
@@ -68,7 +73,7 @@ describe('meetup list', () => {
       rsvps: [{ user: { id: 'x', displayName: 'Sam Smith', handle: 'sam', avatarUrl: 'p' } }],
     });
     const d: any = await getMeetup('u', 'm1');
-    expect(d.attendees).toEqual([{ userId: 'x', firstName: 'Sam', photoUrl: 'p' }]);
+    expect(d.attendees).toEqual([{ userId: 'x', firstName: 'Sam', photoUrl: 'p', displayName: 'Sam Smith', avatarUrl: 'p', handle: 'sam', isCreator: false, creatorId: null, following: false }]);
   });
 });
 

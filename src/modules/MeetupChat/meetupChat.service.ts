@@ -3,12 +3,14 @@ import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { getBusinessRule } from '../../lib/businessRules';
 import { prisma } from '../../lib/prisma';
+import { assertMeetupAccess } from '../Strike/meetupAccess';
 import { recordViolation } from '../Strike/violation.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Attendees (and the host) only; chat is open until N days after the meetup starts. */
 async function access(meetupId: string, userId: string, now: Date) {
+  await assertMeetupAccess(userId);
   const m = await prisma.meetup.findUnique({ where: { id: meetupId }, select: { id: true, hostId: true, startsAt: true, approved: true } });
   if (!m || !m.approved) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   if (m.hostId !== userId) {

@@ -1,11 +1,12 @@
 import httpStatus from 'http-status';
-import AppError from '../../errors/AppError';
+import AppError, { codedError } from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
 import { cancelMeetup } from '../Meetup/meetup.service';
 import { reasonText } from '../SeatPayment/eventCancel';
 import { hasBookedSeats } from '../SeatPayment/seatPayment.service';
 import { TAKEN_STATUSES } from '../SeatPayment/seatPayment.store';
+import { MEETUP_ACCESS_LOST, meetupAccessLost } from '../Strike/meetupAccess';
 import { auditCancel, withAudit } from './admin.audit';
 
 const NOTHING_CANCELLED = { cancelled: false, refundCents: 0, people: 0 };
@@ -33,7 +34,16 @@ export async function setMeetupApproval(adminId: string, id: string, approved: b
     if (!m) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
     if (approved) {
       if (m.cancelledAt) throw new AppError(httpStatus.CONFLICT, 'This meetup is cancelled');
-      return { ...(await withAudit(adminId, 'MEETUP_APPROVE', target, undefined, (tx) => tx.meetup.update({ where: { id }, data: { approved } }))), ...NOTHING_CANCELLED };
+      if (await meetupAccessLost(m.hostId)) {
+        throw codedError(httpStatus.CONFLICT, 'The host lost meetup access after a strike. Lift the strike first.', MEETUP_ACCESS_LOST);
+      }
+      let first = false;
+      const saved = await withAudit(adminId, 'MEETUP_APPROVE', target, undefined, async (tx) => {
+        first = (await tx.meetup.updateMany({ where: { id, approved: false }, data: { approved } })).count === 1;
+        return tx.meetup.update({ where: { id }, data: { approved } });
+      });
+      if (first) tell(m.hostId, 'meetup.approved', { meetupId: id }, 'Your meetup is approved', `${m.title} is now listed and people can join.`);
+      return { ...saved, ...NOTHING_CANCELLED };
     }
     if (m.cancelledAt || (await hasBookedSeats('meetup', id))) {
       // `approved` stays as it is, so the people who had a seat can still open the meetup and see what happened.

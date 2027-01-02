@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const strikeSchema = z.object({
   body: z.object({ reason: z.string().min(1).max(500), level: z.enum(['WARNING', 'TRUSTED_LOSS', 'REMOVAL']).optional() }),
 });
+export const strikeLiftSchema = z.object({ body: z.object({ reason: z.string().trim().max(500).optional() }).default({}) });
 export const verificationSchema = z.object({
   body: z.object({ decision: z.enum(['APPROVE', 'REJECT', 'ASK_MORE']), reason: z.string().max(500).optional() })
     .refine((b) => b.decision !== 'ASK_MORE' || !!b.reason?.trim(), { message: 'Say what the creator needs to add', path: ['reason'] }),

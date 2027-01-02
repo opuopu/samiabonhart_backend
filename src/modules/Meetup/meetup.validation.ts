@@ -15,4 +15,22 @@ const create = z.object({
     .strict(),
 });
 
-export const MeetupValidation = { create };
+/** Only what changes. Same names as in create; a new place comes with its point. */
+const update = z.object({
+  body: z
+    .object({
+      title: create.shape.body.shape.title.optional(),
+      description: z.string().trim().max(1000).nullable().optional(), // empty or null clears it
+      placeText: create.shape.body.shape.placeText.optional(),
+      lat: create.shape.body.shape.lat.optional(),
+      lng: create.shape.body.shape.lng.optional(),
+      startsAt: z.coerce.date().optional(),
+      capacity: z.number().int().optional(),
+      priceCents: create.shape.body.shape.priceCents,
+    })
+    .strict()
+    .refine((b) => Object.values(b).some((v) => v !== undefined), { message: 'Nothing to change' })
+    .refine((b) => (b.lat === undefined) === (b.lng === undefined), { message: 'Send lat and lng together', path: ['lat'] }),
+});
+
+export const MeetupValidation = { create, update };

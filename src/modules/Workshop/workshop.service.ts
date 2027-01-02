@@ -135,7 +135,7 @@ export async function updateWorkshop(hostId: string, id: string, patch: Partial<
   if (patch.seats !== undefined && patch.seats < taken) {
     throw new AppError(httpStatus.CONFLICT, `${taken} seats are already taken.`);
   }
-  const updated = await prisma.workshop.update({ where: { id }, data: patch, select: SELECT });
+  const updated = await prisma.workshop.update({ where: { id }, data: { ...patch, ...(patch.startsAt ? { reminderAt: null } : {}) }, select: SELECT });
   return view(updated, taken);
 }
 

@@ -218,7 +218,7 @@ export async function leavePaidSeat(seat: TSeat, now = new Date()) {
   }
   if (seat.paymentStatus !== 'PAID') return { refundCents: 0 };
   if (seat.startsAt.getTime() <= now.getTime()) throw new AppError(httpStatus.BAD_REQUEST, 'This has already started.');
-  const refundCents = await memberRefundCents(seat.amountCents, seat.startsAt, now);
+  const refundCents = seat.fullRefund ? seat.amountCents : await memberRefundCents(seat.amountCents, seat.startsAt, now);
   if (refundCents > 0) assertCardPayments();
   return { refundCents: await refundSeat(seat, refundCents, 'member') };
 }

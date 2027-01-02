@@ -11,11 +11,11 @@ export function nextStrikeLevel(existing: number, ladder: Level[]): Level {
 
 /**
  * Add the next strike for a user and apply its effect.
- * WARNING: record only. TRUSTED_LOSS: drop Trusted badge. REMOVAL: suspend creator profile and soft-delete the account.
+ * WARNING: record only. TRUSTED_LOSS: drop Trusted badge and meetup access (meetupAccess.ts). REMOVAL: suspend creator profile and soft-delete the account.
  */
 export async function issueStrike(userId: string, reason: string, forceLevel?: Level) {
   const ladder = await getBusinessRule<Level[]>('STRIKE_LADDER');
-  const existing = await prisma.strike.count({ where: { userId } });
+  const existing = await prisma.strike.count({ where: { userId, liftedAt: null } });
   let level = forceLevel ?? nextStrikeLevel(existing, ladder);
   if (level === 'REMOVAL') {
     // Staff logins are removed only by an owner (ADR-0021), never by a strike.
@@ -44,7 +44,7 @@ export async function issueStrike(userId: string, reason: string, forceLevel?: L
 /** Account standing for the strike screen (clients and creators). */
 async function summary(userId: string) {
   const [strikes, user, perWarningRaw] = await Promise.all([
-    prisma.strike.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } }),
+    prisma.strike.findMany({ where: { userId, liftedAt: null }, orderBy: { createdAt: 'desc' } }),
     prisma.user.findUnique({ where: { id: userId }, select: { violationCount: true } }),
     getBusinessRule<number>('VIOLATIONS_PER_WARNING'),
   ]);
@@ -62,6 +62,7 @@ async function summary(userId: string) {
 }
 
 export const StrikeService = {
-  mine: (userId: string) => prisma.strike.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } }),
+  /** A lifted strike is gone for the person it was for. */
+  mine: (userId: string) => prisma.strike.findMany({ where: { userId, liftedAt: null }, orderBy: { createdAt: 'desc' } }),
   summary,
 };

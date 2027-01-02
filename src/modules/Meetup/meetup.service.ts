@@ -1,24 +1,23 @@
 import httpStatus from 'http-status';
 import { Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
-import { checkContact } from '../../lib/contactBlocker';
 import { getBusinessRule } from '../../lib/businessRules';
 import { isPlus } from '../../lib/plus';
 import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { roundCoord } from '../Profile/profile.constant';
-import { MIN_SEAT_PRICE_CENTS } from '../SeatPayment/seatPayment.rules';
 import { closeEvent } from '../SeatPayment/eventCancel';
 import {
   assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
-import { meetupCancelled, TAKEN_STATUSES } from '../SeatPayment/seatPayment.store';
+import { meetupCancelled } from '../SeatPayment/seatPayment.store';
 import { assertAreaOpen } from '../SignupArea/signupArea.service';
+import { assertMeetupAccess } from '../Strike/meetupAccess';
+import { ATTENDEE_SELECT, attendeesFor, blockedWith } from './meetup.attendees';
 import { tellHostOfRsvp } from './meetup.notify';
+import { assertMeetupCapacity, assertMeetupPrice, assertMeetupText, lockMeetup, takenSeats } from './meetup.rules';
 
 const MILES_TO_METERS = 1609.344;
-/** Words that mean the host is selling something. A paid meetup sets priceCents; the text may not sell. */
-const SELLING_RE = /\b(\$\s?\d|\d+\s?(usd|dollars?|bucks)|price|tickets?|buy|sale|discount|promo|pay\b|paid|fee\b|book\s+now)/i;
 
 type Viewer = { idStatus: string; role: string; blueCheck: boolean };
 
@@ -40,32 +39,17 @@ export type CreateMeetup = {
 
 /** Host a meetup: Plus + verified creator. Waits for admin approval before it is listed. */
 export async function createMeetup(hostId: string, input: CreateMeetup, now = new Date()) {
+  await assertMeetupAccess(hostId);
   await requirePlus(hostId);
   const u = await viewer(hostId);
   if (!['CREATOR', 'BOTH'].includes(u.role) || !isIdVerified(u)) {
     throw new AppError(httpStatus.FORBIDDEN, 'Only verified creators can host a meetup.');
   }
-  const [min, max] = await Promise.all([
-    getBusinessRule<number>('MEETUP_CAPACITY_MIN'),
-    getBusinessRule<number>('MEETUP_CAPACITY_MAX'),
-  ]);
-  if (input.capacity < min || input.capacity > max) {
-    throw new AppError(httpStatus.BAD_REQUEST, `Capacity must be between ${min} and ${max}.`);
-  }
+  await assertMeetupCapacity(input.capacity);
   if (input.startsAt <= now) throw new AppError(httpStatus.BAD_REQUEST, 'Start time must be in the future.');
-  const text = `${input.title} ${input.description ?? ''} ${input.placeText}`;
-  if (SELLING_RE.test(text)) throw new AppError(httpStatus.BAD_REQUEST, 'Meetups cannot be used to sell. Remove prices and offers.');
-  if (checkContact(text).blocked) throw new AppError(httpStatus.BAD_REQUEST, 'Remove contact details and links from your meetup.');
+  assertMeetupText(input);
   const priceCents = input.priceCents ?? 0;
-  if (priceCents > 0) {
-    if (!Number.isInteger(priceCents) || priceCents < MIN_SEAT_PRICE_CENTS) {
-      throw new AppError(httpStatus.BAD_REQUEST, `A paid meetup costs at least ${MIN_SEAT_PRICE_CENTS} cents.`);
-    }
-    // The host is paid through the creator payout account.
-    if (!(await prisma.creatorProfile.findUnique({ where: { userId: hostId }, select: { id: true } }))) {
-      throw new AppError(httpStatus.FORBIDDEN, 'Set up your creator profile before hosting a paid meetup.');
-    }
-  }
+  await assertMeetupPrice(hostId, priceCents);
 
   const lat = roundCoord(input.lat);
   const lng = roundCoord(input.lng);
@@ -79,7 +63,7 @@ export async function createMeetup(hostId: string, input: CreateMeetup, now = ne
   return meetup;
 }
 
-type Row = { id: string; title: string; startsAt: Date; placeText: string; capacity: number; priceCents: number; hostId: string; distanceM: number; going: number };
+type Row = { id: string; title: string; lat: number | null; lng: number | null; startsAt: Date; placeText: string; capacity: number; priceCents: number; hostId: string; distanceM: number; going: number };
 
 /**
  * Meetups near me. Free users get a locked preview (count + blurred placeholders, no details).
@@ -96,12 +80,13 @@ export async function listMeetups(userId: string, q: { lat: number; lng: number;
   const mi = maxMi == null ? (asked ?? (await getBusinessRule<number>('FREE_MAX_RADIUS_MI'))) : Math.min(asked ?? maxMi, maxMi);
   const within = Prisma.sql`ST_DWithin(m."location", ${point}, ${mi * MILES_TO_METERS})`;
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
-    SELECT m."id", m."title", m."startsAt", m."placeText", m."capacity", m."priceCents", m."hostId",
+    SELECT m."id", m."title", m."startsAt", m."placeText", m."capacity", m."priceCents", m."hostId", m."lat", m."lng",
       ST_Distance(m."location", ${point}) AS "distanceM",
       (SELECT COUNT(*)::int FROM "meetup_rsvps" r WHERE r."meetupId" = m."id" AND r."paymentStatus" IN ('FREE', 'PAID')) AS "going"
     FROM "meetups" m
     WHERE m."approved" = true AND m."cancelledAt" IS NULL AND m."startsAt" > ${now} AND m."location" IS NOT NULL
       AND ${within}
+      AND NOT EXISTS (SELECT 1 FROM "blocks" b WHERE (b."blockerId" = ${userId} AND b."blockedId" = m."hostId") OR (b."blockerId" = m."hostId" AND b."blockedId" = ${userId}))
     ORDER BY m."startsAt" ASC LIMIT 100`);
 
   if (!plus) {
@@ -118,11 +103,13 @@ export async function listMeetups(userId: string, q: { lat: number; lng: number;
     items: rows.map((r) => ({
       id: r.id, title: r.title, startsAt: r.startsAt, placeText: r.placeText, capacity: r.capacity, priceCents: Number(r.priceCents ?? 0),
       going: Number(r.going), distanceMi: Math.round((r.distanceM / MILES_TO_METERS) * 10) / 10, hostId: r.hostId,
+      // Never more exact than about 1 km.
+      lat: r.lat == null ? null : roundCoord(r.lat), lng: r.lng == null ? null : roundCoord(r.lng),
     })),
   };
 }
 
-/** Detail (Plus only). Attendees: first name + photo only. */
+/** Detail (Plus only). Who sees what about the attendees: meetup.attendees.ts. */
 export async function getMeetup(userId: string, id: string) {
   await requirePlus(userId);
   const m = await prisma.meetup.findUnique({
@@ -131,22 +118,23 @@ export async function getMeetup(userId: string, id: string) {
       id: true, hostId: true, title: true, description: true, placeText: true, lat: true, lng: true,
       startsAt: true, capacity: true, approved: true, priceCents: true, cancelledAt: true,
       host: { select: { handle: true, displayName: true, avatarUrl: true } },
-      rsvps: { select: { paymentStatus: true, amountCents: true, user: { select: { id: true, displayName: true, handle: true, avatarUrl: true } } } },
+      rsvps: { select: { paymentStatus: true, amountCents: true, user: { select: ATTENDEE_SELECT } } },
     },
   });
   if (!m || (!m.approved && m.hostId !== userId)) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   const { rsvps, ...rest } = m;
+  const blocked = await blockedWith(userId);
   // Unpaid and refunded seats are not "going".
   const going = rsvps.filter((r) => r.paymentStatus !== 'PENDING' && r.paymentStatus !== 'REFUNDED');
   const mine = rsvps.find((r) => r.user.id === userId);
+  // Blocked by or blocking the host: not shown, unless they have a seat and need to reach it.
+  if (blocked.has(m.hostId) && !mine) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   return {
     ...rest,
     priceCents: m.priceCents ?? 0,
     cancelled: meetupCancelled(m),
     host: { firstName: firstName(m.host.displayName ?? m.host.handle), photoUrl: m.host.avatarUrl },
-    attendees: going.map((r) => ({
-      userId: r.user.id, firstName: firstName(r.user.displayName ?? r.user.handle), photoUrl: r.user.avatarUrl,
-    })),
+    attendees: await attendeesFor(userId, going.map((r) => r.user), blocked),
     going: going.length,
     myRsvp: mine ? { paymentStatus: mine.paymentStatus, amountCents: mine.amountCents } : null,
   };
@@ -156,14 +144,13 @@ export const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? '';
 
 type Tx = Prisma.TransactionClient;
 
-const takenSeats = (tx: Tx, meetupId: string) => tx.meetupRsvp.count({ where: { meetupId, paymentStatus: { in: TAKEN_STATUSES } } });
-
 /**
  * RSVP: Plus + verified ID, approved + upcoming meetup, capacity check.
  * Paid meetup (COMM-07): the seat is held as PENDING and the card sheet opens with `clientSecret`;
  * the webhook marks it PAID. Calling again while unpaid returns a fresh secret.
  */
 export async function rsvp(userId: string, meetupId: string, now = new Date()) {
+  await assertMeetupAccess(userId);
   await requirePlus(userId);
   const u = await viewer(userId);
   if (!isIdVerified(u)) throw new AppError(httpStatus.FORBIDDEN, 'Verify your ID to join a meetup.');
@@ -171,9 +158,12 @@ export async function rsvp(userId: string, meetupId: string, now = new Date()) {
   const seat = await prisma.meetupRsvp.findUnique({ where: { meetupId_userId: { meetupId, userId } }, select: { paymentStatus: true } });
   if (!seat || seat.paymentStatus === 'REFUNDED') await assertAreaOpen(userId);
 
+  const blocked = seat ? null : await blockedWith(userId);
+
   const checks = async (tx: Tx) => {
+    await lockMeetup(tx, meetupId);
     const m = await tx.meetup.findUnique({ where: { id: meetupId }, select: { id: true, hostId: true, approved: true, startsAt: true, capacity: true, priceCents: true, cancelledAt: true } });
-    if (!m || !m.approved || meetupCancelled(m)) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
+    if (!m || !m.approved || meetupCancelled(m) || blocked?.has(m.hostId)) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
     if (m.hostId === userId) throw new AppError(httpStatus.BAD_REQUEST, 'You are hosting this meetup.');
     if (m.startsAt <= now) throw new AppError(httpStatus.BAD_REQUEST, 'This meetup has already started.');
     const already = await tx.meetupRsvp.findUnique({ where: { meetupId_userId: { meetupId, userId } } });
@@ -211,6 +201,7 @@ export async function rsvp(userId: string, meetupId: string, now = new Date()) {
   }
   const pay = await openSeatPayment('meetup', meetupId, userId, first.price, async (tx, paymentIntentId) => {
     const { m } = await checks(tx);
+    if ((m.priceCents ?? 0) !== first.price) throw new AppError(httpStatus.CONFLICT, 'The price just changed. Open the meetup again.');
     if ((await takenSeats(tx, meetupId)) >= m.capacity) throw full();
     await tx.meetupRsvp.deleteMany({ where: { meetupId, userId, paymentStatus: 'REFUNDED' } });
     await tx.meetupRsvp.create({ data: { meetupId, userId, amountCents: first.price, paymentIntentId, paymentStatus: 'PENDING' } });
@@ -218,7 +209,7 @@ export async function rsvp(userId: string, meetupId: string, now = new Date()) {
   return { going: false, alreadyJoined: false, paymentPending: true, clientSecret: pay.clientSecret, customerId: pay.customerId, customerEphemeralKeySecret: pay.customerEphemeralKeySecret, amountCents: pay.amountCents };
 }
 
-/** Leave. Free: the RSVP is removed. Paid: refund by the member rules (full if early enough). */
+/** Leave. Free: the RSVP is removed. Paid: refund by the member rules (full if early enough, or if the time or place changed). */
 export async function cancelRsvp(userId: string, meetupId: string, now = new Date()) {
   const r = await prisma.meetupRsvp.findUnique({ where: { meetupId_userId: { meetupId, userId } } });
   if (!r || r.paymentStatus === 'FREE' || !r.paymentIntentId) {
@@ -229,7 +220,7 @@ export async function cancelRsvp(userId: string, meetupId: string, now = new Dat
   if (!m) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   const { refundCents } = await leavePaidSeat({
     kind: 'meetup', eventId: meetupId, userId, hostId: m.hostId, amountCents: r.amountCents, paymentIntentId: r.paymentIntentId,
-    paymentStatus: r.paymentStatus, startsAt: m.startsAt, cancelled: meetupCancelled(m), createdAt: r.createdAt,
+    paymentStatus: r.paymentStatus, startsAt: m.startsAt, cancelled: meetupCancelled(m), createdAt: r.createdAt, fullRefund: r.changedAt != null,
   }, now);
   return { going: false, refundCents };
 }

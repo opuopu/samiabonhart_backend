@@ -29,7 +29,7 @@ vi.mock('../src/lib/businessRules', () => ({
 import { isPlus } from '../src/lib/plus';
 import { createMeetup, listMeetups, rsvp, getMeetup } from '../src/modules/Meetup/meetup.service';
 import { listChat, sendChat } from '../src/modules/MeetupChat/meetupChat.service';
-import { redeemInvite } from '../src/modules/Invite/invite.service';
+import { getMyInvite, redeemInvite } from '../src/modules/Invite/invite.service';
 
 const now = new Date('2026-06-01T12:00:00Z');
 const future = new Date('2026-06-10T12:00:00Z');
@@ -182,6 +182,10 @@ describe('invite redeem', () => {
     db.invite.findUnique.mockResolvedValue({ id: 'i1', code: 'ABCD2345', inviterId: 'inviter' });
     db.user.findUnique.mockResolvedValue({ createdAt: new Date('2026-05-30') });
     db.creditEntry.findFirst.mockResolvedValue(null);
+  });
+  it('my code comes with the credit that each of the two gets', async () => {
+    db.invite.findFirst.mockResolvedValue({ code: 'ABCD2345' });
+    expect(await getMyInvite('inviter')).toEqual({ code: 'ABCD2345', creditCents: 500 });
   });
   it('credits both users in cents and writes the ledger', async () => {
     await expect(redeemInvite('new', 'abcd2345', now)).resolves.toEqual({ creditCents: 500 });

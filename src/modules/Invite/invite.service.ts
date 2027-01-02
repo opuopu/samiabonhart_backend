@@ -11,14 +11,19 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const newCode = () => Array.from(randomBytes(8), (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
 
-/** My invite code (created on first call). */
+/** My invite code (created on first call) and what it gives: both people get the same credit, as in redeemInvite. */
 export async function getMyInvite(userId: string) {
+  const [code, creditCents] = await Promise.all([myCode(userId), getBusinessRule<number>('INVITE_CREDIT_CENTS')]);
+  return { code, creditCents };
+}
+
+async function myCode(userId: string): Promise<string> {
   const existing = await prisma.invite.findFirst({ where: { inviterId: userId }, orderBy: { createdAt: 'asc' } });
-  if (existing) return { code: existing.code };
+  if (existing) return existing.code;
   for (let i = 0; i < 5; i++) {
     try {
       const created = await prisma.invite.create({ data: { code: newCode(), inviterId: userId } });
-      return { code: created.code };
+      return created.code;
     } catch (e) {
       if ((e as { code?: string }).code !== 'P2002') throw e; // code collision: retry
     }

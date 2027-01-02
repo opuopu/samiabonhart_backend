@@ -87,7 +87,7 @@ BUSINESS_RULE_DEFAULTS.CREATOR_CODE_REQUIRED = { value: true, note: 'Creators ne
 // Added by invites and agency perks (ADR-0013).
 BUSINESS_RULE_DEFAULTS.AGENCY_PLUS_DAYS = { value: 365, note: 'Days of free Makora Plus given when an agency code is redeemed' };
 BUSINESS_RULE_DEFAULTS.CREATOR_REAPPLY_DAYS = { value: 30, note: 'Days a declined creator waits before submitting the profile again' };
-BUSINESS_RULE_DEFAULTS.COMP_PLUS_REMINDER_DAYS = { value: 30, note: 'Days before free Plus ends when the user gets a reminder' };
+BUSINESS_RULE_DEFAULTS.COMP_PLUS_REMINDER_DAYS = { value: 3, note: 'Days before free Plus ends when the user gets a reminder' };
 
 // Added by credit expiry (ADR-0013).
 BUSINESS_RULE_DEFAULTS.CREDIT_EXPIRY_DAYS = { value: 365, note: 'Days after issue before unspent Makora credit expires' };

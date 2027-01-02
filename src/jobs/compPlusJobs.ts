@@ -24,11 +24,17 @@ export async function runCompPlusReminders(now: Date = new Date()): Promise<numb
   });
   let sent = 0;
   for (const s of due) {
+    // Another free plan that goes on longer: nothing ends yet.
+    const longer = await prisma.subscription.findFirst({
+      where: { userId: s.userId, id: { not: s.id }, store: 'COMP', status: { in: ACTIVE_SUB_STATUSES }, OR: [{ periodEnd: null }, { periodEnd: { gt: s.periodEnd! } }] },
+      select: { id: true },
+    });
+    if (longer) continue;
     const claimed = await prisma.subscription.updateMany({ where: { id: s.id, reminderAt: null }, data: { reminderAt: now } });
     if (claimed.count === 0) continue;
     const end = dayText(s.periodEnd!);
-    tell(s.userId, 'plus.comp_ending', { subscriptionId: s.id, periodEnd: s.periodEnd, ...dayNote(s.periodEnd!, end) }, 'Your free Makora Plus ends soon',
-      `Your free Makora Plus ends on ${end}. Keep your perks by choosing a Plus plan in the app.`);
+    tell(s.userId, 'plus.comp_ending', { subscriptionId: s.id, periodEnd: s.periodEnd, ...dayNote(s.periodEnd!, end) }, 'Your free Plus ends soon',
+      `It ends on ${end}. Choose a plan in the app to keep your perks.`);
     sent++;
   }
   return sent;

@@ -144,10 +144,10 @@ describe('GET /plus/status and POST /plus/sync', () => {
     expect(res.body.data).toMatchObject({ isPlus: true, status: 'ACTIVE', store: 'APPLE' });
   });
 
-  it('status carries reminderDays for free Plus (COMP_PLUS_REMINDER_DAYS, default 30)', async () => {
+  it('status carries reminderDays for free Plus (COMP_PLUS_REMINDER_DAYS, default 3)', async () => {
     const res = await request(app).get('/api/v1/plus/status').set('Authorization', `Bearer ${token()}`);
     expect(res.status).toBe(200);
-    expect(res.body.data.reminderDays).toBe(30);
+    expect(res.body.data.reminderDays).toBe(3);
   });
 
   it('sync restores from RevenueCat (mocked)', async () => {

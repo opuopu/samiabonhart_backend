@@ -299,7 +299,7 @@ describe('admin feature and grant-plus', () => {
 
 describe('comp Plus reminder job', () => {
   it('reminds once and sets reminderAt', async () => {
-    db.subscription.findMany.mockResolvedValue([{ id: 's1', userId: 'u1', periodEnd: new Date(Date.now() + 10 * DAY) }]);
+    db.subscription.findMany.mockResolvedValue([{ id: 's1', userId: 'u1', createdAt: new Date(Date.now() - 355 * DAY), updatedAt: new Date(Date.now() - 355 * DAY), reminderAt: null, periodEnd: new Date(Date.now() + 10 * DAY) }]);
     db.subscription.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
     expect(await runCompPlusReminders()).toBe(1);
     expect(db.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ store: 'COMP', reminderAt: null }) }));

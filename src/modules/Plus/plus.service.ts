@@ -19,6 +19,7 @@ import {
   TSubStore,
 } from './plus.constant';
 import { NEW_PERIOD, problemMarks, problemOf, shownProblem, tellPlanProblem } from './plus.problem';
+import { compReminderDays } from './plus.reminder';
 import { checkRevenueCatAuth, RevenueCatClient, TRcSubscriber } from './plus.revenuecat';
 
 export type TRcEvent = {
@@ -280,6 +281,8 @@ const getStatus = async (userId: string) => {
   const free = rows.filter((r) => r.store === 'COMP' && isActivePlan(r, now));
   const problem = shownProblem(rows, now);
   const freeEnds = free.map((r) => r.periodEnd?.getTime() ?? null);
+  const lastFree = [...free].sort((a, b) => (b.periodEnd?.getTime() ?? Infinity) - (a.periodEnd?.getTime() ?? Infinity))[0];
+  const reminderRule = await ruleNumber('COMP_PLUS_REMINDER_DAYS');
   return {
     isPlus: await isPlus(userId),
     // Studio can be used: also in the days of grace after the plan ended, when isPlus is false again.
@@ -298,8 +301,8 @@ const getStatus = async (userId: string) => {
     store: sub?.store ?? null,
     // End of a free Plus that is running now, also next to a store plan. null = none, or one without an end.
     compUntil: freeEnds.length === 0 || freeEnds.includes(null) ? null : new Date(Math.max(...(freeEnds as number[]))),
-    // Free (agency) Plus: we remind the user this many days before it ends (COMP_PLUS_REMINDER_DAYS).
-    reminderDays: await ruleNumber('COMP_PLUS_REMINDER_DAYS'),
+    // Free (agency) Plus: we remind the user this many days before it ends. A short grant is reminded later.
+    reminderDays: lastFree ? compReminderDays(lastFree, reminderRule) : reminderRule,
   };
 };
 

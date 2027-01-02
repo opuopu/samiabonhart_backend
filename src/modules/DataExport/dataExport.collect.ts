@@ -65,7 +65,7 @@ async function bookings(userId: string) {
     prisma.booking.findMany({
       where: { clientId: userId }, ...oldestFirst,
       // Place, brief and wishes were written by the client, so only the client gets them.
-      select: { ...BOOKING, whereKind: true, placeText: true, platforms: true, vibes: true, brief: true, portfolioConsent: true, priceCents: true, referralDiscountCents: true, creator: NAME },
+      select: { ...BOOKING, whereKind: true, placeText: true, platforms: true, vibes: true, brief: true, portfolioConsent: true, priceCents: true, referralDiscountCents: true, promoDiscountCents: true, creator: NAME },
     }),
     prisma.booking.findMany({
       where: { creator: { userId }, ...SEEN_BY_CREATOR }, ...oldestFirst,

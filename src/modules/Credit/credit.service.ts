@@ -115,6 +115,14 @@ const promoReason = (code: string) => `promo:${code}`;
 
 export type TCheckedPromo = { id: string; code: string; usedCount: number; discountCents: number };
 
+/** Once per user: as wallet credit, or on a booking that the creator or Makora did not end (see freePromo). */
+async function assertPromoUnused(db: Db, userId: string, p: { id: string; code: string }) {
+  const used =
+    (await db.creditEntry.findFirst({ where: { userId, reason: promoReason(p.code) } })) ??
+    (await db.booking.findFirst({ where: { clientId: userId, promoCodeId: p.id, promoDiscountCents: { gt: 0 }, promoFreedAt: null } }));
+  if (used) throw new AppError(httpStatus.BAD_REQUEST, 'You already used this promo code');
+}
+
 /** Validate a promo code for this user and price (null = wallet redeem). Does not use it up. */
 export async function checkPromo(
   db: Db, userId: string, rawCode: string, priceCents: number | null, now = new Date(),
@@ -126,8 +134,7 @@ export async function checkPromo(
   if (promo.maxUses != null && promo.usedCount >= promo.maxUses) {
     throw new AppError(httpStatus.BAD_REQUEST, 'Promo code is used up');
   }
-  const used = await db.creditEntry.findFirst({ where: { userId, reason: promoReason(code) } });
-  if (used) throw new AppError(httpStatus.BAD_REQUEST, 'You already used this promo code');
+  await assertPromoUnused(db, userId, { id: promo.id, code });
 
   let discountCents = 0;
   if (promo.amountCents != null) {
@@ -140,23 +147,32 @@ export async function checkPromo(
   return { id: promo.id, code, usedCount: promo.usedCount, discountCents };
 }
 
-/** Use up one promo use and add its value to the wallet as Makora credit (Makora pays for it). */
+/** Use up one promo use. The caller holds a lock on the user's row, so the same user cannot use a code twice at once. */
 export async function claimPromo(db: Db, userId: string, p: TCheckedPromo) {
+  await assertPromoUnused(db, userId, p);
   // Optimistic claim: fails if someone else used it in between.
   const claimed = await db.promoCode.updateMany({
     where: { id: p.id, usedCount: p.usedCount },
     data: { usedCount: { increment: 1 } },
   });
   if (claimed.count !== 1) throw new AppError(httpStatus.CONFLICT, 'Promo code busy, try again');
-  await grantCredit(db, { userId, amountCents: p.discountCents, reason: promoReason(p.code) });
-  await writeLedger(db, [
-    { userId, kind: 'CREDIT_ISSUE', amountCents: p.discountCents, idempotencyKey: `promo:${p.id}:${userId}` },
-  ]);
-  return { code: p.code, discountCents: p.discountCents };
+}
+
+/** The booking ended without the client's doing: give the use back. Expiry and the maximum are checked again at the next use. */
+export async function freePromo(db: Db, promoCodeId: string) {
+  await db.promoCode.updateMany({ where: { id: promoCodeId, usedCount: { gt: 0 } }, data: { usedCount: { increment: -1 } } });
 }
 
 /** POST /credits/redeem: fixed-amount codes go straight into the wallet. */
 export async function redeemPromo(userId: string, code: string) {
-  const res = await prisma.$transaction(async (tx) => claimPromo(tx, userId, await checkPromo(tx, userId, code, null)));
+  const res = await prisma.$transaction(async (tx) => {
+    await tx.user.updateMany({ where: { id: userId }, data: { updatedAt: new Date() } }); // locks the row, as a booking does
+    const p = await checkPromo(tx, userId, code, null);
+    await claimPromo(tx, userId, p);
+    await grantCredit(tx, { userId, amountCents: p.discountCents, reason: promoReason(p.code) });
+    // Not `promo:`, which marks a code used on a booking before promo discounts had their own line (payment.promo.ts).
+    await writeLedger(tx, [{ userId, kind: 'CREDIT_ISSUE', amountCents: p.discountCents, idempotencyKey: `promo_redeem:${p.id}:${userId}` }]);
+    return { code: p.code, discountCents: p.discountCents };
+  });
   return { ...res, balanceCents: await creditBalance(prisma, userId) };
 }

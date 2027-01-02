@@ -8,6 +8,7 @@ import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { WITH_FILES, withFiles } from '../Attachment/attachment.out';
 import { withAudit } from './admin.audit';
+import { auditNames } from './admin.auditNames';
 import { cityCounts, cityKey, plusNow } from './admin.gaps';
 import { WHOLE_POINT } from './admin.validation';
 import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
@@ -30,6 +31,7 @@ import { announceOpening, creatorsPerCity, openingAudience, TAudience } from '..
 import { recalcMarkets } from '../SignupArea/market.service';
 import { SIGNUP_AREA_RULE } from '../SignupArea/signupArea.constant';
 import { admitMembers, isAreaLimited } from '../SignupArea/signupArea.service';
+import { splitOldPromos } from '../Payment/payment.promo';
 import { assertCreatorReady, portfolioMin, readinessOf } from '../CreatorSetup/creatorSetup.readiness';
 
 type Q = Record<string, unknown>;
@@ -294,13 +296,15 @@ export const AdminService = {
       maxAttempts: await checkInMaxAttempts(),
       lockedAt: b.checkInLockedAt,
     };
-    // Card and credit the client paid. The part Makora paid is referralDiscountCents (ADR-0021).
-    const paidByClientCents = b.ledger.filter((e) => e.kind === 'CHARGE' || e.kind === 'CREDIT_SPEND').reduce((n, e) => n + e.amountCents, 0);
+    // Card and credit the client paid. The part Makora paid is referralDiscountCents (ADR-0021) or promoDiscountCents.
+    const [money] = await splitOldPromos(prisma, [b]);
+    const promoDiscountCents = money.filter((e) => e.kind === 'PROMO_DISCOUNT').reduce((n, e) => n + e.amountCents, 0);
+    const paidByClientCents = money.filter((e) => e.kind === 'CHARGE' || e.kind === 'CREDIT_SPEND').reduce((n, e) => n + e.amountCents, 0);
     return {
       ...b, cancelReason: cancelReasonText(b.cancelReason), ...(await eventsWithNames(b.events)), ...(await reviewInfo(b)), ...(await deliveryInfo(b)),
       deliveries: await deliveriesOut(b.deliveries ?? [], fullFiles),
       messages: await Promise.all((b.messages ?? []).map(withFiles)), reports: await Promise.all((b.reports ?? []).map(withFiles)),
-      noDeliveryRefund: await noDeliveryRefundOf(b), partialRefundCents: await partialRefundCentsOf(b), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents,
+      noDeliveryRefund: await noDeliveryRefundOf(b), partialRefundCents: await partialRefundCentsOf(b), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents, promoDiscountCents,
     };
   },
 
@@ -503,6 +507,7 @@ export const AdminService = {
     const { rows, total } = await paged(p,
       prisma.auditLog.findMany({ where, skip: p.skip, take: p.limit, orderBy: { at: 'desc' }, include: { admin: { select: { email: true } } } }),
       prisma.auditLog.count({ where }));
-    return { rows: rows.map(({ admin, ...r }) => ({ ...r, adminEmail: admin?.email ?? null })), total };
+    const named = await auditNames(rows);
+    return { rows: rows.map(({ admin, ...r }, i) => ({ ...r, adminEmail: admin?.email ?? null, ...named[i] })), total };
   },
 };

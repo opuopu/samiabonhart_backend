@@ -266,7 +266,7 @@ describe('who gets the discount', () => {
     await link();
     await h.db.promoCode.create({ data: { code: 'SAVE5', amountCents: 500 } });
     const res = await book({ promoCode: 'SAVE5' });
-    expect(res).toMatchObject({ referralDiscountCents: 0, creditCents: 500, cardCents: 5500 });
+    expect(res).toMatchObject({ referralDiscountCents: 0, creditCents: 0, promoDiscountCents: 500, cardCents: 5500 });
     await S.accept(MAKER, res.booking.id);
     await S.cancelByCreator(MAKER, res.booking.id);
     expect((await book()).referralDiscountCents).toBe(1000);

@@ -222,7 +222,7 @@ describe('accepting', () => {
 
   it('answers like POST /bookings, hides the unpaid booking, and books only when the card is held', async () => {
     const { offer, booking, data } = await started();
-    expect(Object.keys(data).sort()).toEqual(['booking', 'cardCents', 'clientSecret', 'creditCents', 'customerEphemeralKeySecret', 'customerId', 'referralDiscountCents']);
+    expect(Object.keys(data).sort()).toEqual(['booking', 'cardCents', 'clientSecret', 'creditCents', 'customerEphemeralKeySecret', 'customerId', 'promoDiscountCents', 'referralDiscountCents']);
     expect(data).toMatchObject({ cardCents: PRICE, creditCents: 0, clientSecret: 'secret', booking: { status: 'REQUESTED', paymentPending: true, offerTitle: 'Reel shoot', durationMin: 60 } });
     expect(booking).not.toHaveProperty('chatOfferId');
     expect(offerRow(offer.id).status).toBe('OPEN');

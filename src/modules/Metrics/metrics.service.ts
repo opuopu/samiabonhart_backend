@@ -60,7 +60,9 @@ export async function getMetrics(q: { from?: Date; to?: Date }, now = new Date()
         (SELECT COUNT(*) FROM "reports" WHERE "reason" = 'ASKED_OFF_APP' AND ${inRange(Prisma.sql`"createdAt"`)})::int AS "offApp",
         (SELECT COALESCE(SUM("amountCents"), 0) FROM "ledger_entries" WHERE "kind" = 'REFERRAL_DISCOUNT' AND ${inRange(Prisma.sql`"createdAt"`)})::bigint AS "referralDiscountCents",
         (SELECT COALESCE(SUM("amountCents"), 0) FROM "ledger_entries" WHERE "kind" = 'REFERRAL_RETURN' AND ${inRange(Prisma.sql`"createdAt"`)})::bigint AS "referralReturnCents",
-        (SELECT COALESCE(SUM("amountCents"), 0) FROM "credit_entries" WHERE "reason" LIKE 'promo:%' AND ${inRange(Prisma.sql`"createdAt"`)})::bigint AS "promoCents"`,
+        (SELECT COALESCE(SUM("amountCents"), 0) FROM "credit_entries" WHERE "reason" LIKE 'promo:%' AND ${inRange(Prisma.sql`"createdAt"`)})::bigint
+          + (SELECT COALESCE(SUM(CASE WHEN "kind" = 'PROMO_DISCOUNT' THEN "amountCents" ELSE -"amountCents" END), 0) FROM "ledger_entries"
+            WHERE "kind" IN ('PROMO_DISCOUNT', 'PROMO_RETURN') AND ${inRange(Prisma.sql`"createdAt"`)})::bigint AS "promoCents"`,
     prisma.$queryRaw<{ source: string; n: number }[]>`
       SELECT "signupSource"::text AS "source", COUNT(*)::int AS "n" FROM "users"
       WHERE ${inRange(Prisma.sql`"createdAt"`)} AND "role" <> 'ADMIN' GROUP BY "signupSource"`,

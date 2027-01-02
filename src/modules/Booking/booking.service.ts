@@ -19,10 +19,11 @@ import { assertRemoteBookable, assertRemoteOpen, isRemote, OFFER_UNAVAILABLE } f
 import { finishPaidChatOffer, tellChatOfferAccepted } from '../ChatOffer/chatOffer.accept';
 import { REFERRAL_ERROR, referralTerms } from '../Referral/referral.constant';
 import { referralQuote } from '../Referral/referral.discount';
-import { checkPromo, claimPromo, creditBalance, grantCredit, spendCredit, TCheckedPromo } from '../Credit/credit.service';
+import { checkPromo, claimPromo, creditBalance, freePromo, grantCredit, spendCredit, TCheckedPromo } from '../Credit/credit.service';
 import { settlementEntries, TLedgerInput, writeLedger } from '../Payment/payment.ledger';
 import { getOrCreateCustomer, NO_SHEET_CUSTOMER, sheetCustomer, sheetCustomerForIntent } from '../Payment/payment.customer';
 import { getPaymentProvider, isDefiniteRejection, isPaymentConfigured } from '../Payment/payment.provider';
+import { splitOldPromos } from '../Payment/payment.promo';
 import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
 import { assertClientMissedCall, callInfo } from './booking.call';
@@ -124,7 +125,7 @@ function tellCreatorOfRequest(creatorUserId: string, b: Pick<TBookingRow, 'id' |
  * NOTIF-01: tell the people involved after a booking status change. Never throws.
  * `seen` is false when the card hold was never confirmed, so the creator never knew about the request.
  * `cancelReason` is what the creator picked when they cancelled.
- * `back` is what the client gets back: a released card hold, credit, or nothing (all paid by a referral discount).
+ * `back` is what the client gets back: a released card hold, credit, or nothing (all paid by a discount).
  */
 function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen = true, back: 'HOLD' | 'CREDIT' | 'NONE' = 'HOLD', cancelReason?: string | null) {
   const moneyBack = { HOLD: 'The hold was released. You were not charged.', CREDIT: 'Your credit is back.', NONE: 'You were not charged.' }[back];
@@ -162,7 +163,7 @@ function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen =
       tell(client, 'payment.released', p, 'Payment released', 'Payment was released to the creator. You can leave a review.');
       return tell(maker, 'payment.released', p, 'Payment released', 'The booking is complete. Your payout is scheduled.');
     case 'REFUNDED':
-      tell(client, 'payment.dispute_resolved', p, 'Report decided', 'We refunded this booking.');
+      tell(client, 'payment.dispute_resolved', p, 'Report decided', back === 'NONE' ? 'This booking is closed in your favour. You were not charged.' : 'We refunded this booking.');
       return tell(maker, 'payment.dispute_resolved', p, 'Report decided', 'This booking was refunded after a report.');
     case 'DISPUTED': {
       const other = actorId === client ? maker : client;
@@ -197,18 +198,21 @@ async function transition(
   });
 }
 
-/** What was paid: captured card + Makora credit spent + referral discount (Makora's money, ADR-0021). */
-async function paidOf(db: Tx, bookingId: string): Promise<TPaid> {
-  const rows = await db.ledgerEntry.findMany({ where: { bookingId, kind: { in: ['CHARGE', 'CREDIT_SPEND', 'REFERRAL_DISCOUNT'] } } });
+/** What was paid: captured card + Makora credit spent + referral or promo discount (Makora's money, ADR-0021). */
+async function paidOf(db: Tx, b: Pick<TBookingRow, 'id' | 'clientId' | 'promoDiscountCents'>): Promise<TPaid> {
+  const ledger = await db.ledgerEntry.findMany({ where: { bookingId: b.id, kind: { in: ['CHARGE', 'CREDIT_SPEND', 'REFERRAL_DISCOUNT', 'PROMO_DISCOUNT'] } } });
+  const [rows] = await splitOldPromos(db, [{ clientId: b.clientId, promoDiscountCents: b.promoDiscountCents, ledger }]);
   let cardCents = 0;
   let creditCents = 0;
   let discountCents = 0;
+  let promoCents = 0;
   for (const r of rows) {
     if (r.kind === 'CHARGE') cardCents += r.amountCents;
     else if (r.kind === 'CREDIT_SPEND') creditCents += r.amountCents;
+    else if (r.kind === 'PROMO_DISCOUNT') promoCents += r.amountCents;
     else discountCents += r.amountCents;
   }
-  return { cardCents, creditCents, discountCents };
+  return { cardCents, creditCents, discountCents, promoCents };
 }
 
 async function feeRate() {
@@ -227,12 +231,12 @@ function sameCode(a: string, b: string): boolean {
 
 // ---------- card hold release ----------
 
-/** What is left for the card after credit and referral discount. */
-const cardPart = (priceCents: number, paid: TPaid) => priceCents - paid.creditCents - (paid.discountCents ?? 0);
+/** What is left for the card after credit and discounts. */
+const cardPart = (priceCents: number, paid: TPaid) => priceCents - paid.creditCents - (paid.discountCents ?? 0) - (paid.promoCents ?? 0);
 
-/** Card part of the price: everything not covered by credit or a referral discount. */
+/** Card part of the price: everything not covered by credit or a discount. */
 export async function cardPartOf(b: TBookingRow): Promise<number> {
-  return cardPart(b.priceCents, await paidOf(prisma, b.id));
+  return cardPart(b.priceCents, await paidOf(prisma, b));
 }
 
 /** Card part of each booking, by id. 0 when credit and discount cover it all. */
@@ -240,7 +244,7 @@ async function cardPartsOf(rows: { id: string; priceCents: number }[]): Promise<
   const parts = new Map(rows.map((r) => [r.id, r.priceCents]));
   if (rows.length === 0) return parts;
   const spent = await prisma.ledgerEntry.findMany({
-    where: { bookingId: { in: rows.map((r) => r.id) }, kind: { in: ['CREDIT_SPEND', 'REFERRAL_DISCOUNT'] } },
+    where: { bookingId: { in: rows.map((r) => r.id) }, kind: { in: ['CREDIT_SPEND', 'REFERRAL_DISCOUNT', 'PROMO_DISCOUNT'] } },
     select: { bookingId: true, amountCents: true },
   });
   for (const e of spent) if (e.bookingId) parts.set(e.bookingId, (parts.get(e.bookingId) ?? 0) - e.amountCents);
@@ -303,6 +307,15 @@ async function releaseLateHold(bookingId: string, now: Date) {
   await retryVoid(bookingId, now);
 }
 
+/** True when the creator or Makora ended the booking and nothing of it was paid out: the promo code may be used again. */
+function freesPromo(b: TBookingRow, to: TBookingStatus, actorId: string | null, s: TSettlement) {
+  if (!b.promoDiscountCents || b.promoFreedAt) return false;
+  if (to === 'DECLINED' || to === 'EXPIRED' || to === 'TAKEN' || to === 'CANCELLED_BY_CREATOR') return true;
+  // No actor: the card payment failed and the system closed the request.
+  if (to === 'CANCELLED_BY_CLIENT') return actorId === null;
+  return to === 'REFUNDED' && s.toCreatorCents + s.platformFeeCents === 0;
+}
+
 /**
  * Close a booking and move the money per `s`. A request that was never accepted is closed first
  * (only while no accept is running) and its card hold is released after. For captured bookings the status
@@ -347,13 +360,15 @@ async function finish(
   }
 
   const payoutAt = new Date(Date.now() + (await rule('PAYOUT_DELAY_HOURS')) * HOUR);
+  const promoFreed = freesPromo(b, to, actorId, s);
   await prisma.$transaction(async (tx) => {
     await transition(
       tx, b, to, actorId,
-      { ...extra.data, ...extra.cancel, ...(holdToRelease ? { voidPending: true } : {}) },
+      { ...extra.data, ...extra.cancel, ...(holdToRelease ? { voidPending: true } : {}), ...(promoFreed ? { promoFreedAt: new Date() } : {}) },
       { ...extra.meta, settlement: s },
       captured ? (extra.guard ?? {}) : { ...extra.guard, acceptClaimedAt: null },
     );
+    if (promoFreed && b.promoCodeId) await freePromo(tx, b.promoCodeId);
     let refundRef: string | null = null;
     if (s.toCardCents > 0) {
       if (!b.paymentIntentId) throw new Error(`Booking ${b.id} has card refund but no payment intent`);
@@ -393,7 +408,7 @@ type TCloseExtra = Pick<NonNullable<Parameters<typeof finish>[4]>, 'countCancel'
 
 /** Everything goes back to the client: hold released if never accepted, full refund if already charged. */
 async function fullRefund(l: TLoaded, to: TBookingStatus, tier: TCancelTier, actorId: string | null, extra: TCloseExtra = {}) {
-  const paid = await paidOf(prisma, l.b.id);
+  const paid = await paidOf(prisma, l.b);
   const rates = { feeRate: await feeRate(), lateRefundRate: 0, creditServiceRate: 0 };
   const s = quoteCancellation(tier, paid, rates);
   await finish(l, to, actorId, s, {
@@ -438,12 +453,12 @@ async function deliveryNotesOf(bookingId: string) {
 
 /** Booking as one party sees it: the creator never sees the check-in code, nor the exact place before accept. */
 export async function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
-  const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, chatOfferId, referralDiscountCents, cancelReason, cancelNote, ...row } = b;
+  const { sessionCode, paymentIntentId, acceptClaimedAt, voidPending, groupId, chatOfferId, referralDiscountCents, promoDiscountCents, promoFreedAt, cancelReason, cancelNote, ...row } = b;
   const rest = { ...row, call: await callInfo(b), ...(await reviewInfo(b)), ...(await deliveryInfo(b)) };
-  void chatOfferId; void paymentIntentId; void acceptClaimedAt; void voidPending;
+  void chatOfferId; void paymentIntentId; void acceptClaimedAt; void voidPending; void promoFreedAt;
   void cancelReason; void cancelNote; // for the admins: a safety concern must not reach the client
-  if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents };
-  // The creator is not told that other creators were asked too, nor about the discount Makora pays.
+  if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents, promoDiscountCents };
+  // The creator is not told that other creators were asked too, nor about a discount Makora pays.
   return {
     ...rest,
     placeText: b.acceptedAt ? b.placeText : null,
@@ -588,10 +603,10 @@ export async function placeRequest(clientId: string, p: TPlacement) {
   const terms = p.promoCode ? null : await referralTerms();
   const discountFor = async (db: Tx) => (terms ? (await referralQuote(db, { clientId, creatorId: creator.id, priceCents }, terms)).discountCents : 0);
   const referralDiscountCents = await discountFor(prisma);
-  const toPayCents = priceCents - referralDiscountCents;
-  const wallet = await creditBalance(prisma, clientId);
-  const usable = wallet + (promo?.discountCents ?? 0);
-  const creditCents = p.useCredit ? Math.min(usable, toPayCents) : Math.min(promo?.discountCents ?? 0, toPayCents);
+  // Makora pays the promo discount. It never becomes the client's credit, so it cannot come back as money.
+  const promoDiscountCents = promo?.discountCents ?? 0;
+  const toPayCents = priceCents - referralDiscountCents - promoDiscountCents;
+  const creditCents = p.useCredit ? Math.min(await creditBalance(prisma, clientId), toPayCents) : 0;
   const cardCents = toPayCents - creditCents;
   // No card payments available: stop before anything is written (no booking, no credit spent).
   if (cardCents > 0 && !isPaymentConfigured()) {
@@ -646,6 +661,7 @@ export async function placeRequest(clientId: string, p: TPlacement) {
           platformFeeCents,
           creatorCents,
           referralDiscountCents,
+          promoDiscountCents,
           currency: offer.currency,
           sessionCode: newSessionCode(),
           paymentIntentId: pi?.id ?? null,
@@ -654,6 +670,7 @@ export async function placeRequest(clientId: string, p: TPlacement) {
       });
       await writeLedger(tx, [
         { bookingId: id, kind: 'REFERRAL_DISCOUNT', amountCents: referralDiscountCents, currency: offer.currency, idempotencyKey: `${id}:referral_discount` },
+        { bookingId: id, kind: 'PROMO_DISCOUNT', amountCents: promoDiscountCents, currency: offer.currency, idempotencyKey: `${id}:promo_discount` },
       ]);
       if (creditCents > 0) {
         // Soonest-expiring credit first; fails with 409 if the wallet changed since the quote.
@@ -674,6 +691,7 @@ export async function placeRequest(clientId: string, p: TPlacement) {
         cardCents,
         creditCents,
         referralDiscountCents,
+        promoDiscountCents,
       },
     };
   } catch (err) {
@@ -694,7 +712,7 @@ export async function getPaymentSecret(clientId: string, bookingId: string) {
   // requires_capture: card already held, the webhook is on its way. canceled: nothing to pay into.
   if (pi.status === 'requires_capture' || pi.status === 'canceled' || pi.status === 'succeeded') throw noHold();
   if (!pi.clientSecret) throw new AppError(httpStatus.SERVICE_UNAVAILABLE, 'Card payments are not available right now');
-  const paid = await paidOf(prisma, bookingId);
+  const paid = await paidOf(prisma, l.b);
   const sheet = await sheetCustomerForIntent(provider, clientId, pi.customerId);
   return { clientSecret: pi.clientSecret, ...sheet, cardCents: cardPart(l.b.priceCents, paid) };
 }
@@ -704,7 +722,7 @@ export async function quoteClientCancel(clientId: string, bookingId: string, now
   asClient(l, clientId);
   assertTransition(l.b.status, 'CANCELLED_BY_CLIENT');
   const tier = clientCancelTier(l.b.status, l.b.startsAt, now, await rule('CANCEL_FREE_WINDOW_HOURS'));
-  const paid = await paidOf(prisma, bookingId);
+  const paid = await paidOf(prisma, l.b);
   // Before accept the card is only authorised, so "paid" there has no card part; show the card as coming back too.
   const shown = tier === 'BEFORE_ACCEPT' ? { ...paid, cardCents: cardPart(l.b.priceCents, paid) } : paid;
   const s = quoteCancellation(tier, shown, {
@@ -720,7 +738,7 @@ export async function cancelByClient(clientId: string, bookingId: string, now = 
   asClient(l, clientId);
   assertTransition(l.b.status, 'CANCELLED_BY_CLIENT');
   const tier = clientCancelTier(l.b.status, l.b.startsAt, now, await rule('CANCEL_FREE_WINDOW_HOURS'));
-  const paid = await paidOf(prisma, bookingId);
+  const paid = await paidOf(prisma, l.b);
   const s = quoteCancellation(tier, paid, {
     feeRate: await feeRate(),
     lateRefundRate: await rule('CANCEL_LATE_REFUND_RATE'),
@@ -1284,7 +1302,7 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
 
 /** The creator is paid in full less the fee fixed at booking time. Fails when the booking was not fully paid. */
 async function releaseSettlement(b: TBookingRow): Promise<TSettlement> {
-  const paid = await paidOf(prisma, b.id);
+  const paid = await paidOf(prisma, b);
   if (totalPaid(paid) !== b.priceCents) {
     throw new Error(`Booking ${b.id} paid ${totalPaid(paid)} but price is ${b.priceCents}`);
   }
@@ -1310,14 +1328,14 @@ export async function releaseBooking(bookingId: string, actorId: string | null, 
 
 /**
  * Admin refund of a disputed booking. `refundCents` defaults to the full price; the rest goes to the creator
- * less the normal fee. The client never gets more than they paid themselves: a referral discount returns to Makora. `asCredit` gives Makora credit instead of a card refund.
+ * less the normal fee. The client never gets more than they paid themselves: a discount returns to Makora. `asCredit` gives Makora credit instead of a card refund.
  */
 export async function refundBooking(bookingId: string, opts: { actorId: string | null; refundCents?: number; asCredit?: boolean }) {
   const l = await load(bookingId);
   assertTransition(l.b.status, 'REFUNDED');
   // As before the no-delivery refund existed: only a disputed booking. An awaited delivery is refunded by refundUndelivered.
   if (l.b.status !== 'DISPUTED') throw new AppError(httpStatus.CONFLICT, 'Booking is not disputed');
-  const paid = await paidOf(prisma, bookingId);
+  const paid = await paidOf(prisma, l.b);
   const total = totalPaid(paid);
   const s = settle(paid, opts.refundCents ?? total, await feeRate(), opts.asCredit ?? false);
   const split = splitNotices(s, paid.cardCents + paid.creditCents);
@@ -1376,7 +1394,7 @@ export async function refundUndelivered(bookingId: string, opts: { clientId?: st
     const graceEnd = l.b.deliveryDueAt.getTime() + (await rule('DELIVERY_REFUND_GRACE_DAYS')) * 24 * HOUR;
     if (now.getTime() < graceEnd) throw codedError(httpStatus.CONFLICT, 'The automatic refund is not due yet', 'NOT_OVERDUE');
   }
-  const paid = await paidOf(prisma, bookingId);
+  const paid = await paidOf(prisma, l.b);
   const s = settle(paid, totalPaid(paid), await feeRate());
   if (s.toCreatorCents !== 0 || s.platformFeeCents !== 0) throw new Error(`Booking ${bookingId}: a no-delivery refund must return everything`);
   const actorId = opts.clientId ?? null;
@@ -1393,7 +1411,8 @@ export async function refundUndelivered(bookingId: string, opts: { clientId?: st
       tellAs: {
         note: SYSTEM_TEXT.noDeliveryRefund,
         announce: () => {
-          tell(l.b.clientId, 'payment.no_delivery_refund', p, 'Refund on its way',
+          if (s.toCardCents + s.toCreditCents === 0) tell(l.b.clientId, 'payment.no_delivery_refund', p, 'Booking closed', 'Nothing was delivered in time, so this booking is closed. You were not charged.');
+          else tell(l.b.clientId, 'payment.no_delivery_refund', p, 'Refund on its way',
             opts.auto ? 'Your creator did not deliver in time, so we refunded this booking in full.' : 'This booking is refunded in full because nothing was delivered in time.');
           tell(l.creator.userId, 'payment.no_delivery_refund', p, 'Booking refunded',
             'Nothing was delivered by the due date, so the client was refunded in full. There is no payout for this booking.');
@@ -1460,7 +1479,7 @@ export async function cancelUnpaidBooking(paymentIntentId: string, reason: strin
   const found = await prisma.booking.findUnique({ where: { paymentIntentId } });
   if (!found || found.status !== 'REQUESTED') return false;
   const l = await load(found.id);
-  const s = quoteCancellation('BEFORE_ACCEPT', await paidOf(prisma, found.id), { feeRate: await feeRate(), lateRefundRate: 0, creditServiceRate: 0 });
+  const s = quoteCancellation('BEFORE_ACCEPT', await paidOf(prisma, l.b), { feeRate: await feeRate(), lateRefundRate: 0, creditServiceRate: 0 });
   await finish(l, 'CANCELLED_BY_CLIENT', null, s, {
     data: { cancelledAt: now, cancelledBy: null, cancelTier: 'BEFORE_ACCEPT' },
     meta: { tier: 'BEFORE_ACCEPT', source: 'stripe', reason },

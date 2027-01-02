@@ -213,6 +213,9 @@ enum LedgerKind {
   /// Creator referral discount paid by Makora, and the part that comes back on a refund (ADR-0021).
   REFERRAL_DISCOUNT
   REFERRAL_RETURN
+  /// Promo code used on a booking, paid by Makora, and the part that comes back when the booking ends early.
+  PROMO_DISCOUNT
+  PROMO_RETURN
 }
 
 enum SubscriptionStatus {
@@ -733,6 +736,10 @@ model Booking {
   creatorCents          Int
   /// Referral discount on this booking, paid by Makora (ADR-0021).
   referralDiscountCents Int            @default(0)
+  /// Promo code discount on this booking, paid by Makora. 0 on older rows: there it was booked as credit.
+  promoDiscountCents    Int            @default(0)
+  /// Set when the creator or Makora ended the booking, so the client may use the code again.
+  promoFreedAt          DateTime?
   currency              String         @default("usd")
   sessionCode           String
   codeAttempts          Int            @default(0)

@@ -7,12 +7,13 @@ import { logger } from '../../lib/logger';
 import type { Page } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
+import { splitOldPromos } from './payment.promo';
 import { isTipKey } from './payment.tips';
 
 // PAY-08: receipts are read from the ledger, never from booking fields, so they always match
 // the money that really moved. One receipt per booking, seen from the client or the creator side.
 
-export const CLIENT_KINDS: LedgerKind[] = ['HOLD', 'CHARGE', 'CREDIT_SPEND', 'REFERRAL_DISCOUNT', 'TIP', 'REFUND', 'CREDIT_ISSUE'];
+export const CLIENT_KINDS: LedgerKind[] = ['HOLD', 'CHARGE', 'CREDIT_SPEND', 'REFERRAL_DISCOUNT', 'PROMO_DISCOUNT', 'TIP', 'REFUND', 'CREDIT_ISSUE'];
 export const CREATOR_KINDS: LedgerKind[] = ['TRANSFER', 'PLATFORM_FEE'];
 
 export type TRole = 'client' | 'creator';
@@ -47,6 +48,8 @@ export type TClientTotals = {
   creditCents: number;
   /** Paid by Makora, not part of totalCents. */
   referralDiscountCents: number;
+  /** Promo code, paid by Makora, not part of totalCents. */
+  promoDiscountCents: number;
   heldCents: number;
   /** The card hold of a request that closed without a charge. */
   releasedHoldCents: number;
@@ -97,7 +100,7 @@ function paidAtOf(mine: TLedgerRow[], role: TRole): Date | null {
     const r = first('TRANSFER');
     return r ? (r.scheduledFor ?? r.createdAt) : null;
   }
-  return (first('CHARGE') ?? first('CREDIT_SPEND') ?? first('REFERRAL_DISCOUNT') ?? first('HOLD'))?.createdAt ?? null;
+  return (first('CHARGE') ?? first('CREDIT_SPEND') ?? first('REFERRAL_DISCOUNT') ?? first('PROMO_DISCOUNT') ?? first('HOLD'))?.createdAt ?? null;
 }
 
 /** Pure: build one receipt from a booking and its ledger lines. */
@@ -113,16 +116,19 @@ export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRo
     const cardCents = of('CHARGE');
     const creditCents = of('CREDIT_SPEND');
     const referralDiscountCents = of('REFERRAL_DISCOUNT');
+    const promoDiscountCents = of('PROMO_DISCOUNT');
     const tipCents = of('TIP');
     const refundedCents = of('REFUND');
     const creditBackCents = of('CREDIT_ISSUE');
     // A card hold is shown until the card is captured (accept) or the hold is voided. Nothing is held without a card part.
-    const noCard = creditCents + referralDiscountCents >= b.priceCents;
+    const noCard = creditCents + referralDiscountCents + promoDiscountCents >= b.priceCents;
     const uncharged = noCard || cardCents > 0 ? 0 : sum(mine, (r) => r.kind === 'HOLD' && !isEscrowLine(r));
     const closed = CLOSED_UNPAID.includes(b.status);
     const heldCents = closed ? 0 : uncharged;
     const releasedHoldCents = closed ? uncharged : 0;
-    totals = { cardCents, creditCents, referralDiscountCents, heldCents, releasedHoldCents, tipCents, refundedCents, creditBackCents, totalCents: cardCents + creditCents + tipCents - refundedCents - creditBackCents };
+    // Older bookings could give a promo discount back as credit, which was more than was paid.
+    const totalCents = Math.max(0, cardCents + creditCents + tipCents - refundedCents - creditBackCents);
+    totals = { cardCents, creditCents, referralDiscountCents, promoDiscountCents, heldCents, releasedHoldCents, tipCents, refundedCents, creditBackCents, totalCents };
   } else {
     const transfers = mine.filter((r) => r.kind === 'TRANSFER');
     const fees = mine.filter((r) => r.kind === 'PLATFORM_FEE');
@@ -172,6 +178,7 @@ type TBookingWithLedger = {
   createdAt: Date;
   currency: string;
   priceCents: number;
+  promoDiscountCents: number;
   ledger: TLedgerRow[];
   offerTitle: string;
   client: { displayName: string | null; handle: string } | null;
@@ -182,6 +189,12 @@ function toReceipt(b: TBookingWithLedger, userId: string): TReceipt {
   const role: TRole = b.clientId === userId ? 'client' : 'creator';
   const counterpart = role === 'client' ? (b.creator?.displayName ?? null) : (b.client?.displayName ?? b.client?.handle ?? null);
   return buildReceipt({ ...b, title: b.offerTitle ?? null, counterpart }, b.ledger, role, b.creator?.userId);
+}
+
+/** Receipts for these bookings, with a promo discount on older ones shown as a discount. */
+async function toReceipts(rows: TBookingWithLedger[], userId: string): Promise<TReceipt[]> {
+  const ledgers = await splitOldPromos(prisma, rows);
+  return rows.map((b, i) => toReceipt({ ...b, ledger: ledgers[i] }, userId));
 }
 
 async function partyWhere(userId: string) {
@@ -198,14 +211,14 @@ export async function listReceipts(userId: string, page: Page) {
     prisma.booking.findMany({ where, include: bookingInclude, orderBy: { createdAt: 'desc' }, skip: page.skip, take: page.limit }),
     prisma.booking.count({ where }),
   ]);
-  return { data: (rows as unknown as TBookingWithLedger[]).map((b) => toReceipt(b, userId)), total };
+  return { data: await toReceipts(rows as unknown as TBookingWithLedger[], userId), total };
 }
 
 /** GET /payments/receipts/:id (id = booking id). Only the client or the creator of the booking. */
 export async function getReceipt(userId: string, bookingId: string) {
   const b = (await prisma.booking.findUnique({ where: { id: bookingId }, include: bookingInclude })) as unknown as TBookingWithLedger | null;
   if (!b || (b.clientId !== userId && b.creator?.userId !== userId)) throw new AppError(httpStatus.NOT_FOUND, 'Receipt not found');
-  return toReceipt(b, userId);
+  return (await toReceipts([b], userId))[0];
 }
 
 // ---------- email ----------
@@ -222,6 +235,7 @@ export function receiptText(r: TReceipt): string {
       t.cardCents ? `Card: ${usd(t.cardCents)}` : '',
       t.creditCents ? `Makora credit: ${usd(t.creditCents)}` : '',
       t.referralDiscountCents ? `Creator code discount, paid by Makora: ${usd(t.referralDiscountCents)}` : '',
+      t.promoDiscountCents ? `Promo code discount, paid by Makora: ${usd(t.promoDiscountCents)}` : '',
       t.releasedHoldCents ? `Card hold released, not charged: ${usd(t.releasedHoldCents)}` : '',
       t.tipCents ? `Tip: ${usd(t.tipCents)}` : '',
       t.refundedCents ? `Refunded to card: -${usd(t.refundedCents)}` : '',

@@ -16,7 +16,7 @@ export function splitPrice(priceCents: number, feeRate: number) {
 
 export type TCancelTier = 'BEFORE_ACCEPT' | 'EARLY' | 'LATE' | 'CREATOR_CANCEL' | 'NO_SHOW';
 
-/** Where each cent of a booking goes when it ends. All parts together = paid, the referral discount included. */
+/** Where each cent of a booking goes when it ends. All parts together = paid, the discounts included. */
 export type TSettlement = {
   toCardCents: number; // refund to the original payment method
   toCreditCents: number; // Makora credit to the client
@@ -24,14 +24,16 @@ export type TSettlement = {
   toCreatorCents: number;
   /** Referral discount that goes back to Makora, never to the client (ADR-0021). Left out when there is none. */
   referralReturnCents?: number;
+  /** The same for a promo code discount. */
+  promoReturnCents?: number;
 };
 
-/** What covers the price. `discountCents` is the referral discount: Makora paid it, not the client. */
-export type TPaid = { cardCents: number; creditCents: number; discountCents?: number };
+/** What covers the price. `discountCents` is the referral discount and `promoCents` the promo code: Makora paid them, not the client. */
+export type TPaid = { cardCents: number; creditCents: number; discountCents?: number; promoCents?: number };
 
-export const totalPaid = (p: TPaid) => p.cardCents + p.creditCents + (p.discountCents ?? 0);
+export const totalPaid = (p: TPaid) => p.cardCents + p.creditCents + (p.discountCents ?? 0) + (p.promoCents ?? 0);
 
-/** What the client paid themselves: the price less the referral discount. */
+/** What the client paid themselves: the price less the discounts. */
 const paidByClient = (p: TPaid) => p.cardCents + p.creditCents;
 
 /**
@@ -51,8 +53,13 @@ function payBack(
   paid: TPaid, backCents: number, clientCents: number, kept: { platformFeeCents: number; toCreatorCents: number }, allAsCredit = false,
 ): TSettlement {
   const toCardCents = allAsCredit ? 0 : Math.min(clientCents, paid.cardCents);
-  const referralReturnCents = backCents - clientCents;
-  return { toCardCents, toCreditCents: clientCents - toCardCents, ...kept, ...(referralReturnCents > 0 ? { referralReturnCents } : {}) };
+  // The two discounts are never on one booking; if they were, the referral part would go back first.
+  const referralReturnCents = Math.min(backCents - clientCents, paid.discountCents ?? 0);
+  const promoReturnCents = backCents - clientCents - referralReturnCents;
+  return {
+    toCardCents, toCreditCents: clientCents - toCardCents, ...kept,
+    ...(referralReturnCents > 0 ? { referralReturnCents } : {}), ...(promoReturnCents > 0 ? { promoReturnCents } : {}),
+  };
 }
 
 /** The part of the price that stays, split with the normal fee. */

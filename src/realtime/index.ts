@@ -4,6 +4,7 @@ import config from '../config';
 import { resolveUser } from '../middlewares/auth';
 import { canJoinConversation, conversationRoom, getThread, markThreadRead } from '../modules/Message/message.service';
 import { setIO, threadRoom, userRoom } from './io';
+import { listenForTyping } from './typing';
 
 /** Attach Socket.IO. Client sends the access token in auth.token on connect. */
 export function initRealtime(httpServer: HttpServer) {
@@ -45,6 +46,7 @@ export function initRealtime(httpServer: HttpServer) {
         ack?.(false);
       }
     });
+    listenForTyping(socket, userId);
     socket.on('thread:leave', (bookingId: string) => socket.leave(threadRoom(bookingId)));
     socket.on('thread:read', async (bookingId: string) => {
       try { await markThreadRead(bookingId, userId); } catch { /* ignore */ }

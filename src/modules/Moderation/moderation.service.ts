@@ -39,7 +39,9 @@ export async function moderateUpload(ownerId: string, url: string, kind: MediaKi
     });
     const provider = getModerationProvider();
     if (!provider || item.status !== 'PENDING' || !isScannableImage(storageKey)) return item;
-    const labels = await provider.scanImage({ key: storageKey, url: (await fullFileUrl(url)) ?? url });
+    // Attachments and full delivery files do not open at their plain address.
+    const readable = isAttachmentKey(storageKey) ? await attachmentUrl(storageKey) : await fullFileUrl(url);
+    const labels = await provider.scanImage({ key: storageKey, url: readable ?? url });
     return await prisma.moderationItem.update({
       where: { id: item.id },
       data: { status: labels.length > 0 ? 'FLAGGED' : 'OK', labels: labels as object[] },

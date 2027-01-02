@@ -15,7 +15,7 @@ const db = vi.hoisted(() => ({
   supportTicket: { findUnique: vi.fn(), update: vi.fn() },
   supportMessage: { create: vi.fn() },
   report: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn(), count: vi.fn() },
-  moderationItem: { findUnique: vi.fn(), update: vi.fn() },
+  moderationItem: { findUnique: vi.fn(), update: vi.fn(), upsert: vi.fn() },
   auditLog: { create: vi.fn() },
   pendingUpload: { create: vi.fn() },
   $transaction: vi.fn(),
@@ -46,6 +46,7 @@ import { runAttachmentScans } from '../src/modules/Attachment/attachment.scan';
 import { attachmentsField } from '../src/modules/Attachment/attachment.validation';
 import * as M from '../src/modules/Message/message.service';
 import { sendMessageSchema } from '../src/modules/Message/message.validation';
+import { setModerationProvider } from '../src/modules/Moderation/moderation.provider';
 import { ModerationAdminService } from '../src/modules/Moderation/moderation.service';
 import { ReportService } from '../src/modules/Report/report.service';
 import { SupportService } from '../src/modules/Support/support.service';
@@ -99,6 +100,23 @@ beforeEach(() => {
 });
 
 describe('sending files in a chat', () => {
+  it('the photo scan gets an address that opens the stored photo, not the open media route', async () => {
+    const scanImage = vi.fn().mockResolvedValue([]);
+    db.moderationItem.upsert.mockImplementation(async ({ create }: any) => ({ id: 'i1', status: 'PENDING', ...create }));
+    setModerationProvider({ name: 'fake', scanImage });
+    try {
+      await send([{ key: await jpg() }]);
+      await vi.waitFor(() => expect(scanImage).toHaveBeenCalledTimes(1));
+    } finally {
+      setModerationProvider(undefined);
+    }
+    const [{ key, url }] = scanImage.mock.calls[0];
+    expect(h.store.has(key)).toBe(true);
+    const u = new URL(url);
+    expect(u.origin + u.pathname).toBe(`https://storage.example.test/media/${key}`);
+    expect(u.searchParams.get('X-Amz-Signature')).toBeTruthy();
+  });
+
   it('stores a small JPEG without EXIF or place, deletes the upload and signs the address', async () => {
     const original = await photo(3000, 2000).withExif({ IFD0: { Make: 'SecretCam' }, IFD3: { GPSLatitude: '40/1 42/1 0/1', GPSLatitudeRef: 'N' } }).withMetadata({ orientation: 6 }).jpeg().toBuffer();
     const key = upload(original);

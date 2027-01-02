@@ -8,8 +8,9 @@ import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { roundCoord } from '../Profile/profile.constant';
 import { MIN_SEAT_PRICE_CENTS } from '../SeatPayment/seatPayment.rules';
+import { closeEvent } from '../SeatPayment/eventCancel';
 import {
-  assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, refundEvent, resumeSeatPayment, seatKey, seatMoney,
+  assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
 import { meetupCancelled, TAKEN_STATUSES } from '../SeatPayment/seatPayment.store';
 import { assertAreaOpen } from '../SignupArea/signupArea.service';
@@ -237,13 +238,14 @@ export async function cancelRsvp(userId: string, meetupId: string, now = new Dat
  * Host (or an admin, hostId = null) cancels: the meetup gets `cancelledAt` (hidden, cannot be joined) and everyone who paid
  * is refunded in full. Running it again finishes refunds that failed the first time.
  */
-export async function cancelMeetup(hostId: string | null, meetupId: string, now = new Date()) {
+export async function cancelMeetup(hostId: string | null, meetupId: string, now = new Date(), reason?: string) {
   const m = await prisma.meetup.findUnique({ where: { id: meetupId }, select: { id: true, hostId: true, title: true, startsAt: true, cancelledAt: true } });
   if (!m || (hostId && m.hostId !== hostId)) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   if (!meetupCancelled(m) && m.startsAt <= now) throw new AppError(httpStatus.BAD_REQUEST, 'This meetup has already started.');
-  if (await eventNeedsStripe('meetup', meetupId)) assertCardPayments();
-  if (!meetupCancelled(m)) await prisma.meetup.update({ where: { id: meetupId }, data: { cancelledAt: now } });
-  const res = await refundEvent('meetup', meetupId, m.title);
+  const paid = await eventNeedsStripe('meetup', meetupId);
+  if (paid) assertCardPayments();
+  const first = (await prisma.meetup.updateMany({ where: { id: meetupId, cancelledAt: null }, data: { cancelledAt: now } })).count === 1;
+  const res = await closeEvent('meetup', m, { byHost: !!hostId, first, paid, reason });
   return { cancelled: true, ...res };
 }
 

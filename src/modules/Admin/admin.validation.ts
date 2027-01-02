@@ -13,7 +13,10 @@ export const disputeSchema = z.object({
 export const reportUpdateSchema = z.object({
   body: z.object({ status: z.enum(['REVIEWING', 'ACTIONED', 'DISMISSED']), strikeReason: z.string().min(1).max(500).optional() }),
 });
-export const meetupApprovalSchema = z.object({ body: z.object({ approved: z.boolean() }) });
+// The reason goes to the host and the people with a seat.
+const eventReason = z.string().trim().max(500).optional().transform((v) => v || undefined);
+export const meetupApprovalSchema = z.object({ body: z.object({ approved: z.boolean(), reason: eventReason }) });
+export const eventCancelSchema = z.object({ body: z.object({ reason: eventReason }).default({}) });
 export const promoCreateSchema = z.object({
   body: z.object({
     code: z.string().min(3).max(32),
@@ -35,11 +38,18 @@ export const ruleSchema = z.object({ body: z.object({ value: z.unknown().refine(
 // Empty text clears it.
 const cityLine = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => (v === '' ? null : v));
 const cityText = { label: cityLine(80), region: cityLine(40) };
+const coordinate = (name: string, max: number) => {
+  const message = `${name} must be a number from -${max} to ${max}`;
+  return z.number({ invalid_type_error: message }).min(-max, message).max(max, message).optional();
+};
+const point = { lat: coordinate('Latitude', 90), lng: coordinate('Longitude', 180) };
+export const WHOLE_POINT = 'Give both latitude and longitude, or neither';
 export const cityCreateSchema = z.object({
-  body: z.object({ name: z.string().min(1), country: z.string().min(2), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional(), signupOpen: z.boolean().optional(), signupRadiusMi: z.number().int().min(5).max(500).optional(), ...cityText }),
+  body: z.object({ name: z.string().min(1), country: z.string().min(2), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional(), ...point, signupOpen: z.boolean().optional(), signupRadiusMi: z.number().int().min(5).max(500).optional(), ...cityText })
+    .refine((b) => (b.lat === undefined) === (b.lng === undefined), { message: WHOLE_POINT, path: ['lat'] }),
 });
 export const cityUpdateSchema = z.object({
-  body: z.object({ name: z.string().min(1).optional(), country: z.string().min(2).optional(), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional(), signupOpen: z.boolean().optional(), signupRadiusMi: z.number().int().min(5).max(500).optional(), ...cityText }),
+  body: z.object({ name: z.string().min(1).optional(), country: z.string().min(2).optional(), active: z.boolean().optional(), currency: z.string().optional(), units: z.enum(['mi', 'km']).optional(), ...point, signupOpen: z.boolean().optional(), signupRadiusMi: z.number().int().min(5).max(500).optional(), ...cityText }),
 });
 
 // ADR-0013: Featured and free Plus (ADMIN only, audited).

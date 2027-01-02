@@ -460,8 +460,10 @@ export async function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
   void cancelReason; void cancelNote; // for the admins: a safety concern must not reach the client
   if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents, promoDiscountCents };
   // The creator is not told that other creators were asked too, nor about a discount Makora pays.
+  const { promoCodeId: _promo, ...forCreator } = rest;
+  void _promo;
   return {
-    ...rest,
+    ...forCreator,
     placeText: b.acceptedAt ? b.placeText : null,
     /** False when the client gave no place: the address is then not hidden but missing. */
     placeSet: !!b.placeText || b.whereKind === 'VIDEO_CALL',

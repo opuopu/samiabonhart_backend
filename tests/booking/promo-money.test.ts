@@ -237,7 +237,11 @@ describe('the promo code itself', () => {
     const id = await request(KINDS[1], 72);
     await S.accept(MAKER, id);
     expect(await S.getBooking(CLIENT, id)).toMatchObject({ promoDiscountCents: PRICE, cardCents: 0 });
-    expect(await S.getBooking(MAKER, id)).not.toHaveProperty('promoDiscountCents');
+    expect(h.db.booking.rows.find((b: any) => b.id === id).promoCodeId).toBeTruthy();
+    for (const seen of [await S.getBooking(MAKER, id), (await S.listBookings(MAKER, 'creator')).data[0]]) {
+      expect(seen).not.toHaveProperty('promoDiscountCents');
+      expect(seen).not.toHaveProperty('promoCodeId');
+    }
     await S.cancelByCreator(MAKER, id);
     expect(h.notify.mock.calls.find((c) => c[1] === 'booking.cancelled')![3].body).toContain('You were not charged.');
     const text = receiptText(await getReceipt(CLIENT, id));

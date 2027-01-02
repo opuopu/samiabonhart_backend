@@ -93,6 +93,15 @@ export async function tellPlanProblem(userId: string, now: Date = new Date()): P
   return true;
 }
 
+/** How long the app says that a plan has ended. */
+const ENDED_SHOWN_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The problem the app shows. A plan that ended is old news after 30 days. */
+export function shownProblem<T extends TRow>(rows: T[], now: Date = new Date()) {
+  const p = planProblem(rows, now);
+  return p?.kind === 'ENDED' && now.getTime() - p.at.getTime() > ENDED_SHOWN_MS ? null : p;
+}
+
 /** Plans that may have something to tell. tellPlanProblem decides. */
 export const maybeProblem = (now: Date): Prisma.SubscriptionWhereInput => ({
   user: { deletedAt: null },

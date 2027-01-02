@@ -18,7 +18,7 @@ import {
   TSubStatus,
   TSubStore,
 } from './plus.constant';
-import { NEW_PERIOD, planProblem, problemMarks, problemOf, tellPlanProblem } from './plus.problem';
+import { NEW_PERIOD, problemMarks, problemOf, shownProblem, tellPlanProblem } from './plus.problem';
 import { checkRevenueCatAuth, RevenueCatClient, TRcSubscriber } from './plus.revenuecat';
 
 export type TRcEvent = {
@@ -278,7 +278,7 @@ const getStatus = async (userId: string) => {
   const rows = await prisma.subscription.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' } });
   const sub = pickPlan(rows, now);
   const free = rows.filter((r) => r.store === 'COMP' && isActivePlan(r, now));
-  const problem = planProblem(rows, now);
+  const problem = shownProblem(rows, now);
   const freeEnds = free.map((r) => r.periodEnd?.getTime() ?? null);
   return {
     isPlus: await isPlus(userId),

@@ -80,6 +80,13 @@ describe('a failed payment', () => {
 });
 
 describe('a plan that ended', () => {
+  it('is shown for 30 days, then no longer', async () => {
+    await sub({ status: 'EXPIRED', periodEnd: at(-29), endedAt: at(-29) });
+    expect(await status()).toMatchObject({ problem: 'ENDED' });
+    h.db.subscription.rows[0].endedAt = at(-31);
+    expect(await status()).toMatchObject({ problem: null, problemAt: null });
+  });
+
   it('is told once, by the store message', async () => {
     await event('INITIAL_PURCHASE');
     await event('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE' });

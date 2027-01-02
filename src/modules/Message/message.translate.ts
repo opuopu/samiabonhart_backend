@@ -43,6 +43,8 @@ export async function translateMessage(messageId: string, userId: string, input:
   else if (m.conversationId) await getConversation(m.conversationId, userId);
   else throw new AppError(httpStatus.NOT_FOUND, 'Message not found');
 
+  if (!m.body.trim()) throw new AppError(httpStatus.BAD_REQUEST, 'This message has no text to translate');
+
   const cached = await prisma.messageTranslation.findUnique({ where: { messageId_targetLang: { messageId, targetLang } } });
   if (cached) return { text: cached.text, sourceLang: cached.sourceLang, targetLang, cached: true };
 

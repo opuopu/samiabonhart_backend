@@ -6,6 +6,7 @@ import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
+import { WITH_FILES, withFiles } from '../Attachment/attachment.out';
 import { withAudit } from './admin.audit';
 import { cityCounts, cityKey, plusNow } from './admin.gaps';
 import { WHOLE_POINT } from './admin.validation';
@@ -275,9 +276,9 @@ export const AdminService = {
       include: {
         ...bookingWho,
         events: { orderBy: { at: 'asc' } },
-        messages: { orderBy: { createdAt: 'asc' }, include: { sender: who } },
+        messages: { orderBy: { createdAt: 'asc' }, include: { sender: who, ...WITH_FILES } },
         deliveries: { orderBy: { createdAt: 'asc' }, omit: { previewKey: true, previewAttempts: true, previewRetryAt: true } },
-        ledger: true, reviews: true, reports: true,
+        ledger: true, reviews: true, reports: { include: WITH_FILES },
       },
     });
     if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
@@ -294,6 +295,7 @@ export const AdminService = {
     const paidByClientCents = b.ledger.filter((e) => e.kind === 'CHARGE' || e.kind === 'CREDIT_SPEND').reduce((n, e) => n + e.amountCents, 0);
     return {
       ...b, ...(await eventsWithNames(b.events)), ...(await reviewInfo(b)), ...(await deliveryInfo(b)),
+      messages: await Promise.all((b.messages ?? []).map(withFiles)), reports: await Promise.all((b.reports ?? []).map(withFiles)),
       noDeliveryRefund: await noDeliveryRefundOf(b), partialRefundCents: await partialRefundCentsOf(b), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents,
     };
   },
@@ -335,13 +337,14 @@ export const AdminService = {
   },
 
   // ----- reports and strikes -----
-  listReports(p: Page, q: Q) {
+  async listReports(p: Page, q: Q) {
     const where = { ...(str(q.status) ? { status: str(q.status) as never } : {}), ...(str(q.reason) ? { reason: str(q.reason) } : {}), ...range(q, 'createdAt') };
     // sort=urgency: AI label first (HIGH, MEDIUM, LOW, then unlabelled), oldest first inside each.
     const orderBy = str(q.sort) === 'urgency'
       ? [{ aiUrgency: { sort: 'asc' as const, nulls: 'last' as const } }, { createdAt: 'asc' as const }]
       : [{ createdAt: 'asc' as const }];
-    return paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy, include: { reporter: who, target: who, review: { select: { id: true, rating: true, text: true, reply: true, authorId: true, subjectId: true } } } }), prisma.report.count({ where }));
+    const { rows, total } = await paged(p, prisma.report.findMany({ where, skip: p.skip, take: p.limit, orderBy, include: { ...WITH_FILES, reporter: who, target: who, review: { select: { id: true, rating: true, text: true, reply: true, authorId: true, subjectId: true } } } }), prisma.report.count({ where }));
+    return { rows: await Promise.all(rows.map(withFiles)), total };
   },
 
   async updateReport(adminId: string, id: string, status: 'REVIEWING' | 'ACTIONED' | 'DISMISSED', strikeReason?: string) {

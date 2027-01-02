@@ -4,6 +4,8 @@ import { logger } from '../../lib/logger';
 import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { withAudit } from '../Admin/admin.audit';
+import { attachmentUrl, isAttachmentKey } from '../Attachment/attachment.out';
+import { tellChat } from '../Attachment/attachment.scan';
 import { publicUrlFor } from '../Upload/upload.service';
 import { screenPhotoLater } from './moderation.ai';
 import { getModerationProvider, isScannableImage } from './moderation.provider';
@@ -13,7 +15,7 @@ import { getModerationProvider, isScannableImage } from './moderation.provider';
 // and visible until an admin looks at them. AI screening (ADR-0018) only adds a flag for review
 // (source AI, aiStatus OPEN); it never changes status or hides anything.
 
-export type MediaKind = 'avatar' | 'portfolio' | 'delivery' | 'inspiration';
+export type MediaKind = 'avatar' | 'portfolio' | 'delivery' | 'inspiration' | 'chat';
 const HIDDEN = ['FLAGGED', 'REMOVED'] as const;
 
 /** Storage key for one of our public media URLs, or null for anything else. */
@@ -47,7 +49,7 @@ export async function moderateUpload(ownerId: string, url: string, kind: MediaKi
   }
 }
 
-/** Queue several uploads without blocking the request. Avatars and portfolio photos also get AI screening. */
+/** Queue several uploads without blocking the request. Avatars, portfolio and chat photos also get AI screening. */
 export function moderateUploads(ownerId: string, urls: (string | null | undefined)[], kind: MediaKind) {
   for (const url of urls) {
     if (!url) continue;
@@ -85,7 +87,9 @@ export async function visibleUrl(url: string | null | undefined): Promise<string
 
 const owner = { select: { id: true, displayName: true, handle: true } };
 const message = { select: { id: true, body: true, bookingId: true, conversationId: true, createdAt: true } };
-const withUrl = <T extends { storageKey: string | null }>(i: T) => ({ ...i, url: i.storageKey ? publicUrlFor(i.storageKey) : null });
+/** Chat photos have no open address, so the admin gets a signed one. */
+const urlFor = async (key: string) => (isAttachmentKey(key) ? attachmentUrl(key) : publicUrlFor(key));
+const withUrl = async <T extends { storageKey: string | null }>(i: T) => ({ ...i, url: i.storageKey ? await urlFor(i.storageKey) : null });
 const SOURCES = ['UPLOAD', 'AI'];
 const AI_STATUSES = ['OPEN', 'DISMISSED', 'ACTIONED'];
 
@@ -113,7 +117,7 @@ export const ModerationAdminService = {
       prisma.moderationItem.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'asc' }, include: { owner, message } }),
       prisma.moderationItem.count({ where }),
     ]);
-    return { rows: rows.map(withUrl), total };
+    return { rows: await Promise.all(rows.map(withUrl)), total };
   },
 
   async approve(adminId: string, id: string) {
@@ -134,7 +138,7 @@ export const ModerationAdminService = {
 
   /**
    * Hide for good: status REMOVED, and the media is taken off the profile, portfolio and board.
-   * Deliveries stay for disputes. For a chat message item the message is hidden from the thread.
+   * Deliveries stay for disputes. A chat photo stays in the chat as REMOVED, without an address. For a chat message item the message is hidden from the thread.
    */
   async remove(adminId: string, id: string, reason?: string) {
     const item = await load(id);
@@ -144,12 +148,20 @@ export const ModerationAdminService = {
         await tx.message.update({ where: { id: item.messageId }, data: { blocked: true } });
       }
       if (!item.storageKey) return updated;
+      if (isAttachmentKey(item.storageKey)) {
+        await tx.attachment.updateMany({ where: { storageKey: item.storageKey }, data: { status: 'REMOVED' } });
+        return updated;
+      }
       const url = publicUrlFor(item.storageKey);
       await tx.portfolioItem.deleteMany({ where: { mediaUrl: url } });
       await tx.inspirationItem.deleteMany({ where: { mediaUrl: url } });
       await tx.user.updateMany({ where: { id: item.ownerId, avatarUrl: url }, data: { avatarUrl: null } });
       return updated;
     });
+    if (item.storageKey && isAttachmentKey(item.storageKey)) {
+      const file = await prisma.attachment.findUnique({ where: { storageKey: item.storageKey }, select: { messageId: true } });
+      await tellChat(file?.messageId ?? null);
+    }
     return withUrl(out);
   },
 

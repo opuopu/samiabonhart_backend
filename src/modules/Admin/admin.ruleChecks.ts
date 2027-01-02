@@ -110,6 +110,7 @@ const SWITCHES: Record<string, string> = {
   SIGNUP_AREA_LIMIT: 'The sign-up limit',
   CREATOR_AUTO_APPROVE: 'Auto-approve',
   REMOTE_SESSIONS_ENABLED: 'Remote sessions',
+  CHAT_ATTACHMENTS_ENABLED: 'Photos and files in chats',
   AI_ENABLED: 'AI features',
   AI_SCREEN_PHOTOS: 'AI photo check',
   AI_SCREEN_MESSAGES: 'AI message check',

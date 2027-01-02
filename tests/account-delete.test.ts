@@ -13,6 +13,7 @@ const db = vi.hoisted(() => {
     authCode: { deleteMany: fn(), findFirst: fn(), create: fn(), update: fn(), updateMany: fn() },
     favorite: { deleteMany: fn() },
     inspirationItem: { deleteMany: fn() },
+    attachment: { updateMany: fn() },
     notification: { deleteMany: fn() },
     profileView: { deleteMany: fn() },
     emptyStateSeen: { deleteMany: fn() },
@@ -195,4 +196,10 @@ describe('DELETE /users/me (AUTH-11)', () => {
     db.user.findUnique.mockResolvedValue({ id: 'u1', deletedAt: NOW });
     expect(await codeOf(deleteMyAccount('u1', { password: 'x' }))).toBe('404:undefined');
   });
+});
+
+it('files sent in chats, tickets and reports lose their address and name', async () => {
+  await deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW });
+  expect(db.attachment.updateMany).toHaveBeenCalledWith({ where: { ownerId: 'u1' }, data: { status: 'REMOVED', name: 'Deleted file' } });
+  expect(storage.deleteUserObjects).toHaveBeenCalledWith('u1');
 });

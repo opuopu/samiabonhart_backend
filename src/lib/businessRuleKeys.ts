@@ -118,8 +118,11 @@ BUSINESS_RULE_DEFAULTS.PLUS_PRICES = {
 BUSINESS_RULE_DEFAULTS.AI_BIO_DAILY = { value: 5, note: 'AI bio suggestions a creator can ask for per day' };
 BUSINESS_RULE_DEFAULTS.AI_SEARCH_DAILY = { value: 30, note: 'AI smart searches a user can run per day; after that search falls back to plain text' };
 BUSINESS_RULE_DEFAULTS.AI_TRANSLATE_DAILY = { value: 50, note: 'AI message translations a user can ask for per day (cached ones are free)' };
-BUSINESS_RULE_DEFAULTS.AI_SCREEN_PHOTOS = { value: true, note: 'AI checks new avatar and portfolio photos and flags them for admin review (never hides)' };
+BUSINESS_RULE_DEFAULTS.AI_SCREEN_PHOTOS = { value: true, note: 'AI checks new avatar, portfolio and chat photos and flags them for admin review (never hides)' };
 BUSINESS_RULE_DEFAULTS.AI_SCREEN_MESSAGES = { value: true, note: 'AI checks new chat messages and flags them for admin review (never hides)' };
+
+// Added by chat attachments.
+BUSINESS_RULE_DEFAULTS.CHAT_ATTACHMENTS_ENABLED = { value: true, note: 'Photos and PDF files can be sent in a chat once a booking is accepted' };
 
 // Added by creator offers and remote sessions (ADR-0020). MIN_OFFER_PRICE_CENTS is above.
 BUSINESS_RULE_DEFAULTS.MAX_OFFER_PRICE_CENTS = { value: 50000, note: 'Highest price (cents) of a custom or chat offer' };

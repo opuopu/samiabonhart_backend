@@ -120,6 +120,8 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
     await tx.authCode.deleteMany({ where: { email: user.email } });
     await tx.favorite.deleteMany({ where: { userId } });
     await tx.inspirationItem.deleteMany({ where: { userId } });
+    // The files themselves go with the rest of the folder below.
+    await tx.attachment.updateMany({ where: { ownerId: userId }, data: { status: 'REMOVED', name: 'Deleted file' } });
     await tx.notification.deleteMany({ where: { userId } });
     await tx.profileView.deleteMany({ where: { OR: [{ viewerId: userId }, { viewedId: userId }] } });
     await tx.emptyStateSeen.deleteMany({ where: { userId } });

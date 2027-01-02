@@ -13,7 +13,7 @@ export const SupportController = {
   getMine: catchAsync(async (req, res) => respond(res, await SupportService.getMine(req.user.id, req.params.id), 'Support ticket')),
   create: catchAsync(async (req, res) => respond(res, await SupportService.create(req.user.id, req.body), 'Ticket created', httpStatus.CREATED)),
   addMessage: catchAsync(async (req, res) =>
-    respond(res, await SupportService.addMessage(req.user.id, req.params.id, req.body.text), 'Message sent', httpStatus.CREATED),
+    respond(res, await SupportService.addMessage(req.user.id, req.params.id, req.body.text, req.body.attachments), 'Message sent', httpStatus.CREATED),
   ),
 
   adminList: catchAsync(async (req, res) => {

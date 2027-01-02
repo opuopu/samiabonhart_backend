@@ -8,10 +8,11 @@ import {
   ALLOWED_TYPES,
   AVATAR_MAX_BYTES,
   MAX_SIZE_BYTES,
+  MEDIA_PURPOSE,
   MEDIA_READ_SECONDS,
   PRESIGN_EXPIRES_SECONDS,
+  PRIVATE_PURPOSE,
   TUploadPurpose,
-  UPLOAD_PURPOSE,
 } from './upload.constant';
 
 let client: S3Client | null = null;
@@ -44,7 +45,7 @@ export const publicUrlFor = (key: string) => `${publicBase()}/${key}`;
 
 const FILE_NAME = new RegExp(`^[0-9a-f-]{36}\\.(${Object.values(ALLOWED_TYPES).map((t) => t.ext).join('|')})$`);
 
-const MEDIA_KEY = new RegExp(`^users/[0-9a-f-]{36}/(${UPLOAD_PURPOSE.join('|')})/[0-9a-f-]{36}\\.(${Object.values(ALLOWED_TYPES).map((t) => t.ext).join('|')})$`);
+const MEDIA_KEY = new RegExp(`^users/[0-9a-f-]{36}/(${MEDIA_PURPOSE.join('|')})/[0-9a-f-]{36}\\.(${Object.values(ALLOWED_TYPES).map((t) => t.ext).join('|')})$`);
 
 /** Signed read address for one uploaded file, or null when the path is not a file name we make. */
 export async function signedReadUrl(key: string): Promise<string | null> {
@@ -75,10 +76,17 @@ const createPresignedUpload = async (
   if (input.purpose === 'cover' && type.kind !== 'image') {
     throw new AppError(httpStatus.BAD_REQUEST, 'Cover must be an image');
   }
-  if (type.kind === 'pdf' && input.purpose !== 'portfolio') {
+  const isPrivate = (PRIVATE_PURPOSE as readonly string[]).includes(input.purpose);
+  if (isPrivate && type.kind === 'video') {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      input.purpose === 'chat' ? 'Videos cannot be sent in a chat. Send finished work with Deliver files.' : 'Only photos and PDF files can be added here.',
+    );
+  }
+  if (type.kind === 'pdf' && input.purpose !== 'portfolio' && !isPrivate) {
     throw new AppError(httpStatus.BAD_REQUEST, 'PDF files can only be added to a portfolio');
   }
-  const max = input.purpose === 'avatar' ? AVATAR_MAX_BYTES : MAX_SIZE_BYTES[type.kind];
+  const max = input.purpose === 'avatar' ? AVATAR_MAX_BYTES : MAX_SIZE_BYTES[isPrivate ? 'attachment' : type.kind];
   if (!Number.isInteger(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > max) {
     throw new AppError(httpStatus.BAD_REQUEST, `File is too large (max ${Math.floor(max / 1024 / 1024)} MB)`);
   }
@@ -95,7 +103,7 @@ const createPresignedUpload = async (
   return {
     uploadUrl,
     key,
-    publicUrl: publicUrlFor(key),
+    publicUrl: isPrivate ? null : publicUrlFor(key), // private files are sent by key and have no open address
     kind: type.kind,
     headers: { 'Content-Type': input.contentType },
     expiresIn: PRESIGN_EXPIRES_SECONDS,

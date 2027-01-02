@@ -36,7 +36,7 @@ export async function systemNote(bookingId: string, ...bodies: string[]) {
     try {
       // Same row as Message.postSystemMessage; kept here so bookings do not load the chat module.
       const message = await prisma.message.create({ data: { bookingId, body, system: true } });
-      emitToRoom(threadRoom(bookingId), 'message:new', message);
+      emitToRoom(threadRoom(bookingId), 'message:new', { ...message, attachments: [] });
     } catch (err) {
       logger.warn({ err, bookingId }, 'system message failed');
     }

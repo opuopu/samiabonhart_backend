@@ -17,7 +17,7 @@ const sendResult = (res: Response, result: Awaited<ReturnType<typeof MessageServ
 };
 
 const send = catchAsync(async (req, res) => {
-  const result = await MessageService.sendMessage(req.params.bookingId, req.user.id, req.body.body);
+  const result = await MessageService.sendMessage(req.params.bookingId, req.user.id, req.body.body, req.body.attachments);
   if (!result.sent) {
     return sendResponse(res, {
       statusCode: httpStatus.UNPROCESSABLE_ENTITY,
@@ -59,7 +59,7 @@ const listConversationMessages = catchAsync(async (req, res) => {
   sendResponse(res, { statusCode: httpStatus.OK, success: true, data });
 });
 const sendConversationMessage = catchAsync(async (req, res) => {
-  sendResult(res, await MessageService.sendConversationMessage(req.params.id, req.user.id, req.body.body));
+  sendResult(res, await MessageService.sendConversationMessage(req.params.id, req.user.id, req.body.body, req.body.attachments));
 });
 const readConversation = catchAsync(async (req, res) => {
   const data = await MessageService.markConversationRead(req.params.id, req.user.id);

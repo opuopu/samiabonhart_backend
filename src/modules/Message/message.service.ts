@@ -1,13 +1,19 @@
 import httpStatus from 'http-status';
-import AppError from '../../errors/AppError';
+import type { Attachment, BookingStatus, Message } from '../../../generated/prisma/client';
+import AppError, { codedError } from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
+import { ruleBool } from '../../lib/ruleNumber';
 import { UpgradeRequiredError } from '../../lib/upgrade';
 import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 import { prisma } from '../../lib/prisma';
 import { isLive, TLiveFields } from '../CreatorProfile/creatorLive';
 import { notify } from '../../lib/notify';
 import { emitToRoom, threadRoom, userRoom } from '../../realtime/io';
+import { checkFileName } from '../Attachment/attachment.name';
+import { filesLine, WITH_FILES, withFiles } from '../Attachment/attachment.out';
+import { saveWithFiles } from '../Attachment/attachment.service';
+import type { TSentFile } from '../Attachment/attachment.validation';
 import { screenMessageLater } from '../Moderation/moderation.ai';
 import { recordViolation } from '../Strike/violation.service';
 import {
@@ -63,13 +69,53 @@ export async function isBlockedEitherWay(a: string, b: string) {
   return row !== null;
 }
 
-export async function sendMessage(bookingId: string, senderId: string, text: string) {
+type TScope = { bookingId: string } | { conversationId: string };
+const roomOf = (scope: TScope) => ('bookingId' in scope ? threadRoom(scope.bookingId) : conversationRoom(scope.conversationId));
+
+const attachmentsOn = () => ruleBool('CHAT_ATTACHMENTS_ENABLED');
+
+/** Photos and files go only through a chat with an accepted booking. */
+async function assertCanAttach(files: TSentFile[], isOpen: () => boolean | Promise<boolean>) {
+  if (!files.length) return;
+  if (!(await attachmentsOn())) throw codedError(httpStatus.FORBIDDEN, 'Photos and files cannot be sent right now.', 'CHAT_ATTACH_OFF');
+  if (!(await isOpen())) throw codedError(httpStatus.FORBIDDEN, 'You can send photos and files once a booking is accepted.', 'CHAT_ATTACH_LATER');
+}
+
+/** The contact blocker (R8) over the text and the file names. */
+function checkAll(text: string, files: TSentFile[]) {
+  const names = files.map((f) => checkFileName(f.name ?? ''));
+  const reasons = [...new Set([...checkContact(text).reasons, ...names.flatMap((n) => n.reasons)])];
+  return { blocked: reasons.length > 0, reasons, files: files.map((f, i) => ({ key: f.key, name: names[i].name })) };
+}
+
+/** Saves a checked message, shows it in the open chat and tells the other person. */
+async function postMessage(scope: TScope, senderId: string, otherId: string, text: string, files: TSentFile[], title = 'New message') {
+  const message = await saveWithFiles(senderId, 'chat', files, async (rows) => {
+    const data = { ...scope, senderId, body: text };
+    const saved: Message & { attachments?: Attachment[] } = rows.length
+      ? await prisma.message.create({ data: { ...data, attachments: { create: rows } }, include: WITH_FILES })
+      : await prisma.message.create({ data });
+    return saved;
+  });
+  const out = await withFiles(message);
+  emitToRoom(roomOf(scope), 'message:new', out);
+  screenMessageLater(message.id);
+  const line = text || filesLine(out.attachments);
+  void notify(otherId, 'chat.message', { ...scope, messageId: message.id }, {
+    title,
+    body: line.length > 80 ? `${line.slice(0, 77)}...` : line,
+  }).catch(() => undefined);
+  return out;
+}
+
+export async function sendMessage(bookingId: string, senderId: string, text: string, attachments: TSentFile[] = []) {
   const { booking, otherId } = await getThread(bookingId, senderId);
 
   if (await isBlockedEitherWay(senderId, otherId)) {
     throw new AppError(httpStatus.FORBIDDEN, 'You cannot message this user');
   }
 
+  await assertCanAttach(attachments, () => !PRE_TRIP_STATUSES.includes(booking.status));
   if (PRE_TRIP_STATUSES.includes(booking.status)) {
     if (!(await isPlus(senderId))) {
       throw new AppError(httpStatus.FORBIDDEN, 'Chat opens when the booking is accepted');
@@ -78,7 +124,7 @@ export async function sendMessage(bookingId: string, senderId: string, text: str
     throw new AppError(httpStatus.FORBIDDEN, 'This chat is closed');
   }
 
-  const check = checkContact(text);
+  const check = checkAll(text, attachments);
   if (check.blocked) {
     // Not stored, not delivered. Count the attempt (R8).
     await recordViolation(senderId, 'CHAT', check.reasons);
@@ -86,21 +132,12 @@ export async function sendMessage(bookingId: string, senderId: string, text: str
     return { sent: false as const, reasons: check.reasons, notice: CONTACT_BLOCKED_MESSAGE };
   }
 
-  const message = await prisma.message.create({
-    data: { bookingId, senderId, body: text },
-  });
-  emitToRoom(threadRoom(bookingId), 'message:new', message);
-  screenMessageLater(message.id);
-  void notify(otherId, 'chat.message', { bookingId, messageId: message.id }, {
-    title: 'New message',
-    body: text.length > 80 ? `${text.slice(0, 77)}...` : text,
-  }).catch(() => undefined);
-  return { sent: true as const, message };
+  return { sent: true as const, message: await postMessage({ bookingId }, senderId, otherId, text, check.files) };
 }
 
 /** System message (on the way, check-in, cancellation). Bypasses the blocker. */
 export async function postSystemMessage(bookingId: string, body: string) {
-  const message = await prisma.message.create({ data: { bookingId, body, system: true } });
+  const message = await withFiles(await prisma.message.create({ data: { bookingId, body, system: true } }));
   emitToRoom(threadRoom(bookingId), 'message:new', message);
   return message;
 }
@@ -108,17 +145,19 @@ export async function postSystemMessage(bookingId: string, body: string) {
 export async function listMessages(
   bookingId: string, userId: string, opts: { cursor?: string; limit: number },
 ) {
-  const { booking, counterpart } = await getThread(bookingId, userId);
+  const { booking, otherId, counterpart } = await getThread(bookingId, userId);
   const page = await pageMessages({ bookingId }, userId, opts);
-  return { ...page, counterpart, offerTitle: booking.offerTitle, status: booking.status };
+  const canAttach = CHAT_OPEN_STATUSES.includes(booking.status) && (await attachmentsOn()) && !(await isBlockedEitherWay(userId, otherId));
+  return { ...page, counterpart, offerTitle: booking.offerTitle, status: booking.status, canAttach };
 }
 
 /** Shared by booking threads and conversations. */
 async function pageMessages(
-  scope: { bookingId: string } | { conversationId: string }, userId: string, opts: { cursor?: string; limit: number },
+  scope: TScope, userId: string, opts: { cursor?: string; limit: number },
 ) {
   const rows = await prisma.message.findMany({
     where: { ...scope, blocked: false },
+    include: WITH_FILES,
     orderBy: { createdAt: 'desc' },
     take: opts.limit + 1,
     ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
@@ -132,7 +171,7 @@ async function pageMessages(
     select: { readAt: true },
   });
   return {
-    items,
+    items: await Promise.all(items.map(withFiles)),
     nextCursor: hasMore ? items[items.length - 1].id : null,
     otherReadAt: lastReadMine?.readAt ?? null,
     quickReplies: QUICK_REPLIES,
@@ -154,6 +193,13 @@ export async function markThreadRead(bookingId: string, userId: string) {
 /** The newest offer in a chat. A chat can hold an offer and no message at all. */
 const LAST_OFFER = { orderBy: { createdAt: 'desc' }, take: 1, select: { title: true, status: true, createdAt: true } } as const;
 
+/** The newest message for an inbox line. A message with only files gets a line of its own, like "3 photos". */
+async function lastLine(m?: Message & { attachments?: Attachment[] }) {
+  if (!m) return null;
+  const out = await withFiles(m);
+  return { ...out, body: m.body || filesLine(out.attachments) };
+}
+
 /** Inbox (CHAT-05): booking threads and Plus conversations, newest first, with last message, last offer and unread count. */
 export async function listInbox(userId: string) {
   const bookings = await prisma.booking.findMany({
@@ -167,7 +213,7 @@ export async function listInbox(userId: string) {
       offerTitle: true,
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
-      messages: { orderBy: { createdAt: 'desc' }, take: 1 },
+      messages: { orderBy: { createdAt: 'desc' }, take: 1, include: WITH_FILES },
       chatOffers: LAST_OFFER,
     },
     orderBy: { updatedAt: 'desc' },
@@ -181,7 +227,7 @@ export async function listInbox(userId: string) {
       const other = userId === b.clientId ? b.creator.user : b.client;
       return {
         kind: 'booking' as const, bookingId: b.id, status: b.status, offerTitle: b.offerTitle,
-        counterpart: toCounterpart(other), lastMessage: b.messages[0] ?? null, lastOffer: b.chatOffers[0] ?? null, unread,
+        counterpart: toCounterpart(other), lastMessage: await lastLine(b.messages[0]), lastOffer: b.chatOffers[0] ?? null, unread,
       };
     }),
   );
@@ -231,6 +277,18 @@ async function linkedBookingId(clientId: string, creatorId: string, stored: stri
   return b?.id ?? null;
 }
 
+/** Photos and files wait for an accepted booking between the two, also in a chat that began before it. */
+const hasOpenBooking = async (clientId: string, creatorId: string) =>
+  (await prisma.booking.count({ where: { clientId, creatorId, status: { in: CHAT_OPEN_STATUSES as BookingStatus[] } } })) > 0;
+
+/** For "is typing": the person could send a message in this chat now. Throws when they are not part of it. */
+export async function canWriteNow(kind: 'booking' | 'conversation', id: string, userId: string): Promise<boolean> {
+  if (kind === 'conversation') return !(await isBlockedEitherWay(userId, (await getConversation(id, userId)).otherId));
+  const { booking, otherId } = await getThread(id, userId);
+  if (await isBlockedEitherWay(userId, otherId)) return false;
+  return CHAT_OPEN_STATUSES.includes(booking.status) || (PRE_TRIP_STATUSES.includes(booking.status) && (await isPlus(userId)));
+}
+
 export const conversationRoom = (id: string) => threadRoom(`c:${id}`);
 export const canJoinConversation = async (id: string, userId: string) => { await getConversation(id, userId); };
 
@@ -259,25 +317,19 @@ export async function startConversation(clientId: string, creatorProfileId: stri
   });
 }
 
-export async function sendConversationMessage(conversationId: string, senderId: string, text: string) {
-  const { otherId } = await getConversation(conversationId, senderId);
+export async function sendConversationMessage(conversationId: string, senderId: string, text: string, attachments: TSentFile[] = []) {
+  const { otherId, clientId, creatorId } = await getConversation(conversationId, senderId);
   if (await isBlockedEitherWay(senderId, otherId)) {
     throw new AppError(httpStatus.FORBIDDEN, 'You cannot message this user');
   }
-  const check = checkContact(text);
+  await assertCanAttach(attachments, () => hasOpenBooking(clientId, creatorId));
+  const check = checkAll(text, attachments);
   if (check.blocked) {
     await recordViolation(senderId, 'CHAT', check.reasons);
     emitToRoom(userRoom(senderId), 'message:blocked', { conversationId, reasons: check.reasons });
     return { sent: false as const, reasons: check.reasons, notice: CONTACT_BLOCKED_MESSAGE };
   }
-  const message = await prisma.message.create({ data: { conversationId, senderId, body: text } });
-  emitToRoom(conversationRoom(conversationId), 'message:new', message);
-  screenMessageLater(message.id);
-  void notify(otherId, 'chat.message', { conversationId, messageId: message.id }, {
-    title: 'New message',
-    body: text.length > 80 ? `${text.slice(0, 77)}...` : text,
-  }).catch(() => undefined);
-  return { sent: true as const, message };
+  return { sent: true as const, message: await postMessage({ conversationId }, senderId, otherId, text, check.files) };
 }
 
 export async function listConversationMessages(
@@ -285,9 +337,10 @@ export async function listConversationMessages(
 ) {
   const c = await getConversation(conversationId, userId);
   const bookingId = await linkedBookingId(c.clientId, c.creatorId, c.storedBookingId);
+  const canAttach = bookingId !== null && (await attachmentsOn()) && (await hasOpenBooking(c.clientId, c.creatorId)) && !(await isBlockedEitherWay(userId, c.otherId));
   return {
     ...(await pageMessages({ conversationId }, userId, opts)),
-    counterpart: c.counterpart, bookingId, beforeBooking: bookingId === null,
+    counterpart: c.counterpart, bookingId, beforeBooking: bookingId === null, canAttach,
   };
 }
 
@@ -309,7 +362,7 @@ export async function listConversations(userId: string) {
       id: true, clientId: true, creatorId: true, bookingId: true,
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
-      messages: { orderBy: { createdAt: 'desc' }, take: 1 },
+      messages: { orderBy: { createdAt: 'desc' }, take: 1, include: WITH_FILES },
       chatOffers: LAST_OFFER,
     },
     orderBy: { updatedAt: 'desc' },
@@ -324,7 +377,7 @@ export async function listConversations(userId: string) {
       return {
         kind: 'conversation' as const, conversationId: c.id, clientId: c.clientId, creatorId: c.creatorId,
         counterpart: toCounterpart(userId === c.clientId ? c.creator.user : c.client),
-        lastMessage: c.messages[0] ?? null, lastOffer: c.chatOffers[0] ?? null, unread,
+        lastMessage: await lastLine(c.messages[0]), lastOffer: c.chatOffers[0] ?? null, unread,
         // Inbox tag "Before booking" while no booking links this chat.
         bookingId, beforeBooking: bookingId === null,
       };
@@ -382,12 +435,6 @@ export async function messageAhead(clientId: string, creatorProfileId: string, t
     });
   }
 
-  const message = await prisma.message.create({ data: { conversationId: conversation.id, senderId: clientId, body: text } });
-  emitToRoom(conversationRoom(conversation.id), 'message:new', message);
-  screenMessageLater(message.id);
-  void notify(creator.userId, 'chat.message', { conversationId: conversation.id, messageId: message.id }, {
-    title: 'New message before booking',
-    body: text.length > 80 ? `${text.slice(0, 77)}...` : text,
-  }).catch(() => undefined);
+  const message = await postMessage({ conversationId: conversation.id }, clientId, creator.userId, text, [], 'New message before booking');
   return { sent: true as const, conversationId: conversation.id, message };
 }

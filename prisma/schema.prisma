@@ -437,6 +437,7 @@ model User {
   rescheduleRequests      RescheduleRequest[]
   violations              Violation[]
   moderationItems         ModerationItem[]
+  attachments             Attachment[]
   workshopEnrolments      WorkshopEnrolment[]
   idempotencyKeys         IdempotencyKey[]
   creatorAccessRedemption CreatorAccessRedemption?
@@ -822,18 +823,18 @@ model BookingEvent {
 }
 
 model Delivery {
-  id         String   @id @default(uuid())
-  bookingId  String
-  booking    Booking  @relation(fields: [bookingId], references: [id])
-  fileUrl    String
-  previewUrl String?
+  id              String    @id @default(uuid())
+  bookingId       String
+  booking         Booking   @relation(fields: [bookingId], references: [id])
+  fileUrl         String
+  previewUrl      String?
   /// Where the server stores the preview it makes. Chosen on the first try and reused, so a retry never leaves a second file.
   previewKey      String?
   previewAttempts Int       @default(0)
   previewRetryAt  DateTime?
   /// 1 = first delivery; 2 and 3 answer a change request.
-  round      Int      @default(1)
-  createdAt  DateTime @default(now())
+  round           Int       @default(1)
+  createdAt       DateTime  @default(now())
 
   @@index([bookingId])
   @@map("deliveries")
@@ -1039,6 +1040,7 @@ model Message {
   createdAt      DateTime             @default(now())
   moderation     ModerationItem?
   translations   MessageTranslation[]
+  attachments    Attachment[]
 
   @@index([bookingId, createdAt])
   @@index([conversationId, createdAt])
@@ -1118,6 +1120,7 @@ model Report {
   aiUrgency       AiUrgency?
   aiUrgencyReason String?
   createdAt       DateTime     @default(now())
+  attachments     Attachment[]
 
   @@index([status])
   @@map("reports")
@@ -1633,8 +1636,57 @@ model SupportMessage {
   body      String
   createdAt DateTime           @default(now())
 
+  attachments Attachment[]
+
   @@index([ticketId, createdAt])
   @@map("support_messages")
+}
+
+enum AttachmentKind {
+  image
+  pdf
+}
+
+enum AttachmentStatus {
+  READY
+  /// A PDF that waits for the virus scan. Nobody can open it yet.
+  CHECKING
+  /// Taken down by Makora, or its owner deleted the account.
+  REMOVED
+}
+
+/// A photo or PDF sent in a chat, with a help ticket or with a report. DB check: exactly one of the three is set.
+model Attachment {
+  id               String           @id @default(uuid())
+  ownerId          String
+  owner            User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  messageId        String?
+  message          Message?         @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  supportMessageId String?
+  supportMessage   SupportMessage?  @relation(fields: [supportMessageId], references: [id], onDelete: Cascade)
+  reportId         String?
+  report           Report?          @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  kind             AttachmentKind
+  status           AttachmentStatus
+  name             String
+  sizeBytes        Int
+  width            Int?
+  height           Int?
+  position         Int              @default(0)
+  /// The upload it was made from. Unique, so an upload is used once.
+  sourceKey        String           @unique
+  /// The checked file the server stored. Only ever given out as a signed address.
+  storageKey       String           @unique
+  scanTries        Int              @default(0)
+  scanNextAt       DateTime?
+  createdAt        DateTime         @default(now())
+
+  @@index([ownerId])
+  @@index([messageId])
+  @@index([supportMessageId])
+  @@index([reportId])
+  @@index([status, scanNextAt])
+  @@map("attachments")
 }
 
 /// In-app assistant chat. User text is stored redacted.

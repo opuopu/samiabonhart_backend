@@ -17,7 +17,7 @@ type Severity = (typeof AI_SEVERITIES)[number];
 export type ScreenVerdict = { flag: boolean; category: Category; severity: Severity; reason: string };
 
 export const SCREEN_MAX_BYTES = 5 * 1024 * 1024;
-const SCREENED_KINDS: MediaKind[] = ['avatar', 'portfolio'];
+const SCREENED_KINDS: MediaKind[] = ['avatar', 'portfolio', 'chat'];
 
 const IMAGE_TYPES: Record<string, AiImage['mediaType']> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',

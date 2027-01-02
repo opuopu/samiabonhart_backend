@@ -222,7 +222,7 @@ async function seedBookings(clientId: string, creator: { id: string; userId: str
       extra: { deliveryDueAt: at(2 * DAY), extensionRequests: 1 },
     },
     {
-      // Auto-release is deliveredAt + AUTO_RELEASE_HOURS (72), so delivered now = releases in 3 days.
+      // Auto-release is deliveredAt + AUTO_RELEASE_HOURS (48), so delivered now = releases in 2 days.
       key: 'delivered', status: 'DELIVERED', path: ['REQUESTED', 'ACCEPTED', 'STARTED', 'DELIVERED'], startsAt: at(-3 * DAY),
       extra: { deliveryDueAt: at(4 * DAY), deliveredAt: at(0) },
     },

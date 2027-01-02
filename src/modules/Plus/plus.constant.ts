@@ -16,6 +16,8 @@ export const RC_STORE_MAP: Record<string, TSubStore> = {
 
 /** Cancellation reasons that mean a refund: perks end now, not at period end. */
 export const RC_REFUND_REASONS = ['CUSTOMER_SUPPORT'];
+/** Expiration reasons that mean refunded or revoked: Studio gets no days of grace. */
+export const RC_NO_GRACE_REASONS = ['CUSTOMER_SUPPORT', 'DEVELOPER_INITIATED'];
 
 export const RC_API_BASE = 'https://api.revenuecat.com/v1';
 export const RC_DEFAULT_ENTITLEMENT = 'plus';

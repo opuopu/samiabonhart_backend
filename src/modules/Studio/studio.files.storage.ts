@@ -5,7 +5,7 @@ import httpStatus from 'http-status';
 import { codedError } from '../../errors/AppError';
 import { s3 } from '../Upload/upload.service';
 import { SNIFF_BYTES, STUDIO_FILE_URL_SECONDS } from './studio.fileTypes';
-import { studioKeyPrefix } from './studio.storage';
+import { contractFolder, studioKeyPrefix } from './studio.storage';
 
 // Storage calls for the creator's own Studio files. The bucket is private; only signed links open a file.
 
@@ -69,15 +69,19 @@ export async function removeObjects(keys: string[]): Promise<void> {
   if (out.Errors?.length) throw new Error(`Storage kept ${out.Errors.length} of ${keys.length} files`);
 }
 
-/** Everything in the creator's Studio folder, signed contracts and invoice PDFs included. */
-export async function removeCreatorFolder(creatorId: string): Promise<number> {
+/** Everything in the creator's Studio folder, except the folders of these contracts. */
+export const removeCreatorFolder = (creatorId: string, keepContracts: string[] = []): Promise<number> =>
+  removeFolder(studioKeyPrefix(creatorId), keepContracts.map((id) => contractFolder(creatorId, id)));
+
+export const removeContractFolder = (creatorId: string, contractId: string): Promise<number> => removeFolder(contractFolder(creatorId, contractId), []);
+
+async function removeFolder(Prefix: string, keep: string[]): Promise<number> {
   if (!process.env.S3_BUCKET) return 0;
-  const Prefix = studioKeyPrefix(creatorId);
   let removed = 0;
   let ContinuationToken: string | undefined;
   do {
     const page = await s3().send(new ListObjectsV2Command({ Bucket: bucket(), Prefix, ContinuationToken }));
-    const keys = (page.Contents ?? []).map((o) => o.Key).filter((k): k is string => !!k && k.startsWith(Prefix));
+    const keys = (page.Contents ?? []).map((o) => o.Key).filter((k): k is string => !!k && k.startsWith(Prefix) && !keep.some((folder) => k.startsWith(folder)));
     await removeObjects(keys);
     removed += keys.length;
     ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;

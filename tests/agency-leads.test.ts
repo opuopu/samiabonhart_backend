@@ -156,7 +156,8 @@ describe('Studio rules', () => {
   it('refuses values outside the limits', async () => {
     const edges: [string, number, number, number][] = [
       ['INVOICE_FEE_RATE', 0, 0.3, 0.31], ['CARD_FEE_RATE', 0, 0.1, 0.11], ['CARD_FEE_FIXED_CENTS', 0, 500, 501],
-      ['STORAGE_GB', 1, 1000, 0], ['CONTRACT_EXPIRY_DAYS', 1, 365, 0], ['REQUEST_EXPIRY_HOURS', 1, 336, 337], ['FILE_KEEP_DAYS', 1, 365, 1.5],
+      ['STORAGE_GB', 1, 1000, 0], ['CONTRACT_EXPIRY_DAYS', 1, 365, 0], ['REQUEST_EXPIRY_HOURS', 1, 336, 337], ['FILE_KEEP_DAYS', 1, 30, 31],
+      ['GRACE_DAYS', 0, 60, 1.5], ['RECORD_KEEP_YEARS', 7, 30, 6],
     ];
     for (const [key, min, max, wrong] of edges) {
       for (const ok of [min, max]) expect(() => assertStudioRule(`STUDIO_${key}`, ok), key).not.toThrow();

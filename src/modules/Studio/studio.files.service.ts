@@ -125,7 +125,7 @@ async function url(creatorId: string, id: string) {
   return { url: await studioFileUrl(file), expiresIn: STUDIO_FILE_URL_SECONDS };
 }
 
-/** Gone for the creator now; the stored file is removed STUDIO_FILE_KEEP_DAYS later. */
+/** Gone for the creator now; the clean-up job removes the stored file within STUDIO_FILE_KEEP_DAYS. */
 async function remove(creatorId: string, id: string) {
   const file = await findOwn(creatorId, id);
   if (file.contract && file.contract.status !== 'DRAFT') throw alreadySent('contract');

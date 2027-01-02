@@ -13,6 +13,9 @@ import { StudioContractSign } from './studioContract.sign';
 import { listTemplates } from './studioContract.templates';
 import { StudioContractValidation as V } from './studioContract.validation';
 
+/** req.ip follows the app's "trust proxy" setting. */
+const signerOf = (req: Request) => ({ ip: (req.ip ?? '').slice(0, 64), device: (req.get('user-agent') ?? '').slice(0, 400) });
+
 /** Mounted in /studio. */
 const router = express.Router();
 router.get('/contract-templates', canRead, answer('Contract templates', async () => listTemplates()));
@@ -22,7 +25,7 @@ router.post('/contracts', canWrite, idempotency, validateRequest(V.create), answ
 router.get('/contracts/:id', canRead, answer('Contract', (creatorId, req) => S.get(creatorId, req.params.id)));
 router.patch('/contracts/:id', canWrite, validateRequest(V.update), answer('Contract saved', (creatorId, req) => S.update(creatorId, req.params.id, req.body)));
 router.delete('/contracts/:id', canWrite, answer('Contract deleted', (creatorId, req) => S.remove(creatorId, req.params.id)));
-router.post('/contracts/:id/send', canWrite, answer('Contract sent', (creatorId, req) => S.send(creatorId, req.params.id)));
+router.post('/contracts/:id/send', canWrite, validateRequest(V.send), answer('Contract sent', (creatorId, req) => S.send(creatorId, req.params.id, req.body, signerOf(req))));
 router.post('/contracts/:id/resend', canWrite, answer('Contract sent again', (creatorId, req) => S.resend(creatorId, req.params.id)));
 router.post('/contracts/:id/duplicate', canWrite, idempotency, answer('Contract copied', (creatorId, req) => S.duplicate(creatorId, req.params.id), httpStatus.CREATED));
 router.post('/contracts/:id/void', canWrite, answer('Contract cancelled', (creatorId, req) => S.void(creatorId, req.params.id)));
@@ -48,9 +51,6 @@ const privatePage = (_req: Request, res: Response, next: NextFunction) => {
   res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' });
   next();
 };
-
-/** req.ip follows the app's "trust proxy" setting. */
-const signerOf = (req: Request) => ({ ip: (req.ip ?? '').slice(0, 64), device: (req.get('user-agent') ?? '').slice(0, 400) });
 
 /** Mounted at /public/studio/contract. */
 const open = express.Router();

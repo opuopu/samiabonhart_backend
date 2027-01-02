@@ -54,11 +54,11 @@ describe('expiry job', () => {
 });
 
 describe('auto-release job', () => {
-  it('releases 72h after delivery, once', async () => {
+  it('releases 48h after delivery, once', async () => {
     const id = await deliveredBooking();
-    expect(await runAutoRelease(inHours(71))).toBe(0);
-    expect(await runAutoRelease(inHours(73))).toBe(1);
-    expect(await runAutoRelease(inHours(73))).toBe(0);
+    expect(await runAutoRelease(inHours(47))).toBe(0);
+    expect(await runAutoRelease(inHours(49))).toBe(1);
+    expect(await runAutoRelease(inHours(49))).toBe(0);
     expect(row(id).status).toBe('RELEASED');
     const lines = h.db.ledgerEntry.rows.filter((e: any) => e.bookingId === id);
     expect(lines.filter((e: any) => e.kind === 'TRANSFER')).toHaveLength(1);
@@ -67,7 +67,7 @@ describe('auto-release job', () => {
   it('skips disputed bookings', async () => {
     const id = await deliveredBooking();
     await S.openDispute('client-1', id, 'problem', { asClientId: 'client-1' });
-    expect(await runAutoRelease(inHours(73))).toBe(0);
+    expect(await runAutoRelease(inHours(49))).toBe(0);
     expect(row(id).status).toBe('DISPUTED');
   });
 });

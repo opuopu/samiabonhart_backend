@@ -2,13 +2,14 @@ import httpStatus from 'http-status';
 import type { Prisma, Subscription } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
-import { isActivePlan, isPlus, isStudio, pickPlan } from '../../lib/plus';
+import { isActivePlan, isPlus, isStudio, pickPlan, studioGraceDays, studioReadOnlyAt } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { onceForEvent } from '../../lib/webhookEvent';
 import {
   ACTIVE_SUB_STATUSES,
   RC_DEFAULT_ENTITLEMENT,
+  RC_NO_GRACE_REASONS,
   RC_REFUND_REASONS,
   RC_STORE_MAP,
   RC_STUDIO_ENTITLEMENT,
@@ -34,6 +35,7 @@ export type TRcEvent = {
   grace_period_expiration_at_ms?: number | null;
   store?: string;
   cancel_reason?: string;
+  expiration_reason?: string;
 };
 
 type TSubState = { status: TSubStatus; trial: boolean; periodEnd: Date | null; product: string };
@@ -108,6 +110,32 @@ export function mapRevenueCatEvent(ev: TRcEvent, existing: TExisting, now = new 
   }
 }
 
+type TGraceRow = { status: string; periodEnd: Date | null; graceFrom?: Date | null } | null;
+
+/** The plan ended at `at`. Gives the day the days of grace count from, null = none. */
+function graceAfterEnd(existing: TGraceRow, at: Date): Date | null {
+  const known = existing?.graceFrom ?? null;
+  if (existing?.status === 'CANCELLED') return null; // refunded
+  // It had ended before: hearing of the same end again gives no new days, and a revoked plan stays without.
+  if (existing?.status === 'EXPIRED' && (!known || !existing.periodEnd || at <= existing.periodEnd)) return known;
+  // After a failed payment the store may name the end of its own grace. The paid period ended earlier.
+  const failed = existing?.status === 'GRACE' || existing?.status === 'PAYMENT_FAILED';
+  return failed && known && known < at ? known : at;
+}
+
+const PAID_EVENTS = ['INITIAL_PURCHASE', 'TRIAL', 'RENEWAL', 'UNCANCELLATION', 'SUBSCRIPTION_EXTENDED'];
+
+/** End of the paid period after this event (Subscription.graceFrom). null = no days of grace: refunded or revoked. */
+export function graceStart(ev: TRcEvent, existing: TGraceRow, next: TSubState, now = new Date()): Date | null {
+  const at = msToDate(ev.expiration_at_ms) ?? next.periodEnd;
+  if (PAID_EVENTS.includes(ev.type)) return at;
+  if (next.status === 'CANCELLED' || existing?.status === 'CANCELLED' || RC_NO_GRACE_REASONS.includes(ev.expiration_reason ?? '')) return null;
+  if (ev.type === 'EXPIRATION') return graceAfterEnd(existing, at && at < now ? at : now);
+  const known = existing?.graceFrom ?? null;
+  if (next.status === 'GRACE') return at && next.periodEnd && at < next.periodEnd ? at : (known ?? now);
+  return existing?.status === 'GRACE' && known && (!at || known < at) ? known : at;
+}
+
 async function resolveUserId(ids: (string | undefined)[]): Promise<string | null> {
   const candidates = [...new Set(ids.filter((x): x is string => !!x && !x.startsWith('$RCAnonymousID')))];
   if (candidates.length === 0) return null;
@@ -171,10 +199,12 @@ const isLate = (ev: TMark, row: TMark) => before(ev.purchase, row.purchase) || (
 async function endReplaced(tx: Tx, row: Subscription, at: Date, by: { status: TSubStatus; trial: boolean }, now: Date) {
   const end = row.periodEnd && row.periodEnd < at ? row.periodEnd : at;
   const over = end <= now;
+  const paid = row.graceFrom && row.graceFrom > end ? end : row.graceFrom;
   await tx.subscription.update({
     where: { id: row.id },
     data: {
       periodEnd: end,
+      graceFrom: paid,
       ...(over ? { status: 'EXPIRED', trial: false } : {}),
       // A trial that goes on as a paid plan of the other tier counts as converted.
       ...(row.trial && !by.trial && by.status === 'ACTIVE' ? { trialConvertedAt: now } : {}),
@@ -221,6 +251,7 @@ const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
     }
     const data = {
       ...next,
+      graceFrom: graceStart(ev, existing, next, now),
       ...trialMarks(existing, next, now),
       period: periodFromProduct(next.product),
       tier,
@@ -243,7 +274,10 @@ const getStatus = async (userId: string) => {
   const freeEnds = free.map((r) => r.periodEnd?.getTime() ?? null);
   return {
     isPlus: await isPlus(userId),
-    isStudio: await isStudio(userId),
+    // Studio can be used: also in the days of grace after the plan ended, when isPlus is false again.
+    isStudio: await isStudio(userId, now),
+    // Set while Studio still works although the plan ended or a payment failed: then it turns read-only.
+    studioReadOnlyAt: studioReadOnlyAt(rows, await studioGraceDays(), now),
     tier: sub?.tier ?? null,
     status: sub?.status ?? null,
     product: sub?.product ?? null,
@@ -281,6 +315,7 @@ function planFrom(subscriber: TRcSubscriber, ent: TRcEntitlement | undefined, no
   return {
     store,
     purchase: sub?.purchase_date ? new Date(sub.purchase_date).getTime() : undefined,
+    paidUntil: sub?.refunded_at ? null : expires,
     data: { product, period: periodFromProduct(product), tier: tierFromProduct(product), status, trial: status === 'TRIAL', periodEnd },
   };
 }
@@ -307,7 +342,8 @@ const sync = async (userId: string, now = new Date()) => {
       // Nothing to restore: close any store row that still claims perks. Free Plus (COMP) is never touched.
       await tx.subscription.updateMany({
         where: { userId, store: { not: 'COMP' }, status: { in: ACTIVE_SUB_STATUSES } },
-        data: { status: 'EXPIRED', periodEnd: now },
+        // The store no longer knows this purchase for this user, so there are no days of grace either.
+        data: { status: 'EXPIRED', periodEnd: now, graceFrom: null },
       });
       return;
     }
@@ -318,7 +354,8 @@ const sync = async (userId: string, now = new Date()) => {
       if (!existing && !isLive(plan) && plan !== main) continue;
       // A webhook told us about a newer purchase while we were asking.
       if (existing && before(plan.purchase, (await readMark(tx, existing.id)).purchase)) continue;
-      const data = { ...plan.data, rcAppUserId: userId, ...trialMarks(existing ?? null, plan.data, now) };
+      const graceFrom = plan.paidUntil && !isLive(plan) ? graceAfterEnd(existing ?? null, plan.paidUntil) : plan.paidUntil;
+      const data = { ...plan.data, graceFrom, rcAppUserId: userId, ...trialMarks(existing ?? null, plan.data, now) };
       const row = existing
         ? await tx.subscription.update({ where: { id: existing.id }, data })
         : await tx.subscription.create({ data: { userId, store: plan.store, ...data } });

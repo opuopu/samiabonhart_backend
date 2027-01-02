@@ -1,7 +1,9 @@
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
+import { ruleBool } from '../../lib/ruleNumber';
 import { withAudit } from '../Admin/admin.audit';
+import { hasStudioText, withStudioText } from './legalStudio';
 
 const notFound = (what: string) => new AppError(httpStatus.NOT_FOUND, `${what} not found`);
 type D = Record<string, unknown>;
@@ -26,7 +28,9 @@ export const ContentService = {
   async legalBySlug(slug: string) {
     const page = await prisma.legalPage.findUnique({ where: { slug } });
     if (!page || !page.publishedAt) throw notFound('Page');
-    return page;
+    // Only the served page has the Studio text; admins edit the stored one.
+    if (!hasStudioText(slug) || !(await ruleBool('STUDIO_ENABLED'))) return page;
+    return { ...page, body: withStudioText(slug, page.body) };
   },
 
   // ----- admin: ideas -----

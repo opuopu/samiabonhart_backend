@@ -47,8 +47,8 @@ BUSINESS_RULE_DEFAULTS.INVITE_NEW_USER_DAYS = { value: 7, note: 'An invite code 
 
 // Added by the booking work (T-020..T-022); defaults match BOOKING_RULE_DEFAULTS.
 BUSINESS_RULE_DEFAULTS.CANCEL_CREDIT_SERVICE_RATE = { value: 0.1, note: 'Share kept as a service fee when a cancellation is refunded as Makora credit' };
-// 72 since the client notes of 2026-12-24 (was 48); the clock restarts on every new delivery.
-BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_HOURS = { value: 72, note: 'Hours after the latest delivery before payment releases to the creator on its own (also the report window)' };
+// 48 again since the client notes of 2027-01 (was 72 from 2026-12-24); the clock restarts on every new delivery.
+BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_HOURS = { value: 48, note: 'Hours after the latest delivery before payment releases to the creator on its own (also the report window)' };
 BUSINESS_RULE_DEFAULTS.CHANGE_ROUNDS_MAX = { value: 2, note: 'Times a client can ask for a change on one booking' };
 // Delivery due date and no-delivery refund (owner decision 2026-12-26); defaults match BOOKING_RULE_DEFAULTS.
 BUSINESS_RULE_DEFAULTS.DELIVERY_DUE_DAYS = { value: 7, note: 'Days after the session ends before the first delivery is due' };
@@ -153,4 +153,6 @@ BUSINESS_RULE_DEFAULTS.STUDIO_CARD_FEE_FIXED_CENTS = { value: 30, note: 'Card pr
 BUSINESS_RULE_DEFAULTS.STUDIO_STORAGE_GB = { value: 10, note: 'File storage for each Studio creator (GB)' };
 BUSINESS_RULE_DEFAULTS.STUDIO_CONTRACT_EXPIRY_DAYS = { value: 30, note: 'Days a client has to sign a contract' };
 BUSINESS_RULE_DEFAULTS.STUDIO_REQUEST_EXPIRY_HOURS = { value: 48, note: 'Hours a creator has to answer a request from the booking link' };
-BUSINESS_RULE_DEFAULTS.STUDIO_FILE_KEEP_DAYS = { value: 30, note: 'Days a deleted Studio file is kept before it is removed' };
+BUSINESS_RULE_DEFAULTS.STUDIO_FILE_KEEP_DAYS = { value: 30, note: 'Days until a deleted Studio file is gone from storage. The legal text promises 30 at most' };
+BUSINESS_RULE_DEFAULTS.STUDIO_GRACE_DAYS = { value: 7, note: 'Days Studio stays fully usable after the paid period ends, then it is read-only. Not for refunded plans' };
+BUSINESS_RULE_DEFAULTS.STUDIO_RECORD_KEEP_YEARS = { value: 7, note: 'Years sent invoices, payments and signed contracts are kept after the account is deleted' };

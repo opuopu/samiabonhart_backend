@@ -95,6 +95,9 @@ describe('drafts, sending and access', () => {
     const mail = outbox.find((m) => m.to === maker.clientEmail);
     expect(mail).toMatchObject({ fromName: 'mira Lens via Makora', replyTo: maker.email });
     expect(mail?.attachments?.[0].content.subarray(0, 4).toString()).toBe('%PDF');
+    const copy = outbox.filter((m) => m.to === maker.email && m.subject.startsWith('Copy of invoice'));
+    expect(copy).toHaveLength(1);
+    expect(copy[0].text).not.toContain('/pay/');
     expect(i.token.length).toBeGreaterThanOrEqual(32);
   });
 

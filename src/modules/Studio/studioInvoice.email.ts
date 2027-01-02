@@ -20,6 +20,23 @@ export type TInvoiceMail = {
   pdf?: Buffer | null;
 };
 
+const pdfFile = (number: string, pdf: Buffer) => ({ filename: `Invoice-${number.replace(/[^\w-]/g, '_')}.pdf`, content: pdf });
+
+/** The creator's own copy of an invoice that went out. The client's pay link is not in it. */
+export async function sendInvoiceCopy(m: { to: string; clientName: string; number: string; totalCents: number; dueDate: Date | null; pdf: Buffer | null }): Promise<boolean> {
+  const due = m.dueDate ? ` It is due on ${longDay(m.dueDate)}.` : '';
+  return sendEmail({
+    to: m.to,
+    subject: `Copy of invoice ${m.number} to ${m.clientName}`.replace(/\s+/g, ' '),
+    text: [
+      `You sent invoice ${m.number} for ${usd(m.totalCents)} to ${m.clientName}.${due}`,
+      m.pdf ? 'The invoice is attached for your records.' : 'You can download it in Makora Studio.',
+      'Makora',
+    ].join('\n\n'),
+    ...(m.pdf ? { attachments: [pdfFile(m.number, m.pdf)] } : {}),
+  });
+}
+
 /** Invoice or reminder to the client. Names come from people, so they are escaped in the HTML part. */
 export async function sendInvoiceMail(m: TInvoiceMail): Promise<void> {
   const reminder = m.kind === 'REMINDER';
@@ -45,7 +62,7 @@ ${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('\n')}
     html,
     fromName: `${m.business} via Makora`,
     replyTo: m.replyTo,
-    ...(m.pdf ? { attachments: [{ filename: `Invoice-${m.number.replace(/[^\w-]/g, '_')}.pdf`, content: m.pdf }] } : {}),
+    ...(m.pdf ? { attachments: [pdfFile(m.number, m.pdf)] } : {}),
   });
   if (!sent) throw new Error('Email is not set up');
 }

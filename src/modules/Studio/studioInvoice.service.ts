@@ -14,7 +14,7 @@ import { downloadLink } from './studio.files.storage';
 import { LOGO_MAX_BYTES, STUDIO_FILE_URL_SECONDS } from './studio.fileTypes';
 import { putStudioObject, studioKeyPrefix } from './studio.storage';
 import { DAY_MS, fromDateOnly, localDay, toDateOnly } from './studio.time';
-import { sendInvoiceMail } from './studioInvoice.email';
+import { sendInvoiceCopy, sendInvoiceMail } from './studioInvoice.email';
 import { allRefunded, assertPayable, depositOf, invoiceTotals, TRefundEntry } from './studioInvoice.money';
 import { toPrintable } from './studioContract.pdf';
 import { invoicePdf } from './studioInvoice.pdf';
@@ -332,6 +332,23 @@ export async function mailInvoice(inv: TInvoice, kind: 'INVOICE' | 'REMINDER', n
   } catch (err) {
     logger.warn({ err, invoiceId: inv.id }, 'invoice email failed');
     throw codedError(httpStatus.BAD_GATEWAY, 'The email did not go out. Check the address and press resend.', 'STUDIO_EMAIL_FAILED');
+  }
+  if (kind === 'INVOICE') await copyToCreator(inv, p.clientName, pdf);
+}
+
+/** Once per invoice, after the client's email went out. It never fails the send. */
+async function copyToCreator(inv: TInvoice, clientName: string, pdf: Buffer | null): Promise<void> {
+  const claim = (from: Date | null, to: Date | null) => prisma.studioInvoice.updateMany({ where: { id: inv.id, creatorCopyAt: from }, data: { creatorCopyAt: to } });
+  const at = new Date();
+  try {
+    if (!(await claim(null, at)).count) return;
+    const sent = await sendInvoiceCopy({ to: inv.creator.user.email, clientName, number: inv.number as string, totalCents: inv.totalCents, dueDate: inv.dueDate, pdf }).catch((err) => {
+      logger.warn({ err, invoiceId: inv.id }, 'invoice copy to the creator failed');
+      return false;
+    });
+    if (!sent) await claim(at, null); // a resend tries again
+  } catch (err) {
+    logger.warn({ err, invoiceId: inv.id }, 'invoice copy to the creator failed');
   }
 }
 

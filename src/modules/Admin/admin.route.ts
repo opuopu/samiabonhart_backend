@@ -58,8 +58,8 @@ router.get('/meetups', A, C.listMeetups);
 router.patch('/meetups/:id/approval', A, validateRequest(V.meetupApprovalSchema), C.setMeetupApproval);
 router.get('/workshops', A, C.listWorkshops);
 // Cancel and refund everyone (COMM-07, COMM-02).
-router.post('/meetups/:id/cancel', A, MeetupController.adminCancel);
-router.post('/workshops/:id/cancel', A, WorkshopController.adminCancel);
+router.post('/meetups/:id/cancel', A, validateRequest(V.eventCancelSchema), MeetupController.adminCancel);
+router.post('/workshops/:id/cancel', A, validateRequest(V.eventCancelSchema), WorkshopController.adminCancel);
 // ADR-0020: custom offers. SUPPORT may read, as in the moderation queue.
 router.get('/offers', C.listOffers);
 router.post('/offers/:id/hide', A, validateRequest(V.offerHideSchema), C.hideOffer);

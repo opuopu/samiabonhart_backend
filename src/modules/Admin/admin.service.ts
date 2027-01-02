@@ -8,13 +8,16 @@ import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
 import { cityCounts, cityKey, plusNow } from './admin.gaps';
+import { WHOLE_POINT } from './admin.validation';
 import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
+import { assertBusinessRule } from './admin.ruleChecks';
 import { assertStudioRule, isStudioRule } from './admin.studioRules';
 import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
 import { tell } from '../../lib/tell';
 import { TRANSITIONS } from '../Booking/booking.constant';
 import { isDailyConfigured } from '../Booking/booking.daily';
 import { deliveryInfo } from '../Booking/booking.delivery';
+import { eventsWithNames, partialRefundCentsOf } from '../Booking/booking.disputeInfo';
 import { changeRequestsOf, noDeliveryRefundOf, reviewInfo } from '../Booking/booking.service';
 import { GENRE_LINKS_SELECT, tagsOf } from '../Genre/genre.links';
 import { COMP_PRODUCT } from '../CreatorAccess/creatorAccess.constant';
@@ -289,7 +292,10 @@ export const AdminService = {
     };
     // Card and credit the client paid. The part Makora paid is referralDiscountCents (ADR-0021).
     const paidByClientCents = b.ledger.filter((e) => e.kind === 'CHARGE' || e.kind === 'CREDIT_SPEND').reduce((n, e) => n + e.amountCents, 0);
-    return { ...b, ...(await reviewInfo(b)), ...(await deliveryInfo(b)), noDeliveryRefund: await noDeliveryRefundOf(b), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents };
+    return {
+      ...b, ...(await eventsWithNames(b.events)), ...(await reviewInfo(b)), ...(await deliveryInfo(b)),
+      noDeliveryRefund: await noDeliveryRefundOf(b), partialRefundCents: await partialRefundCentsOf(b), changeRequests: await changeRequestsOf(id), checkIn, paidByClientCents,
+    };
   },
 
   /** Clears a check-in lock so the creator can try the same code again. Only while the session can still start. */
@@ -356,7 +362,8 @@ export const AdminService = {
 
   // ----- meetups -----
   async listMeetups(p: Page, q: Q) {
-    const where = q.approved === undefined ? {} : { approved: q.approved === 'true' };
+    // approved=false is the waiting list: a cancelled meetup waits for nothing.
+    const where = q.approved === undefined ? {} : q.approved === 'true' ? { approved: true } : { approved: false, cancelledAt: null };
     const { rows, total } = await paged(p, prisma.meetup.findMany({ where, skip: p.skip, take: p.limit, orderBy: { startsAt: 'asc' } }), prisma.meetup.count({ where }));
     const counts = await seatCounts('meetup', rows.map((m) => m.id));
     return { rows: rows.map((m) => ({ ...m, status: eventStatus(m), ...counts(m.id) })), total };
@@ -380,11 +387,6 @@ export const AdminService = {
       prisma.workshop.count({ where }));
     const counts = await seatCounts('workshop', rows.map((w) => w.id));
     return { rows: rows.map((w) => ({ ...w, status: eventStatus(w), ...counts(w.id) })), total };
-  },
-
-  async setMeetupApproval(adminId: string, id: string, approved: boolean) {
-    if (!(await prisma.meetup.findUnique({ where: { id }, select: { id: true } }))) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
-    return withAudit(adminId, approved ? 'MEETUP_APPROVE' : 'MEETUP_REJECT', `meetup:${id}`, undefined, (tx) => tx.meetup.update({ where: { id }, data: { approved } }));
   },
 
   // ----- payouts (read only) -----
@@ -413,6 +415,7 @@ export const AdminService = {
     if (key === 'REMOTE_SESSIONS_ENABLED' && value === true && !isDailyConfigured()) throw new AppError(httpStatus.CONFLICT, 'Add the Daily key on the server before switching this on');
     if (key === SIGNUP_AREA_RULE && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'The sign-up limit must be true or false');
     if (key === 'CREATOR_AUTO_APPROVE' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Auto-approve must be true or false');
+    await assertBusinessRule(key, value);
     const limitStarts = key === SIGNUP_AREA_RULE && value === true && !(await isAreaLimited());
     const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note: reason }, async (tx) => {
       if (limitStarts) await admitMembers(tx);
@@ -451,6 +454,7 @@ export const AdminService = {
     const before = await prisma.city.findUnique({ where: { id } });
     if (!before) throw new AppError(httpStatus.NOT_FOUND, 'City not found');
     assertCanOpen(d, before);
+    if (((d.lat ?? before.lat) == null) !== ((d.lng ?? before.lng) == null)) throw new AppError(httpStatus.BAD_REQUEST, WHOLE_POINT);
     const audience = d.signupOpen && !before.signupOpen
       ? await openingAudience({ name: d.name ?? before.name, label: d.label === undefined ? before.label : d.label, lat: d.lat ?? before.lat, lng: d.lng ?? before.lng, signupRadiusMi: d.signupRadiusMi ?? before.signupRadiusMi })
       : null;

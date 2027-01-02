@@ -32,7 +32,7 @@ const cancel = catchAsync(async (req, res) => {
 /** Admin cancel: refunds everyone, written to the audit log (also when a refund fails). */
 const adminCancel = catchAsync(async (req, res) => {
   const { id } = req.params;
-  const out = await auditCancel(res.locals.adminId, 'MEETUP_CANCEL', `meetup:${id}`, () => MeetupService.cancelMeetup(null, id));
+  const out = await auditCancel(res.locals.adminId, 'MEETUP_CANCEL', `meetup:${id}`, () => MeetupService.cancelMeetup(null, id, new Date(), req.body.reason), req.body.reason);
   respond(res, out, 'Meetup cancelled');
 });
 

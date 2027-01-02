@@ -43,13 +43,20 @@ const settings = z.object({
   setupDismissed: z.literal(true).optional(),
 });
 
-const clientFields = { phone: optionalText(32), company: optionalText(120), notes: text(4000).optional() };
+/** Digits, spaces and + - ( ) . with an optional extension, like "+1 (555) 000-1111 x12". */
+const isPhone = (v: string) => {
+  const main = /^([\d\s+().-]+)(?:(?:extension|ext\.?|x)\s*\d{1,6})?$/i.exec(v)?.[1];
+  return !!main && main.replace(/\D/g, '').length >= 7;
+};
+const phone = optionalText(32).refine((v) => !v || isPhone(v), 'Enter a full phone number');
+
+const clientFields = { phone, company: optionalText(120), notes: text(4000).optional() };
 const clientCreate = z.object({ name: name(), email, ...clientFields });
 const clientUpdate = z.object({ name: name().optional(), email: email.optional(), ...clientFields });
 const clientList = z.object({ q: text(100).optional(), source: z.enum(['MAKORA', 'OWN']).optional() });
 /** One bad contact is skipped, it does not stop the others. */
 const clientImport = z.object({ contacts: z.array(z.object({ name: z.unknown(), email: z.unknown(), phone: z.unknown() }).partial()).min(1).max(200) });
-const contact = z.object({ name: name(), email, phone: text(32).nullish().catch(null).transform((v) => v || null) });
+const contact = z.object({ name: name(), email, phone: phone.catch(null).transform((v) => v || null) });
 
 const projectStatus = z.enum(['INQUIRY', 'BOOKED', 'IN_PROGRESS', 'DELIVERED', 'PAID']);
 const projectFields = { status: projectStatus.optional(), dueDate: day.nullish(), priceCents: cents.nullish(), notes: text(4000).optional() };

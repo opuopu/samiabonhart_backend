@@ -181,10 +181,11 @@ async function refundSeat(seat: TSeat, refundCents: number, tag: TRefundTag) {
     logger.error({ err, paymentIntentId: piId }, 'seat refund failed');
     throw new AppError(httpStatus.BAD_GATEWAY, 'We could not refund the card right now. Please try again.');
   }
-  await writeLedger(prisma, [
+  const written = await writeLedger(prisma, [
     { userId: seat.userId, kind: 'REFUND', amountCents: refundCents, currency: CURRENCY, providerRef: refundId, idempotencyKey: lineKey },
   ]);
-  return refundCents;
+  // Two runs at the same moment share one refund at Stripe; only the one that wrote the line counts it.
+  return written > 0 ? refundCents : 0;
 }
 
 /** Cancel an unpaid seat: void the card authorisation and free the place. */
@@ -233,14 +234,29 @@ export async function eventNeedsStripe(kind: TSeatKind, eventId: string) {
   return false;
 }
 
+/** True when somebody has or is paying for a seat, or money of a late canceller is still kept. */
+export async function hasBookedSeats(kind: TSeatKind, eventId: string) {
+  return (await eventSeats(kind, eventId)).some((s) => s.paymentStatus !== 'REFUNDED') || (await eventNeedsStripe(kind, eventId));
+}
+
 /**
  * Host or admin cancelled the event: everyone gets all their money back (also what a late
  * canceller had kept), unpaid seats are voided. Safe to run again after a partial failure.
+ * `who` says who cancelled and why. People with a free seat are told on the `first` run only. Called by closeEvent.
  */
-export async function refundEvent(kind: TSeatKind, eventId: string, title: string) {
+export async function refundEvent(kind: TSeatKind, eventId: string, title: string, say: { who: string; first: boolean }) {
   let refundCents = 0;
   let people = 0;
-  for (const seat of await eventSeats(kind, eventId)) {
+  const tellSeat = (userId: string, cents: number) => {
+    people++;
+    void notify(userId, `payment.${kind}_cancelled`, { [`${kind}Id`]: eventId, refundCents: cents }, {
+      title: `${title} is cancelled`,
+      body: cents > 0 ? `${say.who} Your money is on its way back to your card.` : say.who,
+    }).catch((err) => logger.warn({ err, eventId }, 'cancel notification failed'));
+  };
+  const seats = await eventSeats(kind, eventId);
+  if (say.first) for (const s of seats) if (s.paymentStatus === 'FREE') tellSeat(s.userId, 0);
+  for (const seat of seats) {
     if (seat.paymentStatus === 'PENDING') {
       await voidPendingSeat(seat, 'cancel');
       continue;
@@ -252,13 +268,7 @@ export async function refundEvent(kind: TSeatKind, eventId: string, title: strin
       cents = await refundSeat(seat, kept, 'cancel');
     }
     refundCents += cents;
-    if (seat.paymentStatus !== 'REFUNDED' || cents > 0) {
-      people++;
-      void notify(seat.userId, `payment.${kind}_cancelled`, { [`${kind}Id`]: eventId, refundCents: cents }, {
-        title: `${title} is cancelled`,
-        body: cents > 0 ? 'The host cancelled it. Your money is on its way back to your card.' : 'The host cancelled it.',
-      }).catch((err) => logger.warn({ err, eventId }, 'cancel notification failed'));
-    }
+    if (cents > 0) tellSeat(seat.userId, cents);
   }
   return { refundCents, people };
 }

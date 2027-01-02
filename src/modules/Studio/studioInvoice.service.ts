@@ -8,7 +8,7 @@ import type { Page } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { readStoredObject } from '../Upload/upload.service';
 import { decryptTaxId } from './studio.crypto';
-import { isMakoraClient, makoraClientError, notFound, ownClient, ownProject, studioSettings } from './studio.rules';
+import { firstTimeZone, isMakoraClient, makoraClientError, notFound, ownClient, ownProject, studioSettings } from './studio.rules';
 import { stillScanning } from './studio.files.service';
 import { downloadLink } from './studio.files.storage';
 import { LOGO_MAX_BYTES, STUDIO_FILE_URL_SECONDS } from './studio.fileTypes';
@@ -263,7 +263,7 @@ export async function duplicateInvoice(creatorId: string, id: string) {
  * are unique and a failed send leaves no gap. A number already in use (the creator changed the counter) is passed over.
  */
 async function nextNumber(tx: Prisma.TransactionClient, creatorId: string): Promise<string> {
-  await tx.studioProfile.upsert({ where: { creatorId }, create: { creatorId }, update: {} });
+  await tx.studioProfile.upsert({ where: { creatorId }, create: { creatorId, ...(await firstTimeZone(creatorId, tx)) }, update: {} });
   for (;;) {
     const s = await tx.studioProfile.update({ where: { creatorId }, data: { nextInvoiceNo: { increment: 1 } }, select: { nextInvoiceNo: true, invoicePrefix: true } });
     const number = `${s.invoicePrefix}${String(s.nextInvoiceNo - 1).padStart(4, '0')}`;
@@ -288,6 +288,9 @@ export async function sendInvoice(creatorId: string, id: string) {
       return stillScanning('A file on this invoice is still being checked for viruses. Send it in a minute, or remove the file.');
     }
     if (!inv.lines.length) return codedError(httpStatus.BAD_REQUEST, 'Add at least one line.', 'STUDIO_INVOICE_EMPTY');
+    if (inv.dueDate && inv.dueDate < fromDateOnly(localDay(new Date(), zoneOf(inv)))) {
+      return codedError(httpStatus.BAD_REQUEST, 'The due date has passed. Pick a new one.', 'STUDIO_INVOICE_DUE_PAST');
+    }
     // Worked out once more from the saved lines: this is what the client will pay.
     const totals = invoiceTotals(inv.lines, inv.discountCents, inv.taxBp);
     const depositCents = inv.depositPct ? depositOf(totals.totalCents, savedDeposit(inv)) : inv.depositCents;

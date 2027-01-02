@@ -17,6 +17,7 @@ vi.mock('../src/modules/Moderation/moderation.service', async (orig) => ({
 
 import app from '../src/app';
 import { clearBusinessRuleCache } from '../src/lib/businessRules';
+import { notify } from '../src/lib/notify';
 import { shouldStore } from '../src/middlewares/idempotency';
 import { setPaymentProvider } from '../src/modules/Payment/payment.provider';
 
@@ -323,6 +324,27 @@ describe('admin offers', () => {
     expect(row('unused')).toBeUndefined();
     expect((await admin().post('/admin/offers/offer-1/hide', { reason: 'x' })).status).toBe(404);
     expect(audit()).toEqual(['OFFER_HIDE', 'OFFER_UNHIDE', 'OFFER_REMOVE', 'OFFER_REMOVE']);
+  });
+
+  it('tells the creator when an offer is hidden, shown again or removed, once each', async () => {
+    vi.mocked(notify).mockClear();
+    const told = () => vi.mocked(notify).mock.calls.map((c) => [c[0], c[1], c[3].body]);
+    await admin().post('/admin/offers/mine/hide', { reason: 'Price is not clear.' });
+    await admin().post('/admin/offers/mine/hide', { reason: 'Again' }); // 409
+    await admin().post('/admin/offers/mine/unhide');
+    await admin().post('/admin/offers/mine/unhide'); // 409
+    await h.db.booking.create({ data: { offerId: 'mine' } });
+    await admin().del('/admin/offers/mine');
+    await admin().del('/admin/offers/mine');
+    await offer('unused');
+    await admin().del('/admin/offers/unused');
+    await admin().del('/admin/offers/unused'); // 404
+    expect(told()).toEqual([
+      [MAKER, 'policy.offer_hidden', 'Clients cannot see "mine" for now. Reason: Price is not clear.'],
+      [MAKER, 'policy.offer_shown', 'Clients can see "mine" again.'],
+      [MAKER, 'policy.offer_removed', 'Makora removed "mine". Bookings you already have stay as they are.'],
+      [MAKER, 'policy.offer_removed', 'Makora removed "unused".'],
+    ]);
   });
 
   it('the remote switch takes a real boolean only', async () => {

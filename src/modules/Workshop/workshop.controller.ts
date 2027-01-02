@@ -23,7 +23,7 @@ const leave = catchAsync(async (req, res) => respond(res, await S.leave(req.user
 /** Admin cancel: refunds everyone, written to the audit log (also when a refund fails). */
 const adminCancel = catchAsync(async (req, res) => {
   const { id } = req.params;
-  const out = await auditCancel(res.locals.adminId, 'WORKSHOP_CANCEL', `workshop:${id}`, () => S.cancelWorkshop(null, id));
+  const out = await auditCancel(res.locals.adminId, 'WORKSHOP_CANCEL', `workshop:${id}`, () => S.cancelWorkshop(null, id, new Date(), req.body.reason), req.body.reason);
   respond(res, out, 'Workshop cancelled');
 });
 

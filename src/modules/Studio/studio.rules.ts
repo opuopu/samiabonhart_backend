@@ -3,6 +3,7 @@ import type { CreatorStatus, Prisma, StudioClient, StudioProfile } from '../../.
 import { codedError } from '../../errors/AppError';
 import { prisma } from '../../lib/prisma';
 import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
+import { isTimeZone } from './studio.time';
 
 export type StudioTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
@@ -81,5 +82,13 @@ const DEFAULTS: Omit<StudioProfile, 'creatorId' | 'createdAt' | 'updatedAt'> = {
 
 /** Saved settings, or the defaults. Reading never creates the row: having one is what opens read-only access. */
 export async function studioSettings(creatorId: string): Promise<typeof DEFAULTS> {
-  return (await prisma.studioProfile.findUnique({ where: { creatorId } })) ?? DEFAULTS;
+  const saved = await prisma.studioProfile.findUnique({ where: { creatorId } });
+  return saved ?? { ...DEFAULTS, ...(await firstTimeZone(creatorId)) };
+}
+
+/** The zone a new settings row starts with: the one of the creator's weekly hours, so clients see the right times. */
+export async function firstTimeZone(creatorId: string, db: Pick<Prisma.TransactionClient, 'creatorProfile'> = prisma): Promise<{ timeZone?: string }> {
+  const c = await db.creatorProfile.findUnique({ where: { id: creatorId }, select: { availability: true } });
+  const zone = (c?.availability as { timezone?: unknown } | null | undefined)?.timezone;
+  return typeof zone === 'string' && isTimeZone(zone) ? { timeZone: zone } : {};
 }

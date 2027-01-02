@@ -34,11 +34,13 @@ const call = (m: TUser, method: 'get' | 'post' | 'patch' | 'delete', path: strin
 };
 const lines = (cents: number) => [{ description: 'Photo day', qty: 1, unitPriceCents: cents }];
 type TSent = { id: string; number: string; token: string };
-async function sent(m: TMaker, cents = 100_000, extra: object = {}): Promise<TSent> {
+/** A due date is set after the send, so tests can use fixed and past days. */
+async function sent(m: TMaker, cents = 100_000, { dueDate, ...extra }: { dueDate?: string; [k: string]: unknown } = {}): Promise<TSent> {
   const c = await call(m, 'post', '/invoices', { clientId: m.clientId, lines: lines(cents), ...extra });
   expect(c.status, JSON.stringify(c.body)).toBe(201);
   const s = await call(m, 'post', `/invoices/${c.body.data.id}/send`);
   expect(s.status, JSON.stringify(s.body)).toBe(200);
+  if (dueDate) await prisma.studioInvoice.update({ where: { id: s.body.data.id }, data: { dueDate: new Date(dueDate) } });
   return { id: s.body.data.id, number: s.body.data.number, token: s.body.data.payUrl.split('/').pop() };
 }
 // Each request comes from another address, so the limits per address do not stop the tests.
@@ -565,6 +567,15 @@ describe('a percent deposit stays a percent', () => {
     expect(await edit(copy.id, { deposit: { type: 'AMOUNT', value: 400 } })).toMatchObject({ deposit: { type: 'AMOUNT', value: 400 } });
     expect(await edit(copy.id, { lines: lines(2_000) })).toMatchObject({ depositCents: 400, deposit: { type: 'AMOUNT', value: 400 } });
     expect(await edit(copy.id, { deposit: null })).toMatchObject({ depositCents: 0, deposit: null });
+  });
+
+  it('an invoice whose due date has passed is not sent', async () => {
+    const d = (await call(maker, 'post', '/invoices', { clientId: maker.clientId, lines: lines(5_000), dueDate: '2026-01-05' })).body.data;
+    const no = await call(maker, 'post', `/invoices/${d.id}/send`);
+    expect([no.status, no.body.code]).toEqual([400, 'STUDIO_INVOICE_DUE_PAST']);
+    expect(await row(d.id)).toMatchObject({ status: 'DRAFT', number: null });
+    await call(maker, 'patch', `/invoices/${d.id}`, { dueDate: new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10) });
+    expect((await call(maker, 'post', `/invoices/${d.id}/send`)).status).toBe(200);
   });
 
   it('a repeated contract or invoice draft with the same key is made once', async () => {

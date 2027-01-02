@@ -373,3 +373,40 @@ describe('review list and rules', () => {
     expect(h.recalc).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('map point of a market', () => {
+  const add = (extra: object) => call('post', '/admin/cities', { name: 'Orlando', country: 'US', ...extra });
+  const saved = () => h.db.city.rows.find((c: any) => c.name === 'Orlando');
+  const messages = (r: request.Response) => JSON.stringify(r.body);
+
+  it.each([
+    [{ lat: 200, lng: 10 }, 'Latitude must be a number from -90 to 90'],
+    [{ lat: -90.1, lng: 10 }, 'Latitude must be a number from -90 to 90'],
+    [{ lat: 28.5, lng: 181 }, 'Longitude must be a number from -180 to 180'],
+    [{ lat: '28.5', lng: -81.4 }, 'Latitude must be a number from -90 to 90'],
+    [{ lat: null, lng: -81.4 }, 'Latitude must be a number from -90 to 90'],
+    [{ lat: 28.5 }, 'Give both latitude and longitude, or neither'],
+    [{ lng: -81.4 }, 'Give both latitude and longitude, or neither'],
+  ])('refuses %j and saves nothing', async (point, message) => {
+    const r = await add(point).expect(400);
+    expect(messages(r)).toContain(message);
+    expect(saved()).toBeUndefined();
+  });
+
+  it('takes both, the limits themselves, or neither', async () => {
+    await add({ lat: 90, lng: -180 }).expect(201);
+    expect(saved()).toMatchObject({ lat: 90, lng: -180 });
+    h.db.city.rows.splice(h.db.city.rows.indexOf(saved()), 1);
+    await add({}).expect(201);
+  });
+
+  it('a change cannot leave half a point, but may move one side of a whole one', async () => {
+    expect(messages(await call('patch', '/admin/cities/austin', { lat: 91 }).expect(400))).toContain('Latitude must be');
+    await call('patch', '/admin/cities/austin', { lat: 30.5 }).expect(200);
+    const austin = h.db.city.rows.find((c: any) => c.id === 'austin');
+    Object.assign(austin, { lat: null, lng: null });
+    expect(messages(await call('patch', '/admin/cities/austin', { lat: 30.5 }).expect(400))).toContain('Give both');
+    expect(austin.lat).toBeNull();
+    await call('patch', '/admin/cities/austin', { lat: 30.5, lng: -97.7 }).expect(200);
+  });
+});

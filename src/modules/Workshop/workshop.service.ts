@@ -5,8 +5,9 @@ import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { MIN_SEAT_PRICE_CENTS, seatRule } from '../SeatPayment/seatPayment.rules';
+import { closeEvent } from '../SeatPayment/eventCancel';
 import {
-  assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, refundEvent, resumeSeatPayment, seatKey, seatMoney,
+  assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
 import { TAKEN_STATUSES, workshopCancelled } from '../SeatPayment/seatPayment.store';
 import { assertAreaOpen } from '../SignupArea/signupArea.service';
@@ -142,13 +143,14 @@ export async function updateWorkshop(hostId: string, id: string, patch: Partial<
  * Host (or admin, hostId = null) cancels: the workshop gets `cancelledAt` (hidden, cannot be joined) and everyone who paid is
  * refunded in full. Running it again finishes refunds that failed the first time.
  */
-export async function cancelWorkshop(hostId: string | null, id: string, now = new Date()) {
+export async function cancelWorkshop(hostId: string | null, id: string, now = new Date(), reason?: string) {
   const w = await prisma.workshop.findUnique({ where: { id }, select: { hostId: true, title: true, startsAt: true, cancelledAt: true } });
   if (!w || (hostId && w.hostId !== hostId)) throw notFound();
   if (!workshopCancelled(w) && w.startsAt <= now) throw new AppError(httpStatus.BAD_REQUEST, 'This workshop has already started.');
-  if (await eventNeedsStripe('workshop', id)) assertCardPayments();
-  if (!workshopCancelled(w)) await prisma.workshop.update({ where: { id }, data: { cancelledAt: now } });
-  const res = await refundEvent('workshop', id, w.title);
+  const paid = await eventNeedsStripe('workshop', id);
+  if (paid) assertCardPayments();
+  const first = (await prisma.workshop.updateMany({ where: { id, cancelledAt: null }, data: { cancelledAt: now } })).count === 1;
+  const res = await closeEvent('workshop', { id, hostId: w.hostId, title: w.title }, { byHost: !!hostId, first, paid, reason });
   return { cancelled: true, ...res };
 }
 

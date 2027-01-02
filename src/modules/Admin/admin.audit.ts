@@ -48,7 +48,8 @@ export async function withAudit<T>(
  * Admin cancel with refunds. Stripe runs outside a transaction, so the audit row follows the result.
  * A refund that fails part way is logged too: by then the event is cancelled and some people may have their money back.
  */
-export async function auditCancel<T extends Record<string, unknown>>(adminId: string, action: string, target: string, run: () => Promise<T>): Promise<T> {
+export async function auditCancel<T extends Record<string, unknown>>(adminId: string, action: string, target: string, run: () => Promise<T>, reason?: string): Promise<T> {
+  const why = reason ? { reason } : {};
   let out: T;
   try {
     out = await run();
@@ -57,12 +58,12 @@ export async function auditCancel<T extends Record<string, unknown>>(adminId: st
     // 400 and 404 are refused before anything changes.
     if (status !== httpStatus.BAD_REQUEST && status !== httpStatus.NOT_FOUND) {
       const error = err instanceof AppError ? err.message : 'Unexpected error';
-      await withAudit(adminId, action, target, { failed: true, status, error }, async () => undefined)
+      await withAudit(adminId, action, target, { failed: true, status, error, ...why }, async () => undefined)
         .catch((auditErr) => logger.error({ err: auditErr, action, target }, 'audit entry for failed cancel not written'));
     }
     throw err;
   }
-  return withAudit(adminId, action, target, out, async () => out);
+  return withAudit(adminId, action, target, { ...out, ...why }, async () => out);
 }
 
 const requireRole = (message: string, ...roles: AdminRole[]) => (_req: Request, res: Response, next: NextFunction) => {

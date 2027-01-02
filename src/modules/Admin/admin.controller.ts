@@ -4,6 +4,7 @@ import { pageMeta, parsePage, str } from '../../lib/pagination';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
 import { listOffAppSigns } from './admin.offApp';
+import { setMeetupApproval } from './admin.meetups';
 import { AdminOffers } from './admin.offers';
 import { AdminSuspension } from './admin.suspension';
 import { AdminService } from './admin.service';
@@ -55,7 +56,7 @@ export const AdminController = {
   listStrikes: list('Strikes', (p, q) => AdminService.listStrikes(p, q)),
   listMeetups: list('Meetups', (p, q) => AdminService.listMeetups(p, q)),
   listWorkshops: list('Workshops', (p, q) => AdminService.listWorkshops(p, q)),
-  setMeetupApproval: act('Meetup updated', (req, res) => AdminService.setMeetupApproval(adminId(res), req.params.id, req.body.approved)),
+  setMeetupApproval: act('Meetup updated', (req, res) => setMeetupApproval(adminId(res), req.params.id, req.body.approved, req.body.reason)),
   listOffers: list('Offers', (p, q) => AdminOffers.list(p, q)),
   hideOffer: act('Offer hidden', (req, res) => AdminOffers.hide(adminId(res), req.params.id, req.body.reason)),
   unhideOffer: act('Offer shown again', (req, res) => AdminOffers.unhide(adminId(res), req.params.id)),

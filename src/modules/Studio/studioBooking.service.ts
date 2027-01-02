@@ -5,8 +5,7 @@ import { codedError } from '../../errors/AppError';
 import { logger } from '../../lib/logger';
 import type { Page } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
-import { isMakoraClient, lockCreator, makoraClientError, notFound, studioSettings } from './studio.rules';
-import { isTimeZone } from './studio.time';
+import { firstTimeZone, isMakoraClient, lockCreator, makoraClientError, notFound, studioSettings } from './studio.rules';
 import { mailRequest } from './studioBooking.notice';
 import { busyTimes, OPEN_REQUEST } from './studioBooking.times';
 import { MIN_CARD_CENTS, percentOf } from './studioInvoice.money';
@@ -38,12 +37,10 @@ export async function setBookingLink(creatorId: string, on: boolean) {
       throw conflict('Finish your payout setup to take deposits, or offer a service without one.', 'STUDIO_PAYOUT_NOT_READY');
     }
   }
-  // Settings are saved for the first time: start with the zone of the weekly hours.
-  const zone = (c.availability as { timezone?: unknown } | null)?.timezone;
   await prisma.studioProfile.upsert({
     where: { creatorId },
     update: { bookingLinkOn: on },
-    create: { creatorId, bookingLinkOn: on, ...(typeof zone === 'string' && isTimeZone(zone) ? { timeZone: zone } : {}) },
+    create: { creatorId, bookingLinkOn: on, ...(await firstTimeZone(creatorId)) },
   });
   return bookingLink(creatorId);
 }

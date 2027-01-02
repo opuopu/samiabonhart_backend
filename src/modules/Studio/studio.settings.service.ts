@@ -8,7 +8,7 @@ import { hadStudio } from './studio.access';
 import { encryptTaxId, taxIdLast4 } from './studio.crypto';
 import { LOGO_MAX_BYTES, LOGO_TYPES } from './studio.fileTypes';
 import { storageUse, studioFileUrl, usableFile } from './studio.files.service';
-import { studioSettings } from './studio.rules';
+import { firstTimeZone, studioSettings } from './studio.rules';
 import { TSettingsInput } from './studio.validation';
 
 /** For every signed-in user. Clients, and creators without a profile, simply do not have Studio. */
@@ -65,7 +65,7 @@ async function update(creatorId: string, input: TSettingsInput) {
     ...(welcomeSeen ? { welcomeSeenAt: now } : {}),
     ...(setupDismissed ? { setupDismissedAt: now } : {}),
   } satisfies Prisma.StudioProfileUncheckedUpdateInput;
-  await prisma.studioProfile.upsert({ where: { creatorId }, update: data, create: { creatorId, ...data } });
+  await prisma.studioProfile.upsert({ where: { creatorId }, update: data, create: { creatorId, ...(await firstTimeZone(creatorId)), ...data } });
   return get(creatorId);
 }
 

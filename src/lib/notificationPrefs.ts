@@ -13,7 +13,7 @@ export type TNotificationTopic = (typeof NOTIFICATION_TOPICS)[number];
 /** Makora Studio messages (ADR-0026). Each can be muted for push and for email on its own. */
 export const STUDIO_TYPES = [
   'studio.invoice_viewed', 'studio.invoice_paid', 'studio.invoice_overdue', 'studio.payment_disputed', 'studio.contract_signed',
-  'studio.contract_declined', 'studio.booking_request', 'studio.event_reminder', 'studio.plan_ended',
+  'studio.contract_declined', 'studio.booking_request', 'studio.event_reminder', 'studio.plan_ended', 'studio.file_infected',
 ] as const;
 
 const on = z.boolean().optional();

@@ -5,7 +5,8 @@ import { isStudio, studioGraceDays } from '../lib/plus';
 import { prisma } from '../lib/prisma';
 import { ruleNumber } from '../lib/ruleNumber';
 import { onceForEvent } from '../lib/webhookEvent';
-import { removeObjects } from '../modules/Studio/studio.files.storage';
+import { scanWaitingFiles } from '../modules/Studio/studio.files.scan';
+import { abortParts, removeObjects } from '../modules/Studio/studio.files.storage';
 import { studioOn } from '../modules/Studio/studio.access';
 import { studioSettings } from '../modules/Studio/studio.rules';
 import { localTimeText, timeNote } from '../modules/Studio/studio.time';
@@ -51,6 +52,23 @@ export async function runStudioEventReminders(now = new Date()): Promise<number>
   return sent;
 }
 
+/** Virus scan of new uploads that wait, and of files saved before there was a scanner. */
+export const runStudioFileScan = (): Promise<number> => scanWaitingFiles();
+
+/** Parts of unfinished uploads go first. A file whose parts stay keeps its row and is tried again next time. */
+async function abortOpenUploads<T extends { id: string; storageKey: string; uploadId: string | null }>(files: T[]): Promise<T[]> {
+  const ready: T[] = [];
+  for (const f of files) {
+    try {
+      if (f.uploadId) await abortParts(f.storageKey, f.uploadId);
+      ready.push(f);
+    } catch (err) {
+      logger.warn({ err, fileId: f.id }, 'unfinished Studio upload not aborted yet');
+    }
+  }
+  return ready;
+}
+
 /**
  * Deleted files, refused files, and uploads that were never finished. A deleted file goes one day before
  * STUDIO_FILE_KEEP_DAYS are over, so a day is left to try again when storage fails.
@@ -68,12 +86,13 @@ export async function runStudioFileCleanup(now = new Date()): Promise<number> {
   let gone = 0;
   let after = '';
   for (;;) {
-    const files = await prisma.studioFile.findMany({ where: { ...where, id: { gt: after } }, select: { id: true, storageKey: true }, orderBy: { id: 'asc' }, take: BATCH });
+    const files = await prisma.studioFile.findMany({ where: { ...where, id: { gt: after } }, select: { id: true, storageKey: true, uploadId: true }, orderBy: { id: 'asc' }, take: BATCH });
     if (!files.length) return gone;
     try {
       // Storage first: when it fails, the rows stay and the next run tries again.
-      await removeObjects(files.map((f) => f.storageKey));
-      gone += (await prisma.studioFile.deleteMany({ where: { id: { in: files.map((f) => f.id) } } })).count;
+      const ready = await abortOpenUploads(files);
+      await removeObjects(ready.map((f) => f.storageKey));
+      gone += (await prisma.studioFile.deleteMany({ where: { id: { in: ready.map((f) => f.id) } } })).count;
     } catch (err) {
       logger.warn({ err, files: files.length }, 'deleted Studio files not removed yet');
     }

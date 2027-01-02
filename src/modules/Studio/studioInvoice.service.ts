@@ -9,6 +9,7 @@ import { prisma } from '../../lib/prisma';
 import { readStoredObject } from '../Upload/upload.service';
 import { decryptTaxId } from './studio.crypto';
 import { isMakoraClient, makoraClientError, notFound, ownClient, ownProject, studioSettings } from './studio.rules';
+import { stillScanning } from './studio.files.service';
 import { downloadLink } from './studio.files.storage';
 import { LOGO_MAX_BYTES, STUDIO_FILE_URL_SECONDS } from './studio.fileTypes';
 import { putStudioObject, studioKeyPrefix } from './studio.storage';
@@ -283,6 +284,9 @@ export async function sendInvoice(creatorId: string, id: string) {
     if (!inv) return notFound('Invoice');
     if (inv.status !== 'DRAFT') return alreadySent();
     if (inv.clientId !== before.clientId) return conflict('This invoice has just changed. Check it and send again.', 'STUDIO_INVOICE_CHANGED');
+    if (await tx.studioFile.count({ where: { invoiceId: id, status: 'SCANNING', deletedAt: null } })) {
+      return stillScanning('A file on this invoice is still being checked for viruses. Send it in a minute, or remove the file.');
+    }
     if (!inv.lines.length) return codedError(httpStatus.BAD_REQUEST, 'Add at least one line.', 'STUDIO_INVOICE_EMPTY');
     // Worked out once more from the saved lines: this is what the client will pay.
     const totals = invoiceTotals(inv.lines, inv.discountCents, inv.taxBp);

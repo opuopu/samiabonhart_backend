@@ -1,5 +1,6 @@
 import httpStatus from 'http-status';
-import AppError from '../../errors/AppError';
+import AppError, { codedError } from '../../errors/AppError';
+import { isScannerConfigured } from '../../lib/clamd';
 
 // Same limits as the admin Business rules page (rulesMeta.ts), for the Makora Studio rules (ADR-0026).
 type Limit = { label: string; min: number; max: number; whole: boolean };
@@ -24,6 +25,10 @@ export const isStudioRule = (key: string) => key.startsWith('STUDIO_');
 export function assertStudioRule(key: string, value: unknown): void {
   if (key === 'STUDIO_ENABLED') {
     if (typeof value !== 'boolean') throw bad('Makora Studio must be true or false');
+    // Creators and their clients open each other's files, so none may go unscanned (ADR-0026).
+    if (value && process.env.NODE_ENV === 'production' && !isScannerConfigured()) {
+      throw codedError(httpStatus.CONFLICT, 'Set up the virus scanner first: add CLAMAV_HOST on the server, then switch Makora Studio on.', 'STUDIO_SCANNER_MISSING');
+    }
     return;
   }
   const limit = Object.prototype.hasOwnProperty.call(LIMITS, key) ? LIMITS[key] : undefined;

@@ -4,6 +4,10 @@ const MB = 1024 * 1024;
 export const STUDIO_FILE_MAX_BYTES = 50 * MB;
 export const STUDIO_VIDEO_MAX_BYTES = 500 * MB;
 export const STUDIO_FILE_URL_SECONDS = 300;
+/** One piece of a large upload. Storage takes 5 MB at least, and the same size for all but the last. */
+export const STUDIO_PART_BYTES = 8 * MB;
+/** Longer than a single link: a phone sends many parts one after another. */
+export const STUDIO_PART_URL_SECONDS = 3600;
 /** Logos are drawn into PDFs, and the PDF library reads only these two. */
 export const LOGO_TYPES = ['image/jpeg', 'image/png'];
 export const LOGO_MAX_BYTES = 5 * MB;

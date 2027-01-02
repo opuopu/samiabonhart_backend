@@ -10,7 +10,7 @@ import { runPlusTrialReminders } from './plusTrialJobs';
 import { runStudioDepositRefunds, runStudioRequestExpiry } from './studioBookingJobs';
 import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
 import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './studioInvoiceJobs';
-import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
+import { runStudioEventReminders, runStudioFileCleanup, runStudioFileScan, runStudioPlanEnded } from './studioJobs';
 import { runStudioAccountFiles, runStudioClientPurge, runStudioRecordExpiry } from './studioRetentionJobs';
 import { runDeliveryPreviews } from '../modules/Booking/booking.preview';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
@@ -55,6 +55,7 @@ const JOBS: TJob[] = [
   { name: 'studio-invoice-reminder', everyMs: 15 * 60 * 1000, run: () => runStudioReminders() },
   { name: 'studio-invoice-overdue', everyMs: 15 * 60 * 1000, run: () => runStudioOverdue() },
   { name: 'studio-payment-check', everyMs: 5 * 60 * 1000, run: () => runStudioPaymentCheck() },
+  { name: 'studio-file-scan', run: () => runStudioFileScan() },
   { name: 'studio-file-cleanup', everyMs: 60 * 60 * 1000, run: () => runStudioFileCleanup() },
   { name: 'studio-account-files', everyMs: 60 * 60 * 1000, run: () => runStudioAccountFiles() },
   { name: 'studio-client-purge', everyMs: 60 * 60 * 1000, run: () => runStudioClientPurge() },

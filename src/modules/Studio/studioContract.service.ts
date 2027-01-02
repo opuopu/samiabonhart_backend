@@ -17,6 +17,7 @@ import {
   assertOpen, consentOf, contractNotFound, copyKeyFor, creatorSignatureOf, documentNumber, documentOf, fileHashOf, INCLUDE, noPortfolioOf, sentKey, sha256,
   signaturesOf, statusNow, TContract, TCreatorSignature, textToSign, timeZoneOf, TSigner, withContract, withEntry,
 } from './studioContract.shared';
+import { usableFile } from './studio.files.service';
 import { ensureSignedPdf } from './studioContract.sign';
 import {
   buildDocument, CONSENT_SHORT, CONSENT_TEXT, depositTooHigh, documentText, missingFields, OWN_PDF, readFields, TDocument, TFieldValues,
@@ -107,8 +108,7 @@ async function checkProject(creatorId: string, clientId: string, projectId: stri
 }
 
 async function ownPdfFile(creatorId: string, fileId: string) {
-  const file = await prisma.studioFile.findFirst({ where: { id: fileId, creatorId, status: 'READY', deletedAt: null } });
-  if (!file) throw notFound('File');
+  const file = await usableFile(creatorId, fileId);
   if (file.mime !== 'application/pdf') throw pdfError('Please choose a PDF file.');
   return file;
 }

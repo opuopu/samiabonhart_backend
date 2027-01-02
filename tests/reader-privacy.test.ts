@@ -15,11 +15,14 @@ vi.mock('../src/modules/Moderation/moderation.service', async (actual) => ({
   visibleOnly: async (rows: any[], of: (r: any) => string) => rows.filter((r) => !h.hidden.has(of(r))),
 }));
 
+import { BlockService } from '../src/modules/Block/block.service';
+import { DiscoveryService, eligible } from '../src/modules/Discovery/discovery.service';
 import { attendeesFor } from '../src/modules/Meetup/meetup.attendees';
 import { MeetupChatService } from '../src/modules/MeetupChat/meetupChat.service';
 import { OfferService } from '../src/modules/Offer/offer.service';
 import { PortfolioService } from '../src/modules/Portfolio/portfolio.service';
 import { ProfileService } from '../src/modules/Profile/profile.service';
+import { ProfileViewService } from '../src/modules/ProfileView/profileView.service';
 import { ReviewService } from '../src/modules/Review/review.service';
 
 const LIVE = { status: 'APPROVED', idStatus: 'VERIFIED', payoutReady: true, marketOpen: true };
@@ -86,7 +89,7 @@ describe('reviews of a creator', () => {
     h.db.creatorProfile.rows[0].marketOpen = false;
     expect(await list('stranger')).toEqual([]);
     expect(await list('maker')).toHaveLength(1);
-    expect((await ReviewService.listForCreator('stranger', 'nobody', PAGE)).rows).toEqual([]);
+    await expect(ReviewService.listForCreator('stranger', 'nobody', PAGE)).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('the answer to a reply does not carry the tip either', async () => {
@@ -124,6 +127,67 @@ describe('the creator page', () => {
     const asked = (h.db.user.findUnique.mock.calls[0] as any)[0].select;
     for (const k of ['email', 'phone', 'lat', 'lng', 'placeName']) expect(asked).not.toHaveProperty(k);
     expect(asked.creator.select).not.toHaveProperty('availability');
+  });
+});
+
+describe('blocked, either way', () => {
+  const pages: Record<string, (viewer: string, known?: boolean) => Promise<unknown>> = {
+    profile: (v, known = true) => ProfileService.getPublicByHandle(v, known ? 'maya' : 'nobody'),
+    creator: (v, known = true) => DiscoveryService.getCreator(v, known ? 'maker' : 'nobody'),
+    reviews: (v, known = true) => ReviewService.listForCreator(v, known ? 'cp' : 'nobody', PAGE),
+    offers: (v, known = true) => OfferService.listForCreator(v, known ? 'cp' : 'nobody'),
+    portfolio: (v, known = true) => PortfolioService.listForCreator(v, known ? 'cp' : 'nobody'),
+  };
+  const answer = (p: Promise<unknown>) => p.then(() => 'shown', (e) => `${e.statusCode} ${e.message}`);
+  const block = (blockerId: string, blockedId: string) => h.db.block.create({ data: { blockerId, blockedId } });
+  const book = (over: object) => h.db.booking.create({ data: { clientId: 'ana', creatorId: 'cp', creator: { userId: 'maker' }, ...over } });
+  beforeEach(() => {
+    const creator = { id: 'cp', displayName: 'Maya', online: false, availableUntil: null, ratingSum: 0, ratingCount: 0, genres: [], ...LIVE, offers: [] };
+    const row = { ...person('maker'), handle: 'maya', coverUrl: null, suspendedAt: null, lat: null, lng: null, mapVisibility: 'EVERYONE', creator };
+    h.db.user.findUnique = async ({ where }: any) => (where.handle === 'maya' ? row : null);
+    h.db.user.findFirst = async ({ where }: any) => (where.id === 'maker' ? row : null);
+    // The stand-in tables do not follow the creator of a booking.
+    h.db.booking.count = async ({ where: { OR, status, acceptedAt } }: any) =>
+      h.db.booking.rows.filter((b: any) => OR.some((o: any) => o.clientId === b.clientId && o.creator.userId === b.creator.userId) && !status.notIn.includes(b.status) && acceptedAt && b.acceptedAt).length;
+  });
+
+  it.each(Object.keys(pages))('%s: the same answer as for an unknown person; others and the person see it as before', async (name) => {
+    const page = pages[name];
+    await block('maker', 'ana');
+    await block('ben', 'maker');
+    const unknown = await answer(page('ana', false));
+    expect(unknown).toMatch(/^404/);
+    expect(await answer(page('ana'))).toBe(unknown);
+    expect(await answer(page('ben'))).toBe(unknown);
+    expect(await answer(page('cleo'))).toBe('shown');
+    expect(await answer(page('maker'))).toBe('shown');
+  });
+
+  it.each(Object.keys(pages))('%s: shown while an accepted booking is open, not for a request or a finished one', async (name) => {
+    await block('maker', 'ana');
+    await book({ status: 'REQUESTED', acceptedAt: null });
+    await book({ status: 'RELEASED', acceptedAt: new Date() });
+    expect(await answer(pages[name]('ana'))).toMatch(/^404/);
+    await book({ status: 'DELIVERED', acceptedAt: new Date() });
+    expect(await answer(pages[name]('ana'))).toBe('shown');
+  });
+
+  it('no profile view is counted for a blocked person', async () => {
+    vi.mocked(ProfileViewService.record).mockClear();
+    await block('maker', 'ana');
+    await answer(pages.profile('ana'));
+    expect(ProfileViewService.record).not.toHaveBeenCalled();
+  });
+
+  it('search, map, home and remote share one filter that leaves out both directions', () => {
+    const sql = eligible('ana').map((s) => s.strings.join('?')).join(' ');
+    expect(sql).toMatch(/NOT EXISTS \(SELECT 1 FROM "blocks" b WHERE \(b."blockerId" = \? AND b."blockedId" = u."id"\) OR \(b."blockerId" = u."id" AND b."blockedId" = \?\)\)/);
+  });
+
+  it('my list of blocked people stays, and only mine', async () => {
+    await block('ana', 'maker');
+    await block('maker', 'ben');
+    expect((await BlockService.list('ana')).map((b) => b.blockedId)).toEqual(['maker']);
   });
 });
 

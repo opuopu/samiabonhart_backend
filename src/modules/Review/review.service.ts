@@ -3,6 +3,7 @@ import AppError from '../../errors/AppError';
 import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
+import { hiddenByBlock } from '../Block/block.hides';
 import { isLive } from '../CreatorProfile/creatorLive';
 import { hiddenUrls } from '../Moderation/moderation.service';
 import { reportedReviews } from '../Report/report.mine';
@@ -65,7 +66,8 @@ export const ReviewService = {
   /** Reviews about this creator only (not the creator's reviews of clients). Others see them while the creator is live, like the rest of the page. */
   async listForCreator(viewerId: string, creatorId: string, page: { skip: number; limit: number }) {
     const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
-    if (!creator || (creator.userId !== viewerId && !isLive(creator))) return { rows: [], total: 0 };
+    if (!creator || (await hiddenByBlock(viewerId, creator.userId))) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+    if (creator.userId !== viewerId && !isLive(creator)) return { rows: [], total: 0 };
     const where = { booking: { creatorId }, subject: { creator: { id: creatorId } } };
     const [rows, total] = await Promise.all([
       prisma.review.findMany({ where, orderBy: { createdAt: 'desc' }, skip: page.skip, take: page.limit, select: REVIEW_SELECT }),

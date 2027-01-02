@@ -11,6 +11,7 @@ import {
   MIN_FEATURED_RATING,
   UpgradeRequiredError,
 } from './discovery.constant';
+import { hiddenByBlock } from '../Block/block.hides';
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
 import { isAvailableNow } from '../CreatorProfile/availableNow';
 import { LIVE_SQL, LIVE_WHERE } from '../CreatorProfile/creatorLive';
@@ -319,15 +320,7 @@ const search = (userId: string, q: CreatorsQuery & { q: string }) => run(userId,
 async function getCreator(viewerId: string, creatorUserId: string) {
   const [plus, free] = await Promise.all([isPlus(viewerId), getBusinessRule<number>('FREE_MAX_RADIUS_MI')]);
 
-  const blocked = await prisma.block.findFirst({
-    where: {
-      OR: [
-        { blockerId: viewerId, blockedId: creatorUserId },
-        { blockerId: creatorUserId, blockedId: viewerId },
-      ],
-    },
-    select: { blockerId: true },
-  });
+  const blocked = await hiddenByBlock(viewerId, creatorUserId);
   const user = blocked
     ? null
     : await prisma.user.findFirst({

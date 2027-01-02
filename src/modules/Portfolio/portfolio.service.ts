@@ -3,6 +3,7 @@ import AppError from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
 import { isPlus } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
+import { hiddenByBlock } from '../Block/block.hides';
 import { isLive } from '../CreatorProfile/creatorLive';
 import { getOwnCreator } from '../CreatorProfile/creatorProfile.service';
 import { isOwnMediaUrl } from '../Upload/upload.service';
@@ -57,7 +58,8 @@ const listAll = (creatorId: string) =>
  */
 const listForCreator = async (viewerId: string, creatorId: string) => {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
-  if (!creator || (creator.userId !== viewerId && !isLive(creator))) return [];
+  if (!creator || (await hiddenByBlock(viewerId, creator.userId))) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+  if (creator.userId !== viewerId && !isLive(creator)) return [];
   const items = (await visibleOnly(await listAll(creatorId), (i) => i.mediaUrl)).map(({ id, mediaUrl, kind }) => ({ id, mediaUrl, kind }));
   if (await isPlus(creator.userId)) return items;
   return items.slice(0, await getBusinessRule<number>('FREE_PORTFOLIO_LIMIT'));

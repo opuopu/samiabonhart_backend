@@ -19,6 +19,7 @@ vi.mock('../src/lib/prisma', () => ({
     $queryRaw: m.queryRaw,
     user: { findUnique: m.userFind, findFirst: m.userFindFirst },
     block: { findFirst: m.blockFind },
+    booking: { count: vi.fn().mockResolvedValue(0) },
     profileView: { create: m.viewCreate, count: m.viewCount, findMany: m.viewMany },
     city: { findMany: vi.fn() },
   },

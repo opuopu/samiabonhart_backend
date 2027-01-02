@@ -5,6 +5,7 @@ vi.mock('../src/lib/prisma', () => ({
   prisma: {
     portfolioItem: { findMany: m.findMany, deleteMany: m.deleteMany, delete: m.del },
     creatorProfile: { findUnique: m.creator },
+    block: { findFirst: vi.fn(async () => null) },
   },
 }));
 vi.mock('../src/lib/plus', () => ({ isPlus: m.isPlus }));

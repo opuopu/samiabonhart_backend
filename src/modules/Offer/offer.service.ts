@@ -5,6 +5,7 @@ import { getBusinessRule } from '../../lib/businessRules';
 import { contactBlocked, firstBlockedField } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
+import { hiddenByBlock } from '../Block/block.hides';
 import { isLive } from '../CreatorProfile/creatorLive';
 import { getOwnCreator } from '../CreatorProfile/creatorProfile.service';
 import { recordViolation } from '../Strike/violation.service';
@@ -142,7 +143,8 @@ const goalHints = async (userId: string, offer: TGoalOffer) => {
 
 const listForCreator = async (viewerId: string, creatorId: string) => {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
-  if (!creator || (creator.userId !== viewerId && !isLive(creator))) return [];
+  if (!creator || (await hiddenByBlock(viewerId, creator.userId))) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+  if (creator.userId !== viewerId && !isLive(creator)) return [];
   const offers = await prisma.offer.findMany({ where: { creatorId, ...LISTED_OFFER }, orderBy: { priceCents: 'asc' } });
   return offersFor(viewerId, creator.userId, offers);
 };

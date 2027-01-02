@@ -352,7 +352,7 @@ describe('deleting the account', () => {
   it('keeps sent invoices, payments and signed contracts with their names, removes the rest', async () => {
     const m = await maker('wes', 'STUDIO');
     await call(m, 'patch', '/settings', { businessName: 'Wes Photo', taxId: '99-8887776' });
-    const a = await made(m, '/clients', { name: 'Petra Quinn', email: 'petra@quinn.co', phone: '555', notes: 'likes tea' });
+    const a = await made(m, '/clients', { name: 'Petra Quinn', email: 'petra@quinn.co', phone: '555-0142', notes: 'likes tea' });
     await made(m, '/clients', { name: 'Draft Only', email: 'draft@only.co' });
     await made(m, '/projects', { clientId: a.id, name: 'Petra wedding' });
     const sent = await prisma.studioInvoice.create({

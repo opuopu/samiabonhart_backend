@@ -9,6 +9,7 @@ import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
 import { cityCounts, cityKey, plusNow } from './admin.gaps';
 import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
+import { assertBusinessRule } from './admin.ruleChecks';
 import { assertStudioRule, isStudioRule } from './admin.studioRules';
 import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
 import { tell } from '../../lib/tell';
@@ -413,6 +414,7 @@ export const AdminService = {
     if (key === 'REMOTE_SESSIONS_ENABLED' && value === true && !isDailyConfigured()) throw new AppError(httpStatus.CONFLICT, 'Add the Daily key on the server before switching this on');
     if (key === SIGNUP_AREA_RULE && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'The sign-up limit must be true or false');
     if (key === 'CREATOR_AUTO_APPROVE' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Auto-approve must be true or false');
+    await assertBusinessRule(key, value);
     const limitStarts = key === SIGNUP_AREA_RULE && value === true && !(await isAreaLimited());
     const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note: reason }, async (tx) => {
       if (limitStarts) await admitMembers(tx);

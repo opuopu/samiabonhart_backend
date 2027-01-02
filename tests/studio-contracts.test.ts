@@ -262,6 +262,10 @@ describe('the templates', () => {
     expect(at('USAGE_RIGHTS', LICENCE_FIELDS, 3)).toBe('Licence');
   });
 
+  it('leaves out a full stop before a comma', () => {
+    expect(text('CONTENT_SHOOT', { ...FIELDS, services: 'Menu photos and the kitchen team.' })).toContain('the kitchen team, on ');
+  });
+
   it('read well with optional fields filled and empty', () => {
     const { startTime: _a, hours: _b, format: _c, deliveryMethod: _d, ...bare } = FIELDS;
     const full = text('CONTENT_SHOOT', { ...FIELDS, hours: 1, lateFeePercent: 1.5, extraRevisionRate: '$60 per extra round', releases: 'Studio Inc.' });

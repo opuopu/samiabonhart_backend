@@ -74,6 +74,8 @@ function c(strings: TemplateStringsArray, ...parts: TRun[][]): TRun[] {
   const out: TRun[] = [];
   const add = (r: TRun) => {
     const last = out[out.length - 1];
+    // "... the kitchen team." in the middle of a sentence: no full stop before the comma.
+    if (last?.fill && !r.fill && r.text.startsWith(',')) last.text = last.text.replace(/(?<!\.)\.$/, '');
     const text = last?.fill && !r.fill && last.text.endsWith('.') && r.text.startsWith('.') ? r.text.slice(1) : r.text;
     if (!text) return;
     if (last && !last.fill && !r.fill) last.text += text;

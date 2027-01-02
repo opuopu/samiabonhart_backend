@@ -1,3 +1,4 @@
+import type { Prisma } from '../../../generated/prisma/client';
 import { prisma } from '../../lib/prisma';
 import { meetupCancelled, TAKEN_STATUSES } from '../SeatPayment/seatPayment.store';
 
@@ -6,7 +7,7 @@ import { meetupCancelled, TAKEN_STATUSES } from '../SeatPayment/seatPayment.stor
 export type THostedState = 'WAITING' | 'APPROVED' | 'NOT_APPROVED' | 'CANCELLED' | 'PAST';
 type TStateOf = { id: string; approved: boolean; cancelledAt: Date | null; startsAt: Date };
 
-/** Written when the host changes a meetup whose approval was taken back, so it waits again. */
+/** Written when the host changes a meetup that is not approved, so it waits again. */
 export const SENT_AGAIN = 'MEETUP_SENT_AGAIN';
 const ACTIONS = ['MEETUP_REJECT', 'MEETUP_CANCEL', 'MEETUP_APPROVE', SENT_AGAIN];
 
@@ -16,9 +17,9 @@ const reasonOf = (meta: unknown) => {
 };
 
 /** The last decision about each meetup, from the audit log. */
-async function decisions(ids: string[]) {
+async function decisions(ids: string[], db: Prisma.TransactionClient = prisma) {
   const rows = ids.length
-    ? await prisma.auditLog.findMany({
+    ? await db.auditLog.findMany({
       where: { target: { in: ids.map((id) => `meetup:${id}`) }, action: { in: ACTIONS } },
       orderBy: { at: 'asc' },
       select: { target: true, action: true, meta: true },
@@ -40,7 +41,14 @@ export async function hostedStates(rows: TStateOf[], now = new Date()) {
 }
 
 /** True while the last decision is that this meetup is not approved. */
-export const wasRejected = async (id: string) => (await decisions([id])).get(id)?.action === 'MEETUP_REJECT';
+export const wasRejected = async (id: string, db?: Prisma.TransactionClient) => (await decisions([id], db)).get(id)?.action === 'MEETUP_REJECT';
+
+/** For staff: the meetups that are not approved now, with the reason. The others without approval still wait. */
+export async function rejectedMeetups(): Promise<Map<string, string | null>> {
+  const open = await prisma.meetup.findMany({ where: { approved: false, cancelledAt: null }, select: { id: true } });
+  const last = await decisions(open.map((m) => m.id));
+  return new Map([...last].filter(([, d]) => d.action === 'MEETUP_REJECT').map(([id, d]) => [id, d.reason]));
+}
 
 /** Every meetup this person hosts, newest start first. No Plus needed: a host whose Plus ended can still see and cancel. */
 export async function hostedMeetups(hostId: string, now = new Date()) {

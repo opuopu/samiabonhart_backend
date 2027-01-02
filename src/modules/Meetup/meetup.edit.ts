@@ -31,7 +31,7 @@ function changedText(time: boolean, place: boolean, paid: boolean) {
 /**
  * The host edits a meetup that has not started. With people booked the price is fixed, a new time or place gives each
  * of them a full refund until the start, and Makora is informed. Without bookings a new title, time or place is
- * approved again first. A booked meetup is not moved in its last 24 hours, nor to a start within 24 hours. Sending the same values again changes nothing and tells nobody.
+ * approved again first. A meetup that is not approved waits again after any change. A booked meetup is not moved in its last 24 hours, nor to a start within 24 hours. Sending the same values again changes nothing and tells nobody.
  */
 export async function updateMeetup(hostId: string, id: string, patch: TMeetupPatch, now = new Date()) {
   const before = await prisma.meetup.findUnique({ where: { id } });
@@ -40,8 +40,6 @@ export async function updateMeetup(hostId: string, id: string, patch: TMeetupPat
   // Only what really changes is checked, so an old value that a newer rule would refuse does not block an edit.
   if (patch.capacity !== undefined && patch.capacity !== before.capacity) await assertMeetupCapacity(patch.capacity);
   if (patch.priceCents !== undefined && patch.priceCents !== before.priceCents) await assertMeetupPrice(hostId, patch.priceCents);
-
-  const rejected = !before.approved && (await wasRejected(id));
 
   const out = await prisma.$transaction(async (tx) => {
     await lockMeetup(tx, id);
@@ -100,8 +98,9 @@ export async function updateMeetup(hostId: string, id: string, patch: TMeetupPat
     if (moved && next.lat != null && next.lng != null) {
       await tx.$executeRaw`UPDATE "meetups" SET "location" = ST_SetSRID(ST_MakePoint(${next.lng}, ${next.lat}), 4326)::geography WHERE "id" = ${id}`;
     }
-    if (rejected && (text || time || moved)) {
-      await tx.auditLog.create({ data: { adminId: null, action: SENT_AGAIN, target: `meetup:${id}`, meta: { userId: hostId } } });
+    // Read under the lock, so a rejection that came in meanwhile counts. Any change may answer the reason, also the price.
+    if (!m.approved && (await wasRejected(id, tx))) {
+      await tx.auditLog.create({ data: { at: new Date(), adminId: null, action: SENT_AGAIN, target: `meetup:${id}`, meta: { userId: hostId } } });
     }
     let informed: string | null = null;
     if ((title || time || place) && taken > 0) {

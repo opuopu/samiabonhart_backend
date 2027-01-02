@@ -4,6 +4,7 @@ import { BUSINESS_RULE_DEFAULTS } from '../../lib/businessRuleKeys';
 import { clearBusinessRuleCache, getBusinessRule } from '../../lib/businessRules';
 import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
+import { rejectedMeetups } from '../Meetup/meetup.hosting';
 import { issueStrike, Level } from '../Strike/strike.service';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { WITH_FILES, withFiles } from '../Attachment/attachment.out';
@@ -91,7 +92,7 @@ export const AdminService = {
       prisma.booking.count({ where: { status: 'DISPUTED' } }),
       prisma.report.count({ where: { status: 'OPEN' } }),
       prisma.creatorProfile.count({ where: { status: 'PENDING' } }),
-      prisma.meetup.count({ where: { approved: false, cancelledAt: null } }),
+      rejectedMeetups().then((no) => prisma.meetup.count({ where: { approved: false, cancelledAt: null, id: { notIn: [...no.keys()] } } })),
       prisma.booking.aggregate({ where: { status: 'RELEASED' }, _sum: { priceCents: true, platformFeeCents: true } }),
       prisma.moderationItem.count({ where: { status: 'FLAGGED' } }),
       prisma.creatorAccessRequest.count({ where: { status: 'PENDING' } }),
@@ -373,11 +374,16 @@ export const AdminService = {
 
   // ----- meetups -----
   async listMeetups(p: Page, q: Q) {
-    // approved=false is the waiting list: a cancelled meetup waits for nothing.
-    const where = q.approved === undefined ? {} : q.approved === 'true' ? { approved: true } : { approved: false, cancelledAt: null };
+    // state=WAITING|NOT_APPROVED|APPROVED. approved=false is the waiting list too. A cancelled meetup waits for nothing.
+    const state = str(q.state) ?? (q.approved === undefined ? undefined : q.approved === 'true' ? 'APPROVED' : 'WAITING');
+    const no = await rejectedMeetups();
+    const open = { approved: false, cancelledAt: null };
+    const where = state === 'APPROVED' ? { approved: true }
+      : state === 'WAITING' ? { ...open, id: { notIn: [...no.keys()] } }
+        : state === 'NOT_APPROVED' ? { ...open, id: { in: [...no.keys()] } } : {};
     const { rows, total } = await paged(p, prisma.meetup.findMany({ where, skip: p.skip, take: p.limit, orderBy: { startsAt: 'asc' } }), prisma.meetup.count({ where }));
     const counts = await seatCounts('meetup', rows.map((m) => m.id));
-    return { rows: rows.map((m) => ({ ...m, status: eventStatus(m), ...counts(m.id) })), total };
+    return { rows: rows.map((m) => ({ ...m, status: eventStatus(m), rejected: no.has(m.id), rejectReason: no.get(m.id) ?? null, ...counts(m.id) })), total };
   },
 
   // ----- workshops -----

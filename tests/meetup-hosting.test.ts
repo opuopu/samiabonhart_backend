@@ -106,10 +106,10 @@ describe('a meetup that waits for approval', () => {
     expect(data).not.toHaveProperty('stateReason');
   });
 
-  it('not approved: a change sends it again, seats or price alone do not', async () => {
+  it('not approved: any change sends it again, the same values do not', async () => {
     await add('no');
     await decide('no', 'MEETUP_REJECT', 'Add a public place');
-    await call('patch', '/no', 'host', { capacity: 8 });
+    await call('patch', '/no', 'host', { capacity: 5 });
     expect((await call('get', '/no', 'host')).body.data).toMatchObject({ state: 'NOT_APPROVED', stateReason: 'Add a public place' });
     await call('patch', '/no', 'host', { description: 'We meet at the gate' });
     expect((await call('get', '/no', 'host')).body.data).toMatchObject({ state: 'WAITING', stateReason: null });

@@ -9,7 +9,7 @@ vi.hoisted(() => {
 const h = vi.hoisted(() => {
   const model = (...fns: string[]) => Object.fromEntries(fns.map((f) => [f, vi.fn()]));
   const db: Record<string, any> = {
-    user: model('findUnique', 'update', 'updateMany'),
+    user: model('findUnique', 'update', 'updateMany', 'findMany'),
     adminUser: model('findUnique'),
     auditLog: model('create', 'findMany', 'count'),
     city: model('findMany'),
@@ -275,12 +275,14 @@ describe('cities and audit log', () => {
 
   it('audit rows have adminEmail, null when the user did it', async () => {
     db.auditLog.findMany.mockResolvedValue([
-      { id: 'l1', adminId: 'a1', action: 'X', admin: { email: 'staff@x.test' } }, { id: 'l2', adminId: null, action: 'Y', admin: null },
+      { id: 'l1', adminId: 'a1', action: 'X', target: 'x', admin: { email: 'staff@x.test' } }, { id: 'l2', adminId: null, action: 'Y', target: 'y', admin: null },
     ]);
     db.auditLog.count.mockResolvedValue(2);
+    db.user.findMany.mockResolvedValue([]);
     const r = await admin().get('/admin/audit-log').expect(200);
     expect(r.body.data).toEqual([
-      { id: 'l1', adminId: 'a1', action: 'X', adminEmail: 'staff@x.test' }, { id: 'l2', adminId: null, action: 'Y', adminEmail: null },
+      { id: 'l1', adminId: 'a1', action: 'X', target: 'x', adminEmail: 'staff@x.test', actorName: null, targetName: null },
+      { id: 'l2', adminId: null, action: 'Y', target: 'y', adminEmail: null, actorName: null, targetName: null },
     ]);
   });
 });

@@ -62,7 +62,7 @@ function freshDb() {
     studioBookingRequest: table('studioBookingRequest'),
   };
   for (const m of ['refreshToken', 'device', 'authCode', 'favorite', 'inspirationItem', 'notification', 'profileView',
-    'emptyStateSeen', 'idempotencyKey', 'creatorAccessRequest', 'offer', 'portfolioItem', 'userGenre', 'signupWaitlist', 'creatorGenre']) db[m] = table(m);
+    'emptyStateSeen', 'idempotencyKey', 'creatorAccessRequest', 'offer', 'portfolioItem', 'userGenre', 'signupWaitlist', 'creatorGenre', 'attachment', 'dataExport']) db[m] = table(m);
   db.$executeRaw = vi.fn();
   db.$transaction = vi.fn(async (cb: (tx: any) => unknown) => cb(db));
   return db;

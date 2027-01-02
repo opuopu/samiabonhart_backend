@@ -3,6 +3,7 @@ import AppError from '../../errors/AppError';
 import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
 import { getBusinessRule } from '../../lib/businessRules';
 import { prisma } from '../../lib/prisma';
+import { coverId, PERSON_SELECT, publicPerson } from '../../lib/publicPerson';
 import { assertMeetupAccess } from '../Strike/meetupAccess';
 import { recordViolation } from '../Strike/violation.service';
 
@@ -26,9 +27,15 @@ async function access(meetupId: string, userId: string, now: Date) {
 
 export async function listChat(meetupId: string, userId: string, now = new Date()) {
   const { closesAt, open } = await access(meetupId, userId, now);
-  const messages = await prisma.meetupChatMessage.findMany({
+  const rows = await prisma.meetupChatMessage.findMany({
     where: { meetupId }, orderBy: { createdAt: 'asc' }, take: 200,
-    select: { id: true, senderId: true, body: true, createdAt: true, sender: { select: { displayName: true, handle: true, avatarUrl: true } } },
+    select: { id: true, senderId: true, body: true, createdAt: true, sender: { select: PERSON_SELECT } },
+  });
+  // As in the list of people going: private browsing gives a first name and a photo, and no way to the profile.
+  const messages = rows.map(({ sender, ...m }) => {
+    const mine = m.senderId === userId;
+    const covered = !mine && (sender.privateBrowsing || !!sender.deletedAt);
+    return { ...m, senderId: covered ? coverId(meetupId, m.senderId) : m.senderId, sender: publicPerson(sender, mine) };
   });
   return { open, closesAt, messages };
 }

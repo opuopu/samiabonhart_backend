@@ -3,8 +3,12 @@ import AppError from '../../errors/AppError';
 import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
+import { isLive } from '../CreatorProfile/creatorLive';
+import { hiddenUrls } from '../Moderation/moderation.service';
+import { reportedReviews } from '../Report/report.mine';
 import { refreshTrusted } from '../Trusted/trusted.service';
 import { recordViolation } from '../Strike/violation.service';
+import { repliedReview, REVIEW_SELECT, reviewFor } from './review.view';
 
 const clean = async (userId: string, text?: string | null) => {
   const check = checkContact(text);
@@ -15,7 +19,6 @@ const clean = async (userId: string, text?: string | null) => {
 
 // One review per side per booking (ADR-0006). The client reviews the creator (counts toward the
 // creator rating); the creator reviews the client. The creator answers a review about them with `reply`.
-const PERSON = { displayName: true, handle: true, avatarUrl: true } as const;
 
 export const ReviewService = {
   async create(userId: string, input: { bookingId: string; rating: number; chips: string[]; text?: string; tipCents: number }) {
@@ -56,16 +59,19 @@ export const ReviewService = {
     await clean(userId, reply);
     const updated = await prisma.review.update({ where: { id: reviewId }, data: { reply } });
     tell(review.authorId, 'review.reply', { bookingId: review.bookingId, reviewId }, 'Reply to your review', 'The person you reviewed replied.');
-    return updated;
+    return repliedReview(updated);
   },
 
-  async listForCreator(creatorId: string, page: { skip: number; limit: number }) {
-    // Reviews about this creator only (not the creator's reviews of clients).
+  /** Reviews about this creator only (not the creator's reviews of clients). Others see them while the creator is live, like the rest of the page. */
+  async listForCreator(viewerId: string, creatorId: string, page: { skip: number; limit: number }) {
+    const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
+    if (!creator || (creator.userId !== viewerId && !isLive(creator))) return { rows: [], total: 0 };
     const where = { booking: { creatorId }, subject: { creator: { id: creatorId } } };
     const [rows, total] = await Promise.all([
-      prisma.review.findMany({ where, orderBy: { createdAt: 'desc' }, skip: page.skip, take: page.limit, include: { author: { select: PERSON }, subject: { select: PERSON } } }),
+      prisma.review.findMany({ where, orderBy: { createdAt: 'desc' }, skip: page.skip, take: page.limit, select: REVIEW_SELECT }),
       prisma.review.count({ where }),
     ]);
-    return { rows, total };
+    const [hiddenPhotos, reported] = await Promise.all([hiddenUrls(rows.map((r) => r.author.avatarUrl)), reportedReviews(viewerId, rows.map((r) => r.id))]);
+    return { rows: rows.map((r) => reviewFor(viewerId, r, { hiddenPhotos, reported })), total };
   },
 };

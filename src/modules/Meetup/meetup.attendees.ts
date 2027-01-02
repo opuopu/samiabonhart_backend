@@ -1,11 +1,10 @@
 import type { Prisma } from '../../../generated/prisma/client';
 import { prisma } from '../../lib/prisma';
+import { coverId, PERSON_SELECT, publicPerson, shortName } from '../../lib/publicPerson';
 import { isLive } from '../CreatorProfile/creatorLive';
 
-const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? '';
-
 export const ATTENDEE_SELECT = {
-  id: true, displayName: true, handle: true, avatarUrl: true, privateBrowsing: true,
+  id: true, ...PERSON_SELECT,
   creator: { select: { id: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } },
 } satisfies Prisma.UserSelect;
 
@@ -19,11 +18,11 @@ export async function blockedWith(userId: string): Promise<Set<string>> {
 
 /**
  * The people going, as this viewer may see them. Blocked either way: left out. Private browsing: first name and photo
- * as before, and nothing that leads to their profile. firstName and photoUrl stay for older apps.
+ * as before, and nothing that leads to their profile, so a stand-in for the user id too. firstName and photoUrl stay for older apps.
  */
-export async function attendeesFor(viewerId: string, rows: TAttendeeRow[], blocked: Set<string>) {
+export async function attendeesFor(viewerId: string, meetupId: string, rows: TAttendeeRow[], blocked: Set<string>) {
   const shown = rows.filter((u) => !blocked.has(u.id));
-  const open = (u: TAttendeeRow) => u.id === viewerId || !u.privateBrowsing;
+  const open = (u: TAttendeeRow) => u.id === viewerId || (!u.privateBrowsing && !u.deletedAt);
   const creatorOf = (u: TAttendeeRow) => (open(u) && u.creator && isLive(u.creator) ? u.creator.id : null);
   const creatorIds = shown.map(creatorOf).filter((id): id is string => id !== null);
   const saved = creatorIds.length
@@ -32,17 +31,17 @@ export async function attendeesFor(viewerId: string, rows: TAttendeeRow[], block
   const following = new Set(saved.map((f) => f.creatorId));
   return shown.map((u) => {
     const creatorId = creatorOf(u);
-    const first = firstName(u.displayName ?? u.handle);
+    const person = publicPerson(u, u.id === viewerId);
+    const displayName = person.displayName ?? person.handle;
     return {
-      userId: u.id,
-      displayName: open(u) ? (u.displayName ?? u.handle) : first,
-      avatarUrl: u.avatarUrl,
-      handle: open(u) ? u.handle : null,
+      userId: open(u) ? u.id : coverId(meetupId, u.id),
+      ...person,
+      displayName,
       isCreator: creatorId !== null,
       creatorId,
       following: creatorId !== null && following.has(creatorId),
-      firstName: first,
-      photoUrl: u.avatarUrl,
+      firstName: u.deletedAt ? displayName : shortName({ displayName }),
+      photoUrl: person.avatarUrl,
     };
   });
 }

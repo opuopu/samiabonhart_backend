@@ -73,6 +73,10 @@ describe('a creator reviews the client', () => {
     await expect(ReviewService.create('other', input)).rejects.toMatchObject({ statusCode: 403 });
     h.db.review.rows[0].author = { displayName: 'maker', handle: 'maker', avatarUrl: null };
     expect(await ProfileService.getMyStats('client')).toMatchObject({ rating: 4, ratingCount: 1, reviews: [{ rating: 4, chips: ['On time'], text: 'Kind', by: 'maker' }] });
+    const [about] = (await ProfileService.getMyStats('client')).reviews;
+    expect(about.reportedByMe).toBe(false);
+    await h.db.report.create({ data: { reporterId: 'client', reviewId: about.id, reviewKey: `client:${about.id}` } });
+    expect((await ProfileService.getMyStats('client')).reviews[0].reportedByMe).toBe(true);
     expect((await ProfileService.getMyStats('maker')).reviews).toEqual([]);
     expect(h.db.creatorProfile.rows[0].ratingCount).toBe(0);
   });

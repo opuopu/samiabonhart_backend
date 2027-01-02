@@ -316,17 +316,17 @@ describe('attendees', () => {
       person('ann', { creator: { id: 'c-ann', ...live } }), person('ben', { creator: { id: 'c-ben', ...live, marketOpen: false } }), person('cleo'),
       person('eve', { privateBrowsing: true, creator: { id: 'c-eve', ...live } }), person('bad', { creator: { id: 'c-bad', ...live } }),
     ];
-    const out = await attendeesFor('me', rows, new Set(['bad']));
+    const out = await attendeesFor('me', 'm1', rows, new Set(['bad']));
     expect(out.map((a) => [a.userId, a.displayName, a.handle, a.isCreator, a.creatorId, a.following])).toEqual([
       ['ann', 'ann Stone', 'ann_h', true, 'c-ann', true], ['ben', 'ben Stone', 'ben_h', false, null, false],
-      ['cleo', 'cleo Stone', 'cleo_h', false, null, false], ['eve', 'eve', null, false, null, false],
+      ['cleo', 'cleo Stone', 'cleo_h', false, null, false], [expect.stringMatching(/^p_/), 'eve', null, false, null, false],
     ]);
     // Older apps read these two.
     expect(out[0]).toMatchObject({ firstName: 'ann', photoUrl: 'ann.jpg' });
   });
 
   it('a hidden person still sees themselves in full', async () => {
-    const [me] = await attendeesFor('eve', [person('eve', { privateBrowsing: true })], new Set());
+    const [me] = await attendeesFor('eve', 'm1', [person('eve', { privateBrowsing: true })], new Set());
     expect(me).toMatchObject({ displayName: 'eve Stone', handle: 'eve_h' });
   });
 });

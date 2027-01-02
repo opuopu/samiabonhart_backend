@@ -13,12 +13,14 @@ import { savedWhere } from '../Favorite/favorite.service';
 import { ProfileViewService } from '../ProfileView/profileView.service';
 import { isOwnMediaUrl, publicUrlFor, userKeyPrefix } from '../Upload/upload.service';
 import { PRIVATE_USER_SELECT, roundCoord } from './profile.constant';
+import { reportedReviews } from '../Report/report.mine';
 import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
 import { recordViolation } from '../Strike/violation.service';
 import { accessFor } from '../CreatorAccess/creatorAccess.service';
 import { recalcCreatorMarket } from '../SignupArea/market.service';
 import { getArea } from '../SignupArea/signupArea.service';
-import { moderateUploads } from '../Moderation/moderation.service';
+import { hiddenUrls, moderateUploads } from '../Moderation/moderation.service';
+import { PortfolioService } from '../Portfolio/portfolio.service';
 import { GENRE_LINKS_SELECT, replaceUserGenres, tagsOf } from '../Genre/genre.links';
 
 type TUpdateMe = {
@@ -55,15 +57,17 @@ const getMyStats = async (userId: string) => {
       select: { id: true, rating: true, chips: true, text: true, createdAt: true, author: { select: { displayName: true, handle: true, avatarUrl: true } } },
     }),
   ]);
+  const shown = reviews.slice(0, 10);
+  const reported = await reportedReviews(userId, shown.map((r) => r.id));
   const sum = reviews.reduce((n, r) => n + r.rating, 0);
   return {
     sessions: released.length,
     creatorsMet: new Set(released.map((b) => b.creatorId)).size,
     rating: reviews.length ? Math.round((sum / reviews.length) * 10) / 10 : null,
     ratingCount: reviews.length,
-    reviews: reviews.slice(0, 10).map((r) => ({
+    reviews: shown.map((r) => ({
       id: r.id, rating: r.rating, chips: r.chips, text: r.text, createdAt: r.createdAt,
-      by: r.author.displayName || r.author.handle || null, avatarUrl: r.author.avatarUrl,
+      by: r.author.displayName || r.author.handle || null, avatarUrl: r.author.avatarUrl, reportedByMe: reported.has(r.id),
     })),
   };
 };
@@ -167,11 +171,10 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
       creator: {
         select: {
           id: true, displayName: true, bio: true, city: true, skills: true, online: true, availableUntil: true, travelRadiusMi: true,
-          availability: true, profileStyle: true, trusted: true, ratingSum: true, ratingCount: true,
+          profileStyle: true, trusted: true, ratingSum: true, ratingCount: true,
           gearCamera: true, gearCameras: true, gearCameraOther: true, gearModel: true, gear: true,
           completedCount: true, status: true, idStatus: true, payoutReady: true, marketOpen: true,
           offers: { where: LISTED_OFFER, orderBy: { priceCents: 'asc' as const } },
-          portfolio: { orderBy: [{ sort: 'asc' as const }] },
         },
       },
     },
@@ -180,18 +183,23 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
 
   await ProfileViewService.record(viewerId, user.id); // skips self views and Plus private browsing
 
-  const { deletedAt: _deleted, suspendedAt: _suspended, mapVisibility, ...rest } = user;
+  const { deletedAt: _deleted, suspendedAt: _suspended, mapVisibility, ...row } = user;
   void _deleted;
   void _suspended;
+  const hidden = viewerId === user.id ? new Set<string>() : await hiddenUrls([row.avatarUrl, row.coverUrl]);
+  const shownUrl = (url: string | null) => (url && !hidden.has(url) ? url : null);
+  const rest = { ...row, avatarUrl: shownUrl(row.avatarUrl), coverUrl: shownUrl(row.coverUrl) };
   // Settings "Who can see your area": the city is the approximate area.
   const pub = (await areaVisible(viewerId, user.id, mapVisibility)) ? rest : { ...rest, homeCity: null };
   // Not live: other people see the person, not the creator page (ADR-0025).
   if (!pub.creator || (viewerId !== user.id && !isLive(pub.creator))) return { ...pub, creator: null };
-  const { idStatus: _id, payoutReady: _payout, marketOpen: _market, ...shown } = pub.creator;
+  const { status: _status, idStatus: _id, payoutReady: _payout, marketOpen: _market, ...shown } = pub.creator;
+  void _status;
   void _id;
   void _payout;
   void _market;
-  return { ...pub, creator: { ...publicOnline(shown), offers: await offersFor(viewerId, user.id, pub.creator.offers) } };
+  const [offers, portfolio] = await Promise.all([offersFor(viewerId, user.id, pub.creator.offers), PortfolioService.listForCreator(viewerId, pub.creator.id)]);
+  return { ...pub, creator: { ...publicOnline(shown), offers, portfolio } };
 };
 
 /** Client inspiration board: saved creators with a few portfolio pictures each. */

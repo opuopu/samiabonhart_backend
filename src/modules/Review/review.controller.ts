@@ -14,7 +14,7 @@ const reply = catchAsync(async (req, res) => {
 });
 const listForCreator = catchAsync(async (req, res) => {
   const p = parsePage(req.query);
-  const { rows, total } = await ReviewService.listForCreator(req.params.creatorId, p);
+  const { rows, total } = await ReviewService.listForCreator(req.user.id, req.params.creatorId, p);
   sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Reviews', data: rows, meta: pageMeta(p, total) });
 });
 

@@ -150,6 +150,8 @@ describe('only live creators are shown', () => {
     const page = { id: 'maker', handle: 'ana', mapVisibility: 'EVERYONE', deletedAt: null, suspendedAt: null, creator: { ...creator(), offers: [], portfolio: [] } };
     h.db.user.findUnique = async ({ where }: any) => (where.handle ? page : null);
     h.db.offer.findMany = vi.fn(async () => []);
+    await h.db.businessRule.create({ data: { key: 'FREE_PORTFOLIO_LIMIT', value: 6 } });
+    clearBusinessRuleCache();
     expect(await codeOf(FavoriteService.add('viewer', 'cp'))).toBe('404:');
     expect(await OfferService.listForCreator('viewer', 'cp')).toEqual([]);
     expect(h.db.offer.findMany).not.toHaveBeenCalled();

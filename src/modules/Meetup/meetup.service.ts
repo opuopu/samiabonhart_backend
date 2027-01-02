@@ -134,7 +134,7 @@ export async function getMeetup(userId: string, id: string) {
     priceCents: m.priceCents ?? 0,
     cancelled: meetupCancelled(m),
     host: { firstName: firstName(m.host.displayName ?? m.host.handle), photoUrl: m.host.avatarUrl },
-    attendees: await attendeesFor(userId, going.map((r) => r.user), blocked),
+    attendees: await attendeesFor(userId, m.id, going.map((r) => r.user), blocked),
     going: going.length,
     myRsvp: mine ? { paymentStatus: mine.paymentStatus, amountCents: mine.amountCents } : null,
   };

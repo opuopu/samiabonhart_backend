@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/lib/prisma', () => ({
-  prisma: { booking: { findMany: vi.fn() }, review: { findMany: vi.fn() } },
+  prisma: { booking: { findMany: vi.fn() }, review: { findMany: vi.fn() }, report: { findMany: vi.fn().mockResolvedValue([]) } },
 }));
 
 import { prisma } from '../src/lib/prisma';
@@ -9,7 +9,10 @@ import { ProfileService } from '../src/modules/Profile/profile.service';
 
 const db = prisma as unknown as Record<string, Record<string, ReturnType<typeof vi.fn>>>;
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  db.report.findMany.mockResolvedValue([]);
+});
 
 describe('GET /me/stats', () => {
   it('only reads the caller own bookings and reviews, and returns no private fields', async () => {

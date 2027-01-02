@@ -53,12 +53,12 @@ const listAll = (creatorId: string) =>
 
 /**
  * Public list: flagged or removed media is hidden until an admin approves it (SAFE-04).
- * Creators without Plus show only the first FREE_PORTFOLIO_LIMIT items (by order); the rest are kept, not deleted.
+ * Only what is needed to show the files. Creators without Plus show only the first FREE_PORTFOLIO_LIMIT items (by order); the rest are kept, not deleted.
  */
 const listForCreator = async (viewerId: string, creatorId: string) => {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
   if (!creator || (creator.userId !== viewerId && !isLive(creator))) return [];
-  const items = await visibleOnly(await listAll(creatorId), (i) => i.mediaUrl);
+  const items = (await visibleOnly(await listAll(creatorId), (i) => i.mediaUrl)).map(({ id, mediaUrl, kind }) => ({ id, mediaUrl, kind }));
   if (await isPlus(creator.userId)) return items;
   return items.slice(0, await getBusinessRule<number>('FREE_PORTFOLIO_LIMIT'));
 };

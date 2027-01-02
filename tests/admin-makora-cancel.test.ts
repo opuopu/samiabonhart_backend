@@ -136,7 +136,7 @@ describe('taking back the approval', () => {
     for (const r of both) expect(r.body.data).toMatchObject({ approved: false, cancelledAt: null, cancelled: false, refundCents: 0 });
     expect((await withdraw()).status).toBe(200);
     expect(meetup()).toMatchObject({ approved: false, cancelledAt: null });
-    expect(bodies('host')).toEqual(['Makora took back the approval of Reel jam. Reason: Add the address. Nobody can join until it is approved again.']);
+    expect(bodies('host')).toEqual(['Makora took back the approval of Reel jam. Reason: Add the address. Change it and we look again.']);
     expect(actions()).toEqual(['MEETUP_REJECT']);
   });
 

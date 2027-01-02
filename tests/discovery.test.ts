@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   queryRaw: vi.fn(),
   userFind: vi.fn(),
   userFindFirst: vi.fn(),
+  userMany: vi.fn(),
   blockFind: vi.fn(),
   viewCreate: vi.fn(),
   viewCount: vi.fn(),
@@ -17,10 +18,10 @@ const m = vi.hoisted(() => ({
 vi.mock('../src/lib/prisma', () => ({
   prisma: {
     $queryRaw: m.queryRaw,
-    user: { findUnique: m.userFind, findFirst: m.userFindFirst },
+    user: { findUnique: m.userFind, findFirst: m.userFindFirst, findMany: m.userMany },
     block: { findFirst: m.blockFind },
     booking: { count: vi.fn().mockResolvedValue(0) },
-    profileView: { create: m.viewCreate, count: m.viewCount, findMany: m.viewMany },
+    profileView: { create: m.viewCreate, count: m.viewCount, groupBy: m.viewMany },
     city: { findMany: vi.fn() },
   },
 }));
@@ -232,15 +233,23 @@ describe('who viewed', () => {
     expect(m.viewMany).not.toHaveBeenCalled();
   });
 
-  it('Plus: list', async () => {
+  it('Plus: one row per person, with the last time and the number of views', async () => {
     m.isPlus.mockResolvedValue(true);
-    m.viewCount.mockResolvedValue(1);
-    m.viewMany.mockResolvedValue([{ at: new Date(0), viewer: { id: 'v', handle: 'vi' } }]);
+    m.viewCount.mockResolvedValue(4);
+    m.viewMany.mockResolvedValue([
+      { viewerId: 'v', _max: { at: new Date(5000) }, _count: { _all: 3 } },
+      { viewerId: 'w', _max: { at: new Date(0) }, _count: { _all: 1 } },
+    ]);
+    m.userMany.mockResolvedValue([{ id: 'w', handle: 'wes' }, { id: 'v', handle: 'vi' }]);
     const res = await request(app).get('/profile-views/who-viewed');
-    expect(res.body.data.locked).toBe(false);
+    expect(res.body.data).toMatchObject({ locked: false, count: 4 });
     // Handles only: no name, no avatar.
-    expect(res.body.data.viewers).toEqual([{ id: 'v', handle: 'vi', at: new Date(0).toISOString() }]);
-    expect(m.viewMany.mock.calls[0][0].select).toEqual({ at: true, viewer: { select: { id: true, handle: true } } });
+    expect(res.body.data.viewers).toEqual([
+      { id: 'v', handle: 'vi', at: new Date(5000).toISOString(), views: 3 },
+      { id: 'w', handle: 'wes', at: new Date(0).toISOString(), views: 1 },
+    ]);
+    expect(m.viewMany.mock.calls[0][0]).toMatchObject({ by: ['viewerId'], where: { viewedId: 'viewer-1' }, orderBy: { _max: { at: 'desc' } } });
+    expect(m.userMany.mock.calls[0][0].select).toEqual({ id: true, handle: true });
   });
 });
 

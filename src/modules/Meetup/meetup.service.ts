@@ -14,6 +14,7 @@ import { meetupCancelled } from '../SeatPayment/seatPayment.store';
 import { assertAreaOpen } from '../SignupArea/signupArea.service';
 import { assertMeetupAccess } from '../Strike/meetupAccess';
 import { ATTENDEE_SELECT, attendeesFor, blockedWith } from './meetup.attendees';
+import { hostedMeetups, hostedStates } from './meetup.hosting';
 import { tellHostOfRsvp } from './meetup.notify';
 import { assertMeetupCapacity, assertMeetupPrice, assertMeetupText, lockMeetup, takenSeats } from './meetup.rules';
 
@@ -109,9 +110,8 @@ export async function listMeetups(userId: string, q: { lat: number; lng: number;
   };
 }
 
-/** Detail (Plus only). Who sees what about the attendees: meetup.attendees.ts. */
+/** Detail: Plus, or the host of this meetup. Who sees what about the attendees: meetup.attendees.ts. */
 export async function getMeetup(userId: string, id: string) {
-  await requirePlus(userId);
   const m = await prisma.meetup.findUnique({
     where: { id },
     select: {
@@ -121,6 +121,8 @@ export async function getMeetup(userId: string, id: string) {
       rsvps: { select: { paymentStatus: true, amountCents: true, user: { select: ATTENDEE_SELECT } } },
     },
   });
+  // Without Plus the answer is the same whether the meetup exists or not.
+  if (m?.hostId !== userId) await requirePlus(userId);
   if (!m || (!m.approved && m.hostId !== userId)) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   const { rsvps, ...rest } = m;
   const blocked = await blockedWith(userId);
@@ -137,6 +139,7 @@ export async function getMeetup(userId: string, id: string) {
     attendees: await attendeesFor(userId, m.id, going.map((r) => r.user), blocked),
     going: going.length,
     myRsvp: mine ? { paymentStatus: mine.paymentStatus, amountCents: mine.amountCents } : null,
+    ...(m.hostId === userId ? (await hostedStates([m])).get(m.id) : {}),
   };
 }
 
@@ -241,4 +244,4 @@ export async function cancelMeetup(hostId: string | null, meetupId: string, now 
   return { cancelled: true, ...res };
 }
 
-export const MeetupService = { createMeetup, listMeetups, getMeetup, rsvp, cancelRsvp, cancelMeetup };
+export const MeetupService = { createMeetup, listMeetups, hostedMeetups, getMeetup, rsvp, cancelRsvp, cancelMeetup };

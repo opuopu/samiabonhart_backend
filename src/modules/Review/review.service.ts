@@ -49,7 +49,7 @@ export const ReviewService = {
       return r;
     });
     if (isClient) await refreshTrusted(booking.creatorId);
-    tell(subjectId, 'review.new', { bookingId: booking.id, reviewId: review.id }, 'New review', 'You received a new review.');
+    tell(subjectId, 'review.new', { bookingId: booking.id, reviewId: review.id }, 'New review', 'Open Makora to read it.');
     return review;
   },
 

@@ -13,7 +13,7 @@ async function record(viewerId: string, viewedId: string): Promise<boolean> {
   return true;
 }
 
-/** Free: count only. Plus: who viewed, as @handle and time only (no name, no photo). */
+/** Free: count only. Plus: one row per person, as @handle, last time and number of views (no name, no photo). */
 async function whoViewed(userId: string) {
   const [plus, count] = await Promise.all([
     isPlus(userId),
@@ -21,16 +21,20 @@ async function whoViewed(userId: string) {
   ]);
   if (!plus) return { count, viewers: null, locked: true };
 
-  const rows = await prisma.profileView.findMany({
+  const rows = await prisma.profileView.groupBy({
+    by: ['viewerId'],
     where: { viewedId: userId },
-    orderBy: { at: 'desc' },
+    _max: { at: true },
+    _count: { _all: true },
+    orderBy: { _max: { at: 'desc' } },
     take: 100,
-    select: { at: true, viewer: { select: { id: true, handle: true } } },
   });
+  const people = await prisma.user.findMany({ where: { id: { in: rows.map((r) => r.viewerId) } }, select: { id: true, handle: true } });
+  const handles = new Map(people.map((p) => [p.id, p.handle]));
   return {
     count,
     locked: false,
-    viewers: rows.map((r) => ({ id: r.viewer.id, handle: r.viewer.handle, at: r.at })),
+    viewers: rows.map((r) => ({ id: r.viewerId, handle: handles.get(r.viewerId) ?? '', at: r._max.at, views: r._count._all })),
   };
 }
 

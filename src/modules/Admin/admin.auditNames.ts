@@ -4,7 +4,7 @@ type Row = { action: string; target: string; meta: unknown; admin: { email: stri
 type Account = { displayName: string | null; handle: string; deletedAt: Date | null };
 
 // Actions saved without an admin where meta.userId is the person who did it.
-const BY_META_USER = ['MEETUP_CHANGED_BY_HOST', 'CREATOR_LEFT', 'CREATOR_ACCOUNT_DELETED'];
+const BY_META_USER = ['MEETUP_CHANGED_BY_HOST', 'MEETUP_SENT_AGAIN', 'CREATOR_LEFT', 'CREATOR_ACCOUNT_DELETED'];
 // Saved without an admin or a userId: the creator of the studio request did it.
 const BY_STUDIO_CREATOR = 'STUDIO_BOOKING_CANCELLED';
 

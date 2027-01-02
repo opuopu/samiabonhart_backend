@@ -21,6 +21,9 @@ const list = catchAsync(async (req, res) => {
   }
   respond(res, await MeetupService.listMeetups(req.user.id, { lat, lng, radiusMi }), 'Meetups near you');
 });
+const mine = catchAsync(async (req, res) => {
+  respond(res, await MeetupService.hostedMeetups(req.user.id), 'Meetups you host');
+});
 const get = catchAsync(async (req, res) => {
   respond(res, await MeetupService.getMeetup(req.user.id, req.params.id), 'Meetup');
 });
@@ -41,4 +44,4 @@ const adminCancel = catchAsync(async (req, res) => {
   respond(res, out, 'Meetup cancelled');
 });
 
-export const MeetupController = { create, update, list, get, join, leave, cancel, adminCancel };
+export const MeetupController = { create, update, list, mine, get, join, leave, cancel, adminCancel };

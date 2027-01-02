@@ -53,8 +53,8 @@ export async function setMeetupApproval(adminId: string, id: string, approved: b
     }
     if (!m.approved) return { ...m, ...NOTHING_CANCELLED };
     if (await backToWaiting(adminId, id, reason)) {
-      tell(m.hostId, 'meetup.approval_withdrawn', { meetupId: id }, 'Your meetup is waiting for approval again',
-        `Makora took back the approval of ${m.title}.${reasonText(reason)} Nobody can join until it is approved again.`);
+      tell(m.hostId, 'meetup.approval_withdrawn', { meetupId: id }, 'Your meetup is not approved',
+        `Makora took back the approval of ${m.title}.${reasonText(reason)} Change it and we look again.`);
       return { ...m, approved: false, ...NOTHING_CANCELLED };
     }
   }

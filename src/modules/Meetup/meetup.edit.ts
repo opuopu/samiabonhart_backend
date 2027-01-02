@@ -9,6 +9,7 @@ import { tell } from '../../lib/tell';
 import { roundCoord } from '../Profile/profile.constant';
 import { meetupCancelled, TAKEN_STATUSES } from '../SeatPayment/seatPayment.store';
 import { assertMeetupAccess } from '../Strike/meetupAccess';
+import { SENT_AGAIN, wasRejected } from './meetup.hosting';
 import { assertMeetupCapacity, assertMeetupPrice, assertMeetupText, lockMeetup, takenSeats } from './meetup.rules';
 
 export type TMeetupPatch = {
@@ -39,6 +40,8 @@ export async function updateMeetup(hostId: string, id: string, patch: TMeetupPat
   // Only what really changes is checked, so an old value that a newer rule would refuse does not block an edit.
   if (patch.capacity !== undefined && patch.capacity !== before.capacity) await assertMeetupCapacity(patch.capacity);
   if (patch.priceCents !== undefined && patch.priceCents !== before.priceCents) await assertMeetupPrice(hostId, patch.priceCents);
+
+  const rejected = !before.approved && (await wasRejected(id));
 
   const out = await prisma.$transaction(async (tx) => {
     await lockMeetup(tx, id);
@@ -96,6 +99,9 @@ export async function updateMeetup(hostId: string, id: string, patch: TMeetupPat
     });
     if (moved && next.lat != null && next.lng != null) {
       await tx.$executeRaw`UPDATE "meetups" SET "location" = ST_SetSRID(ST_MakePoint(${next.lng}, ${next.lat}), 4326)::geography WHERE "id" = ${id}`;
+    }
+    if (rejected && (text || time || moved)) {
+      await tx.auditLog.create({ data: { adminId: null, action: SENT_AGAIN, target: `meetup:${id}`, meta: { userId: hostId } } });
     }
     let informed: string | null = null;
     if ((title || time || place) && taken > 0) {

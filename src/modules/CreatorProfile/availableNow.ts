@@ -52,9 +52,9 @@ export async function hasNowJob(tx: Tx, creatorId: string, now: Date, exceptId?:
 }
 
 const OFF_TEXT: Record<OnlineOffReason, string> = {
-  EXPIRED: '"Available now" turned off because the time ran out. Turn it on again when you are free.',
-  BOOKED: '"Available now" is paused while you do this job. It comes back by itself when the job ends, if your time is not over.',
-  IGNORED: '"Available now" turned off because you missed several requests in a row. Turn it on again when you can answer.',
+  EXPIRED: 'The time ran out. Turn it on again when you are free.',
+  BOOKED: 'It comes back after this job, if your time is not over.',
+  IGNORED: 'You missed several requests in a row. Turn it on again when you can answer.',
 };
 
 /** In-app note for every reason; a push only when the creator did not just act themselves. */
@@ -114,7 +114,7 @@ export async function runAvailableNowResume(now = new Date()): Promise<number> {
       });
       if (!back) continue;
       done++;
-      tell(c.userId, 'creator.available_on', {}, 'You are available now again', 'Your job is over, so clients can send you Now requests again.', { email: false });
+      tell(c.userId, 'creator.available_on', {}, 'You are available now again', 'Clients can send you Now requests.', { email: false });
     } catch (err) {
       logger.warn({ err, creatorId: c.id }, 'available-now resume skipped');
     }

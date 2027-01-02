@@ -12,6 +12,7 @@ export const createReviewSchema = z.object({
       .number()
       .int()
       .min(0)
+      .max(50_000, 'A tip can be at most $500')
       .default(0)
       .refine((v) => v === 0 || v >= MIN_TIP_CENTS, 'A tip must be at least 0.50'),
   }),

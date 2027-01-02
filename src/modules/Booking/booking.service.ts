@@ -138,8 +138,8 @@ function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen =
   switch (to) {
     case 'ACCEPTED':
       return tell(client, 'booking.accepted', p, 'Booking accepted', b.kind === 'NOW' && b.arrivalMinutes
-        ? `Your creator accepted and arrives in about ${b.arrivalMinutes} minutes. Your session code is in the booking.`
-        : 'Your creator accepted. Your session code is in the booking.');
+        ? `Your creator accepted and arrives in about ${b.arrivalMinutes} minutes. Your check-in code is in the booking.`
+        : 'Your creator accepted. Your check-in code is in the booking.');
     case 'DECLINED':
       return tell(client, 'booking.declined', p, 'Booking declined', `The creator could not take this booking. ${moneyBack}`);
     case 'EXPIRED':
@@ -150,7 +150,7 @@ function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen =
       if (seen) tell(maker, 'booking.taken', p, 'Request taken', 'Another creator accepted this request first. This does not count against you.');
       return;
     case 'ON_THE_WAY':
-      return tell(client, 'booking.on_the_way', p, 'Your creator is on the way', 'Have your session code ready.');
+      return tell(client, 'booking.on_the_way', p, 'Your creator is on the way', 'Have your check-in code ready.');
     case 'STARTED':
       return tell(client, 'booking.started', p, 'Session started', 'Your session has started.');
     case 'DELIVERED':
@@ -1601,7 +1601,7 @@ export async function getBooking(userId: string, bookingId: string) {
   const [extra] = await withCounterparts([l.b], viewer);
   return {
     ...(await viewFor(l.b, viewer)),
-    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), myReview: await myReviewOf(l.b), moneyBack: await moneyBackOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b), myReview: await creatorReviewOf(bookingId, userId) }),
+    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), myReview: await myReviewOf(l.b), moneyBack: await moneyBackOf(l.b), autoReleaseHours: await rule('AUTO_RELEASE_HOURS'), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b), myReview: await creatorReviewOf(bookingId, userId) }),
     ...extra,
     deliveries: await deliveriesOut(deliveries, unlocked),
     downloadsUnlocked: unlocked,

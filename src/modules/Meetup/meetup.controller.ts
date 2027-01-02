@@ -3,6 +3,7 @@ import catchAsync from '../../utils/catchAsync';
 import { respond } from '../../utils/respond';
 import { auditCancel } from '../Admin/admin.audit';
 import { updateMeetup } from './meetup.edit';
+import { joinedMeetups } from './meetup.joined';
 import { MeetupService } from './meetup.service';
 
 const create = catchAsync(async (req, res) => {
@@ -24,6 +25,9 @@ const list = catchAsync(async (req, res) => {
 const mine = catchAsync(async (req, res) => {
   respond(res, await MeetupService.hostedMeetups(req.user.id), 'Meetups you host');
 });
+const joined = catchAsync(async (req, res) => {
+  respond(res, await joinedMeetups(req.user.id), 'Meetups you joined');
+});
 const get = catchAsync(async (req, res) => {
   respond(res, await MeetupService.getMeetup(req.user.id, req.params.id), 'Meetup');
 });
@@ -32,7 +36,7 @@ const join = catchAsync(async (req, res) => {
   respond(res, out, out.paymentPending ? 'Pay to confirm your seat' : 'You are going', httpStatus.CREATED);
 });
 const leave = catchAsync(async (req, res) => {
-  respond(res, await MeetupService.cancelRsvp(req.user.id, req.params.id), 'RSVP removed');
+  respond(res, await MeetupService.cancelRsvp(req.user.id, req.params.id), 'You left the meetup');
 });
 const cancel = catchAsync(async (req, res) => {
   respond(res, await MeetupService.cancelMeetup(req.user.id, req.params.id), 'Meetup cancelled');
@@ -44,4 +48,4 @@ const adminCancel = catchAsync(async (req, res) => {
   respond(res, out, 'Meetup cancelled');
 });
 
-export const MeetupController = { create, update, list, mine, get, join, leave, cancel, adminCancel };
+export const MeetupController = { create, update, list, mine, joined, get, join, leave, cancel, adminCancel };

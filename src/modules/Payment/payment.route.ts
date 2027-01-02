@@ -19,6 +19,9 @@ router.post('/connect/onboarding', creator, requireCreatorAccess, idempotency, C
 router.get('/connect/status', creator, C.status);
 // PAY-08 receipts (client and creator), built from the ledger.
 router.get('/receipts', anyUser, C.receipts);
+// Paid meetup and workshop seats, for the payer.
+router.get('/receipts/seats', anyUser, C.seatReceipts);
+router.get('/receipts/seats/:id', anyUser, C.seatReceipt);
 router.get('/receipts/:id', anyUser, C.receipt);
 // CRTR-08 earnings by week and payout history.
 router.get('/earnings', creator, C.earnings);

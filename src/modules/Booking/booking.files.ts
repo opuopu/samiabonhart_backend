@@ -1,6 +1,6 @@
 import { fullFileUrl } from '../Upload/upload.delivery';
 import { fileInfo } from './booking.extras';
-import { TPreviewWork, withoutPreviewWork } from './booking.preview';
+import { previewPending, TPreviewWork, withoutPreviewWork } from './booking.preview';
 
 const bare = (url: string) => url.split(/[?#]/)[0];
 
@@ -13,5 +13,7 @@ export function deliveriesOut<T extends { fileUrl: string; previewUrl: string | 
     ...fileInfo(d.fileUrl),
     fileUrl: full ? await fullFileUrl(d.fileUrl) : null,
     previewUrl: d.previewUrl && !files.has(bare(d.previewUrl)) ? d.previewUrl : null,
+    /** Its preview is being made. */
+    previewPending: !full && previewPending(d),
   })));
 }

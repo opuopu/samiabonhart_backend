@@ -10,6 +10,7 @@ import { closeEvent } from '../SeatPayment/eventCancel';
 import {
   assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
+import { seatRefundInfo } from '../SeatPayment/seatRefund';
 import { meetupCancelled } from '../SeatPayment/seatPayment.store';
 import { assertAreaOpen } from '../SignupArea/signupArea.service';
 import { assertMeetupAccess } from '../Strike/meetupAccess';
@@ -118,7 +119,7 @@ export async function getMeetup(userId: string, id: string) {
       id: true, hostId: true, title: true, description: true, placeText: true, lat: true, lng: true,
       startsAt: true, capacity: true, approved: true, priceCents: true, cancelledAt: true,
       host: { select: { handle: true, displayName: true, avatarUrl: true } },
-      rsvps: { select: { paymentStatus: true, amountCents: true, user: { select: ATTENDEE_SELECT } } },
+      rsvps: { select: { paymentStatus: true, amountCents: true, changedAt: true, user: { select: ATTENDEE_SELECT } } },
     },
   });
   // Without Plus the answer is the same whether the meetup exists or not.
@@ -129,6 +130,7 @@ export async function getMeetup(userId: string, id: string) {
   // Unpaid and refunded seats are not "going".
   const going = rsvps.filter((r) => r.paymentStatus !== 'PENDING' && r.paymentStatus !== 'REFUNDED');
   const mine = rsvps.find((r) => r.user.id === userId);
+  const paid = mine?.paymentStatus === 'PAID' ? mine : null;
   // Blocked by or blocking the host: not shown, unless they have a seat and need to reach it.
   if (blocked.has(m.hostId) && !mine) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   return {
@@ -139,6 +141,10 @@ export async function getMeetup(userId: string, id: string) {
     attendees: await attendeesFor(userId, m.id, going.map((r) => r.user), blocked),
     going: going.length,
     myRsvp: mine ? { paymentStatus: mine.paymentStatus, amountCents: mine.amountCents } : null,
+    /** What comes back when this person gives up their seat (or the one they could pay for). */
+    refund: m.hostId === userId ? null : await seatRefundInfo({
+      amountCents: paid ? paid.amountCents : (m.priceCents ?? 0), startsAt: m.startsAt, cancelled: meetupCancelled(m), fullRefund: !!paid?.changedAt,
+    }),
     ...(m.hostId === userId ? (await hostedStates([m])).get(m.id) : {}),
   };
 }

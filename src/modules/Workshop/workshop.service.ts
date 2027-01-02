@@ -9,6 +9,7 @@ import { closeEvent } from '../SeatPayment/eventCancel';
 import {
   assertCardPayments, eventNeedsStripe, leavePaidSeat, openSeatPayment, resumeSeatPayment, seatKey, seatMoney,
 } from '../SeatPayment/seatPayment.service';
+import { seatRefundInfo } from '../SeatPayment/seatRefund';
 import { TAKEN_STATUSES, workshopCancelled } from '../SeatPayment/seatPayment.store';
 import { blockedWith } from '../Meetup/meetup.attendees';
 import { assertAreaOpen } from '../SignupArea/signupArea.service';
@@ -75,7 +76,11 @@ export async function getWorkshop(userId: string, id: string) {
     takenSeats(prisma, id),
     prisma.workshopEnrolment.findFirst({ where: { workshopId: id, userId }, select: { paymentStatus: true, amountCents: true } }),
   ]);
-  return { ...view(w, taken), isHost: w.hostId === userId, myEnrolment: mine };
+  /** What comes back when this person gives up their seat (or the one they could pay for). */
+  const refund = w.hostId === userId ? null : await seatRefundInfo({
+    amountCents: mine?.paymentStatus === 'PAID' ? mine.amountCents : w.priceCents, startsAt: w.startsAt, cancelled: workshopCancelled(w),
+  });
+  return { ...view(w, taken), isHost: w.hostId === userId, myEnrolment: mine, refund };
 }
 
 // ---------- host ----------

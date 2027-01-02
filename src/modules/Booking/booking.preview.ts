@@ -30,6 +30,12 @@ export function withoutPreviewWork<T extends TPreviewWork>(row: T): Omit<T, keyo
   return rest;
 }
 
+/** True while the preview of this photo is still to be made. False once it is there, or when it was given up. */
+export function previewPending(d: { fileUrl: string; previewUrl: string | null } & TPreviewWork): boolean {
+  if (d.previewUrl && !d.previewUrl.startsWith(d.fileUrl)) return false;
+  return PHOTO_ENDINGS.some((end) => d.fileUrl.endsWith(end)) && Number(d.previewAttempts ?? 0) < MAX_ATTEMPTS;
+}
+
 const nextWithoutPreview = (now: Date) =>
   prisma.delivery.findFirst({
     where: {

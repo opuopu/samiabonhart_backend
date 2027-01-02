@@ -7,6 +7,7 @@ import { currentUserId } from '../Booking/booking.controller';
 import { getEarnings, getPayouts } from './payment.earnings';
 import { getDefaultCard, listSavedCards, removeSavedCard } from './payment.customer';
 import { getReceipt, listReceipts } from './payment.receipts';
+import { getSeatReceipt, listSeatReceipts } from './payment.seatReceipts';
 import * as PaymentService from './payment.service';
 import { startTipPayment } from './payment.tips';
 
@@ -23,6 +24,15 @@ export const PaymentController = {
     const page = parsePage(req.query, 50);
     const { data, total } = await listReceipts(await currentUserId(req), page);
     sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Receipts', data, meta: pageMeta(page, total) });
+  }),
+  seatReceipts: catchAsync(async (req, res) => {
+    const page = parsePage(req.query, 50);
+    const { data, total } = await listSeatReceipts(await currentUserId(req), page);
+    sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Receipts', data, meta: pageMeta(page, total) });
+  }),
+  seatReceipt: catchAsync(async (req, res) => {
+    const data = await getSeatReceipt(await currentUserId(req), req.params.id);
+    sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Receipt', data });
   }),
   receipt: catchAsync(async (req, res) => {
     const data = await getReceipt(await currentUserId(req), req.params.id);

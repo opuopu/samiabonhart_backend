@@ -302,7 +302,7 @@ describe('no delivery: full refund', () => {
     expect(refunds()).toHaveLength(0);
     expect((await S.getBooking(CLIENT, id))).toMatchObject({ overdue: false, autoRefundAt: null });
     // The normal review goes on.
-    expect(await runAutoRelease(at(8 * DAY + 73))).toBe(1);
+    expect(await runAutoRelease(at(8 * DAY + 49))).toBe(1);
     expect(row(id).status).toBe('RELEASED');
   });
 

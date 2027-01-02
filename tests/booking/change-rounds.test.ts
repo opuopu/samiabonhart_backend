@@ -123,7 +123,7 @@ describe('ask for a change', () => {
 
   it('not after the review window closed', async () => {
     const id = await delivered();
-    await expect(S.requestChange(CLIENT, id, change, inHours(73))).rejects.toMatchObject({ statusCode: 400 });
+    await expect(S.requestChange(CLIENT, id, change, inHours(49))).rejects.toMatchObject({ statusCode: 400 });
     expect(row(id).status).toBe('DELIVERED');
   });
 
@@ -193,25 +193,25 @@ describe('auto-release with change rounds', () => {
   it('never releases while a change is requested, however long it takes', async () => {
     const id = await delivered();
     await S.requestChange(CLIENT, id, change);
-    expect(await runAutoRelease(inHours(73))).toBe(0);
+    expect(await runAutoRelease(inHours(49))).toBe(0);
     expect(await runAutoRelease(inHours(24 * 30))).toBe(0);
-    expect(await runAutoReleaseReminders(inHours(49))).toBe(0);
+    expect(await runAutoReleaseReminders(inHours(25))).toBe(0);
     expect(row(id).status).toBe('CHANGES_REQUESTED');
     expect(ledger(id).filter((e: any) => e.kind === 'RELEASE' || e.kind === 'TRANSFER')).toHaveLength(0);
     expect(await runPayouts(inHours(24 * 30))).toBe(0);
   });
 
-  it('a new delivery restarts the 72h clock', async () => {
+  it('a new delivery restarts the 48h clock', async () => {
     const id = await delivered();
-    await S.requestChange(CLIENT, id, change, inHours(60));
-    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] }, inHours(70));
-    expect(row(id).deliveredAt.getTime()).toBe((await S.getBooking(CLIENT, id)).autoReleaseAt!.getTime() - 72 * 3_600_000);
+    await S.requestChange(CLIENT, id, change, inHours(40));
+    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] }, inHours(46));
+    expect(row(id).deliveredAt.getTime()).toBe((await S.getBooking(CLIENT, id)).autoReleaseAt!.getTime() - 48 * 3_600_000);
 
-    expect(await runAutoRelease(inHours(73))).toBe(0); // 73h after the first delivery, 3h after the new one
-    expect(await runAutoRelease(inHours(141))).toBe(0); // 71h after the new one
+    expect(await runAutoRelease(inHours(49))).toBe(0); // 49h after the first delivery, 3h after the new one
+    expect(await runAutoRelease(inHours(93))).toBe(0); // 47h after the new one
     expect(row(id).status).toBe('DELIVERED');
-    expect(await runAutoRelease(inHours(143))).toBe(1);
-    expect(await runAutoRelease(inHours(143))).toBe(0);
+    expect(await runAutoRelease(inHours(95))).toBe(1);
+    expect(await runAutoRelease(inHours(95))).toBe(0);
     expect(row(id).status).toBe('RELEASED');
     expect(ledger(id).filter((e: any) => e.kind === 'TRANSFER')).toHaveLength(1);
     expect(bookingBalance(ledger(id)).balanced).toBe(true);
@@ -219,8 +219,8 @@ describe('auto-release with change rounds', () => {
 
   it('an auto-release picked for an older delivery does not release the new one', async () => {
     const id = await delivered();
-    await S.requestChange(CLIENT, id, change, inHours(60));
-    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] }, inHours(70));
+    await S.requestChange(CLIENT, id, change, inHours(40));
+    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] }, inHours(46));
     // The job chose this booking for the first delivery's cut-off, then the new delivery landed.
     await expect(S.releaseBooking(id, null, { deliveredBy: inHours(1) })).rejects.toMatchObject({ statusCode: 409 });
     expect(row(id).status).toBe('DELIVERED');
@@ -229,14 +229,14 @@ describe('auto-release with change rounds', () => {
 
   it('reminds the client again, once, for the new delivery', async () => {
     const id = await delivered();
-    expect(await runAutoReleaseReminders(inHours(49))).toBe(1);
-    await S.requestChange(CLIENT, id, change, inHours(60));
-    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] }, inHours(70));
-    expect(await runAutoReleaseReminders(inHours(100))).toBe(0); // 30h after the new delivery: too early
-    expect(await runAutoReleaseReminders(inHours(119))).toBe(1);
-    expect(await runAutoReleaseReminders(inHours(120))).toBe(0);
+    expect(await runAutoReleaseReminders(inHours(25))).toBe(1);
+    await S.requestChange(CLIENT, id, change, inHours(40));
+    await S.deliver(CREATOR, id, { files: [{ fileUrl: deliveryUrl(3) }] }, inHours(46));
+    expect(await runAutoReleaseReminders(inHours(60))).toBe(0); // 14h after the new delivery: too early
+    expect(await runAutoReleaseReminders(inHours(71))).toBe(1);
+    expect(await runAutoReleaseReminders(inHours(72))).toBe(0);
     expect(sent(CLIENT, 'payment.auto_release_reminder')).toHaveLength(2);
-    expect(sent(CLIENT, 'payment.auto_release_reminder')[1][2]).toMatchObject({ bookingId: id, releasesAt: new Date(row(id).deliveredAt.getTime() + 72 * 3_600_000).toISOString() });
+    expect(sent(CLIENT, 'payment.auto_release_reminder')[1][2]).toMatchObject({ bookingId: id, releasesAt: new Date(row(id).deliveredAt.getTime() + 48 * 3_600_000).toISOString() });
   });
 });
 
@@ -290,7 +290,7 @@ describe('downloads and release', () => {
     await S.approve(CLIENT, id);
     await expect(S.approve(CLIENT, id)).rejects.toMatchObject({ statusCode: 409 });
     await expect(S.releaseBooking(id, null)).rejects.toMatchObject({ statusCode: 409 });
-    expect(await runAutoRelease(inHours(73))).toBe(0);
+    expect(await runAutoRelease(inHours(49))).toBe(0);
     expect(ledger(id).filter((e: any) => e.kind === 'RELEASE')).toHaveLength(1);
     expect(ledger(id).filter((e: any) => e.kind === 'TRANSFER')).toHaveLength(1);
     expect(ledger(id).find((e: any) => e.kind === 'TRANSFER').amountCents).toBe(row(id).creatorCents);
@@ -351,7 +351,7 @@ describe('report a problem', () => {
     expect(mail.subject).toContain(id);
     expect(mail.text).toContain('The video is not what we agreed');
     expect(mail.text).toContain('Reported by: client');
-    expect(await runAutoRelease(inHours(73))).toBe(0);
+    expect(await runAutoRelease(inHours(49))).toBe(0);
   });
 
   it('works while a change is requested, and a failed email never fails the report', async () => {

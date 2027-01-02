@@ -106,19 +106,19 @@ describe('auto-release reminder (SYS-05)', () => {
     return id;
   }
 
-  it('reminds the client once, 24h before the 72h auto-release', async () => {
+  it('reminds the client once, 24h before the 48h auto-release', async () => {
     const id = await delivered();
-    expect(await runAutoReleaseReminders(inHours(47))).toBe(0); // too early
-    expect(await runAutoReleaseReminders(inHours(49))).toBe(1);
-    expect(await runAutoReleaseReminders(inHours(50))).toBe(0); // already reminded
+    expect(await runAutoReleaseReminders(inHours(23))).toBe(0); // too early
+    expect(await runAutoReleaseReminders(inHours(25))).toBe(1);
+    expect(await runAutoReleaseReminders(inHours(26))).toBe(0); // already reminded
     expect(sentTo('client-1', 'payment.auto_release_reminder')).toBe(1);
     expect(vi.mocked(notify).mock.calls.find((c) => c[1] === 'payment.auto_release_reminder')?.[2]).toMatchObject({ bookingId: id });
   });
 
   it('skips bookings already released or past the auto-release time', async () => {
     const id = await delivered();
-    expect(await runAutoRelease(inHours(73))).toBe(1);
-    expect(await runAutoReleaseReminders(inHours(73))).toBe(0);
+    expect(await runAutoRelease(inHours(49))).toBe(1);
+    expect(await runAutoReleaseReminders(inHours(49))).toBe(0);
     expect(row(id).status).toBe('RELEASED');
     expect(sentTo('client-1', 'payment.auto_release_reminder')).toBe(0);
   });
@@ -126,7 +126,7 @@ describe('auto-release reminder (SYS-05)', () => {
   it('retries after a failed send instead of losing the reminder', async () => {
     await delivered();
     vi.mocked(notify).mockRejectedValueOnce(new Error('down'));
-    expect(await runAutoReleaseReminders(inHours(49))).toBe(0);
-    expect(await runAutoReleaseReminders(inHours(49))).toBe(1);
+    expect(await runAutoReleaseReminders(inHours(25))).toBe(0);
+    expect(await runAutoReleaseReminders(inHours(25))).toBe(1);
   });
 });

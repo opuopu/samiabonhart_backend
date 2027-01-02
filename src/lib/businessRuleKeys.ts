@@ -47,8 +47,8 @@ BUSINESS_RULE_DEFAULTS.INVITE_NEW_USER_DAYS = { value: 7, note: 'An invite code 
 
 // Added by the booking work (T-020..T-022); defaults match BOOKING_RULE_DEFAULTS.
 BUSINESS_RULE_DEFAULTS.CANCEL_CREDIT_SERVICE_RATE = { value: 0.1, note: 'Share kept as a service fee when a cancellation is refunded as Makora credit' };
-// 72 since the client notes of 2026-12-24 (was 48); the clock restarts on every new delivery.
-BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_HOURS = { value: 72, note: 'Hours after the latest delivery before payment releases to the creator on its own (also the report window)' };
+// 48 again since the client notes of 2027-01 (was 72 from 2026-12-24); the clock restarts on every new delivery.
+BUSINESS_RULE_DEFAULTS.AUTO_RELEASE_HOURS = { value: 48, note: 'Hours after the latest delivery before payment releases to the creator on its own (also the report window)' };
 BUSINESS_RULE_DEFAULTS.CHANGE_ROUNDS_MAX = { value: 2, note: 'Times a client can ask for a change on one booking' };
 // Delivery due date and no-delivery refund (owner decision 2026-12-26); defaults match BOOKING_RULE_DEFAULTS.
 BUSINESS_RULE_DEFAULTS.DELIVERY_DUE_DAYS = { value: 7, note: 'Days after the session ends before the first delivery is due' };

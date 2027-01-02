@@ -315,10 +315,12 @@ describe('disputes and admin money exits', () => {
     await expect(S.refundBooking(id, { actorId: 'admin-1' })).rejects.toMatchObject({ statusCode: 409 });
   });
 
-  it('report window closes after 72h; other users cannot report', async () => {
+  it('report window closes after 48h; other users cannot report', async () => {
     const id = await delivered();
     await expect(S.openDispute('stranger', id, 'x', { asClientId: 'stranger' })).rejects.toMatchObject({ statusCode: 403 });
-    await expect(S.openDispute(CLIENT, id, 'late', { asClientId: CLIENT, now: inHours(73) })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(S.openDispute(CLIENT, id, 'late', { asClientId: CLIENT, now: inHours(49) })).rejects.toMatchObject({ statusCode: 400 });
+    await S.openDispute(CLIENT, id, 'in time', { asClientId: CLIENT, now: inHours(47) });
+    expect(row(id).status).toBe('DISPUTED');
   });
 
   it('for-me delivery needs files', async () => {

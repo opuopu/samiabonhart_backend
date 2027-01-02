@@ -5,8 +5,10 @@ export type ContactReason = 'phone' | 'email' | 'url' | 'handle' | 'app' | 'off_
 
 export type ContactCheck = { blocked: boolean; reasons: ContactReason[] };
 
-export const CONTACT_BLOCKED_MESSAGE =
-  'Keep it in the app. Contact details and outside payments are not allowed in messages.';
+/** The refusal, naming the place the text was written for, like "in your profile". */
+export const contactBlocked = (where: string) => `Keep it in the app. Contact details and outside payments are not allowed ${where}.`;
+/** Chat only. Every other text names its own place. */
+export const CONTACT_BLOCKED_MESSAGE = contactBlocked('in messages');
 
 const TLDS =
   'com|net|org|io|co|me|app|ly|gg|xyz|info|biz|us|uk|ca|tv|link|site|online|store|dev|ai|page|shop|live|fm|to';

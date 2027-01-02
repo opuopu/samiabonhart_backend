@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, vi } from 'vitest';
+import type { TEmail } from '../../src/lib/email';
 import { assertE2eUrl } from './db';
 import { fakeStripe, outbox, pushes } from './fakes';
 
@@ -6,8 +7,8 @@ import { fakeStripe, outbox, pushes } from './fakes';
 vi.mock('../../src/lib/email', async () => {
   const f = await import('./fakes');
   return {
-    sendEmail: async (mail: { to: string; subject: string; text: string }) => {
-      f.outbox.push({ to: mail.to, subject: mail.subject, text: mail.text });
+    sendEmail: async (mail: TEmail) => {
+      f.outbox.push(mail);
       return true;
     },
   };

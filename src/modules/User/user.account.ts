@@ -2,13 +2,14 @@ import bcryptJs from 'bcryptjs';
 import httpStatus from 'http-status';
 import AppError, { codedError } from '../../errors/AppError';
 import { logger } from '../../lib/logger';
-import { isPlus } from '../../lib/plus';
+import { currentPlan } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { CODE_PURPOSE } from '../Auth/auth.constant';
 import { consumeCode, issueCode } from '../Auth/auth.service';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { assertCanLeave, leftColumns, removeCreatorPerks } from '../CreatorProfile/creatorProfile.leave';
 import { deleteStripeCustomer } from '../Payment/payment.customer';
+import { forgetStudioClient, mailEndedRequests, removeStudioFiles, wipeStudio } from '../Studio/studio.account';
 import { deleteUserObjects } from '../Upload/upload.service';
 import { DELETE_ACCOUNT_CODES as CODES, OPEN_BOOKING_STATUSES } from './user.constant';
 
@@ -26,6 +27,12 @@ async function assertPassword(passwordHash: string, password: string | undefined
   }
 }
 
+/** Which plan is running, and whether it is one that only the user can cancel in the App Store or Play Store. */
+async function planFields(userId: string, now = new Date()) {
+  const plan = await currentPlan(userId, now);
+  return { subscriptionTier: plan.tier, storeSubscription: plan.inStore };
+}
+
 /** Apple and Google accounts have no password: emails them the code that confirms the deletion. */
 export async function sendDeleteCode(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -36,7 +43,7 @@ export async function sendDeleteCode(userId: string) {
   if (!(await issueCode(user.email.toLowerCase(), CODE_PURPOSE.deleteAccount))) {
     throw new AppError(httpStatus.BAD_GATEWAY, 'We could not send the code. Try again.');
   }
-  return { email: user.email };
+  return { email: user.email, ...(await planFields(userId)) };
 }
 
 /**
@@ -74,9 +81,9 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
 
   const now = ctx.now ?? new Date();
   // Store subscriptions can only be cancelled by the user in the App Store / Play Store.
-  const hasActiveSubscription = await isPlus(userId, now);
+  const plan = await planFields(userId, now);
   const tag = userId.replace(/-/g, '').slice(0, 20);
-  await prisma.$transaction(async (tx) => {
+  const ended = await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: userId },
       data: {
@@ -120,7 +127,10 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
     await tx.creatorAccessRequest.deleteMany({ where: { userId } });
     await tx.userGenre.deleteMany({ where: { userId } });
     await tx.signupWaitlist.deleteMany({ where: { userId } });
+    await forgetStudioClient(tx, userId);
+    let requests: Awaited<ReturnType<typeof wipeStudio>> = [];
     if (profile) {
+      requests = await wipeStudio(tx, profile.id, now);
       await tx.creatorProfile.update({
         where: { id: profile.id },
         data: {
@@ -149,13 +159,16 @@ export async function deleteMyAccount(userId: string, input: TDeleteInput, ctx: 
       await tx.favorite.deleteMany({ where: { creatorId: profile.id } });
       await tx.creatorGenre.deleteMany({ where: { creatorId: profile.id } });
     }
+    return requests;
   });
   // Reason is kept in the log for product feedback only.
   logger.info({ reason: input.reason?.slice(0, 200) ?? null }, 'account deleted');
   await removeUserMedia(userId);
+  if (profile) await removeStudioFiles(profile.id);
+  if (ended?.length) await mailEndedRequests(ended);
   // Saved cards go with the account (T-060). Money records keep only the payment intent ids.
   await deleteStripeCustomer(userId, user.stripeCustomerId);
-  return { deleted: true, hasActiveSubscription };
+  return { deleted: true, hasActiveSubscription: plan.subscriptionTier !== null, ...plan };
 }
 
 /** Best effort: the account is already deleted, so a storage failure is logged and never thrown. */

@@ -12,7 +12,7 @@ export const creatorsQuerySchema = z.object({
   lng: num(-180, 180),
   radiusMi: num(1, 1000).optional(),
   mode: z.enum(['FORME', 'WITHME', 'TEACH']).optional(),
-  /** Only creators with an active offer for this goal. */
+  /** Only creators with an active offer for this goal: chosen by the creator, else read from the offer and their skills. */
   goal: z.enum(['PHOTO', 'REEL', 'TREND', 'VIRAL', 'EDIT', 'BIZ']).optional(),
   minPriceCents: z.coerce.number().int().min(0).optional(),
   maxPriceCents: z.coerce.number().int().min(0).optional(),

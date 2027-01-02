@@ -43,7 +43,7 @@ async function accepted(opts: { credit?: number; now?: boolean } = {}) {
   const res = await S.requestBooking(CLIENT, {
     offerId: 'offer-1',
     ...(opts.now ? { kind: 'NOW' } : { startsAt: inHours(10).toISOString() }),
-    whereKind: 'MY_LOCATION',
+    whereKind: 'MY_LOCATION', placeText: 'Cafe Rio',
     agree: true,
     useCredit: !!opts.credit,
   } as any);

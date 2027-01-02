@@ -14,6 +14,7 @@ import { writeLedger } from './payment.ledger';
 import { canReceiveTransfers, getPaymentProvider } from './payment.provider';
 import { recordTipPaid } from './payment.tips';
 import { confirmSeatPayment, dropPendingSeat, recordSeatChargeback } from '../SeatPayment/seatPayment.service';
+import { handleStudioEvent } from '../Studio/studioPayment.service';
 
 // ---------- Connect onboarding (PAY-05) ----------
 
@@ -131,7 +132,12 @@ export async function handleStripeEvent(event: Stripe.Event): Promise<boolean> {
   return !out.duplicate && out.result;
 }
 
+/** The only events of a connected account that are about the account and not about a Studio payment. */
+const ACCOUNT_EVENTS = ['account.updated', 'payout.paid', 'payout.failed'];
+
 async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
+  // Bookings, tips and seats are charged on Makora's own account, so their events never carry `account`.
+  if (event.account && !ACCOUNT_EVENTS.includes(event.type)) return handleStudioEvent(event);
   const key = `evt:${event.id}`;
   switch (event.type) {
     case 'account.updated': {

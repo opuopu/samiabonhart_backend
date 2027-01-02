@@ -1,6 +1,8 @@
+import { dayNote, dayText } from '../lib/dateText';
 import { prisma } from '../lib/prisma';
 import { ruleNumber } from '../lib/ruleNumber';
 import { tell } from '../lib/tell';
+import { ACTIVE_SUB_STATUSES } from '../modules/Plus/plus.constant';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BATCH = 200;
@@ -12,7 +14,11 @@ const BATCH = 200;
 export async function runCompPlusReminders(now: Date = new Date()): Promise<number> {
   const days = await ruleNumber('COMP_PLUS_REMINDER_DAYS');
   const due = await prisma.subscription.findMany({
-    where: { store: 'COMP', status: 'ACTIVE', reminderAt: null, periodEnd: { gt: now, lte: new Date(now.getTime() + days * DAY_MS) } },
+    where: {
+      store: 'COMP', status: 'ACTIVE', reminderAt: null, periodEnd: { gt: now, lte: new Date(now.getTime() + days * DAY_MS) },
+      // Someone with a plan from the store loses nothing. If that plan ends first, the reminder is due then.
+      user: { subscriptions: { none: { store: { not: 'COMP' }, status: { in: ACTIVE_SUB_STATUSES }, OR: [{ periodEnd: null }, { periodEnd: { gt: now } }] } } },
+    },
     select: { id: true, userId: true, periodEnd: true },
     take: BATCH,
   });
@@ -20,8 +26,8 @@ export async function runCompPlusReminders(now: Date = new Date()): Promise<numb
   for (const s of due) {
     const claimed = await prisma.subscription.updateMany({ where: { id: s.id, reminderAt: null }, data: { reminderAt: now } });
     if (claimed.count === 0) continue;
-    const end = s.periodEnd!.toISOString().slice(0, 10);
-    tell(s.userId, 'plus.comp_ending', { subscriptionId: s.id, periodEnd: s.periodEnd }, 'Your free Makora Plus ends soon',
+    const end = dayText(s.periodEnd!);
+    tell(s.userId, 'plus.comp_ending', { subscriptionId: s.id, periodEnd: s.periodEnd, ...dayNote(s.periodEnd!, end) }, 'Your free Makora Plus ends soon',
       `Your free Makora Plus ends on ${end}. Keep your perks by choosing a Plus plan in the app.`);
     sent++;
   }

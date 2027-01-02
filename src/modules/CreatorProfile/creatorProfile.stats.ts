@@ -1,3 +1,4 @@
+import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 import { loadTrustedRules } from '../Trusted/trusted.service';
@@ -15,7 +16,7 @@ export async function getCreatorStats(userId: string, now = new Date()) {
       where: { creatorId: c.id, status: 'RELEASED', releasedAt: { gte: since } },
       _sum: { creatorCents: true },
     });
-  const [views7, views30, requests7, requests30, decided30, accepted30, earn7, earn30, rules] = await Promise.all([
+  const [views7, views30, requests7, requests30, decided30, accepted30, earn7, earn30, rules, user] = await Promise.all([
     prisma.profileView.count({ where: { viewedId: userId, at: { gte: since7 } } }),
     prisma.profileView.count({ where: { viewedId: userId, at: { gte: since30 } } }),
     prisma.booking.count({ where: { creatorId: c.id, createdAt: { gte: since7 }, ...SEEN_BY_CREATOR } }),
@@ -25,6 +26,7 @@ export async function getCreatorStats(userId: string, now = new Date()) {
     released(since7),
     released(since30),
     loadTrustedRules(),
+    prisma.user.findUnique({ where: { id: userId }, select: { idStatus: true, blueCheck: true } }),
   ]);
   const rating = c.ratingCount > 0 ? Math.round((c.ratingSum / c.ratingCount) * 10) / 10 : null;
   return {
@@ -40,7 +42,7 @@ export async function getCreatorStats(userId: string, now = new Date()) {
       bookings: { current: c.completedCount, target: rules.minBookings },
       clients: { current: c.uniqueClients, target: rules.minClients },
       rating: { current: rating, target: rules.minRating },
-      verified: { current: c.idStatus === 'VERIFIED', required: rules.requiresVerified },
+      verified: { current: isIdVerified(user), required: rules.requiresVerified },
     },
   };
 }

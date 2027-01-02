@@ -10,6 +10,8 @@ import { ReferralAdminRoutes } from '../Referral/referral.route';
 import { GenreAdminRoutes } from '../Genre/genre.route';
 import { SupportAdminRoutes } from '../Support/support.route';
 import { AiAdminRoutes } from '../AiTools/aiTools.route';
+import { AgencyLeadAdminRoutes } from '../AgencyLead/agencyLead.route';
+import { StudioAdminRoutes } from '../Studio/studioAdmin.route';
 import {
   adminOnly, refuseStaffTarget, requireAdminForReportAction, requireAdminRole as A, requireOwnerRole, requireTechnicalRead,
 } from './admin.audit';
@@ -82,6 +84,9 @@ router.get('/audit-log', requireTechnicalRead, C.listAudit);
 // ADR-0017: support inbox and AI tools (logs and usage are ADMIN only inside).
 router.use('/tickets', SupportAdminRoutes);
 router.use('/ai', AiAdminRoutes);
+// ADR-0026: agency leads and Makora Studio numbers. Owner and Admin only.
+router.use('/', AgencyLeadAdminRoutes);
+router.use('/studio', A, StudioAdminRoutes);
 // Creator access codes and requests (ADR-0012).
 router.use('/', CreatorAccessAdminRoutes);
 

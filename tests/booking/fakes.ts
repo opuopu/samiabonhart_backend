@@ -158,6 +158,8 @@ export function makeDb() {
     meetupRsvp: table('meetupRsvp'),
     workshop: table('workshop', () => ({ cancelledAt: null })),
     workshopEnrolment: table('workshopEnrolment'),
+    studioEvent: table('studioEvent'), // the creator's Studio calendar: empty
+    $executeRaw: async () => 0, // advisory locks
   };
   // One transaction at a time, and a throw puts every table back (like a real rollback).
   let queue: Promise<unknown> = Promise.resolve();
@@ -291,10 +293,14 @@ export function makeProvider(): PaymentProvider & {
 }
 
 /** Seed a verified, payout-ready creator with one offer, and a client. */
-export async function seed(db: FakeDb, opts: { priceCents?: number; mode?: string; verified?: boolean } = {}) {
+export async function seed(db: FakeDb, opts: { priceCents?: number; mode?: string; verified?: boolean; arrivalLimits?: boolean } = {}) {
+  // Most tests walk a booking through its steps in one go; only the tests about the opening times keep the limits.
+  if (!opts.arrivalLimits) {
+    for (const key of ['ON_THE_WAY_OPEN_BEFORE_MIN', 'CHECKIN_OPEN_BEFORE_MIN']) await db.businessRule.create({ data: { key, value: 1_000_000 } });
+  }
   const client = await db.user.create({ data: { id: 'client-1', email: 'c@x.io', idStatus: 'NONE' } });
   const creatorUser = await db.user.create({
-    data: { id: 'creator-user-1', email: 'k@x.io', idStatus: opts.verified === false ? 'NONE' : 'VERIFIED' },
+    data: { id: 'creator-user-1', email: 'k@x.io', idStatus: opts.verified === false ? 'NONE' : 'VERIFIED', blueCheck: opts.verified !== false },
   });
   const creator = await db.creatorProfile.create({
     data: { id: 'creator-1', userId: creatorUser.id, status: 'APPROVED', payoutReady: true, payoutAccountRef: 'acct_1' },

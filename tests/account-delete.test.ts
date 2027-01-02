@@ -34,8 +34,11 @@ const db = vi.hoisted(() => {
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 const storage = vi.hoisted(() => ({ deleteUserObjects: vi.fn() }));
 vi.mock('../src/modules/Upload/upload.service', () => storage);
-const plus = vi.hoisted(() => ({ isPlus: vi.fn() }));
+const plus = vi.hoisted(() => ({ currentPlan: vi.fn() }));
 vi.mock('../src/lib/plus', () => plus);
+
+const studio = vi.hoisted(() => ({ wipeStudio: vi.fn(), forgetStudioClient: vi.fn(), removeStudioFiles: vi.fn() }));
+vi.mock('../src/modules/Studio/studio.account', () => studio);
 
 const mail = vi.hoisted(() => ({ sendEmail: vi.fn() }));
 vi.mock('../src/lib/email', () => mail);
@@ -56,7 +59,7 @@ beforeEach(async () => {
   db.subscription.updateMany.mockResolvedValue({ count: 0 });
   db.creatorAccessRedemption.deleteMany.mockResolvedValue({ count: 0 });
   storage.deleteUserObjects.mockResolvedValue(0);
-  plus.isPlus.mockResolvedValue(false);
+  plus.currentPlan.mockResolvedValue({ tier: null, inStore: false });
   db.authCode.findFirst.mockResolvedValue(null);
   db.authCode.create.mockResolvedValue({ id: 'code1' });
   db.authCode.updateMany.mockResolvedValue({ count: 1 });
@@ -99,7 +102,7 @@ describe('DELETE /users/me (AUTH-11)', () => {
     expect(await codeOf(deleteMyAccount('u1', { code: '000000' }, { now: NOW }))).toBe('400:undefined');
     expect(db.authCode.update).toHaveBeenCalledWith({ where: { id: 'code1' }, data: { attempts: { increment: 1 } } });
     expect(db.user.update).not.toHaveBeenCalled();
-    expect(await deleteMyAccount('u1', { code: '123456' }, { now: NOW })).toEqual({ deleted: true, hasActiveSubscription: false });
+    expect(await deleteMyAccount('u1', { code: '123456' }, { now: NOW })).toEqual({ deleted: true, hasActiveSubscription: false, subscriptionTier: null, storeSubscription: false });
     // Only a code made for deleting counts, not a sign-up or reset code.
     for (const [q] of db.authCode.findFirst.mock.calls) expect(q.where).toMatchObject({ email: 'a@b.co', purpose: 'DELETE_ACCOUNT' });
   });
@@ -127,7 +130,8 @@ describe('DELETE /users/me (AUTH-11)', () => {
 
   it('emails the code to the account address, and says so when the email fails', async () => {
     socialUser();
-    expect(await sendDeleteCode('u1')).toEqual({ email: 'A@b.co' });
+    plus.currentPlan.mockResolvedValue({ tier: 'PLUS', inStore: false });
+    expect(await sendDeleteCode('u1')).toEqual({ email: 'A@b.co', subscriptionTier: 'PLUS', storeSubscription: false });
     expect(db.authCode.create.mock.calls[0][0].data).toMatchObject({ email: 'a@b.co', purpose: 'DELETE_ACCOUNT' });
     expect(mail.sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'a@b.co', subject: 'Your code to delete your Makora account' }));
     mail.sendEmail.mockResolvedValue(false);
@@ -169,7 +173,7 @@ describe('DELETE /users/me (AUTH-11)', () => {
     db.$transaction.mockImplementationOnce(async (cb: (tx: any) => unknown) => { order.push('db'); return cb(db); });
     storage.deleteUserObjects.mockImplementationOnce(async () => { order.push('s3'); throw new Error('S3 down'); });
     const out = await deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW });
-    expect(out).toEqual({ deleted: true, hasActiveSubscription: false });
+    expect(out).toEqual({ deleted: true, hasActiveSubscription: false, subscriptionTier: null, storeSubscription: false });
     expect(storage.deleteUserObjects).toHaveBeenCalledWith('u1');
     expect(order).toEqual(['db', 's3']);
   });
@@ -181,10 +185,10 @@ describe('DELETE /users/me (AUTH-11)', () => {
   });
 
   it('tells the app when a store subscription is still active', async () => {
-    plus.isPlus.mockResolvedValue(true);
+    plus.currentPlan.mockResolvedValue({ tier: 'STUDIO', inStore: true });
     const out = await deleteMyAccount('u1', { password: 'right-pass' }, { now: NOW });
-    expect(out).toEqual({ deleted: true, hasActiveSubscription: true });
-    expect(plus.isPlus).toHaveBeenCalledWith('u1', NOW);
+    expect(out).toEqual({ deleted: true, hasActiveSubscription: true, subscriptionTier: 'STUDIO', storeSubscription: true });
+    expect(plus.currentPlan).toHaveBeenCalledWith('u1', NOW);
   });
 
   it('an already deleted user is not found', async () => {

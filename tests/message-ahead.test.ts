@@ -126,7 +126,7 @@ describe('creator reply and inbox', () => {
   });
 
   it('the creator inbox tags it Before booking until a booking links it', async () => {
-    db.conversation.findMany.mockResolvedValue([{ ...conversationRow, messages: [] }]);
+    db.conversation.findMany.mockResolvedValue([{ ...conversationRow, messages: [], chatOffers: [] }]);
     const [before] = await listConversations(MAKER);
     expect(before).toMatchObject({ kind: 'conversation', beforeBooking: true, bookingId: null });
     db.booking.findFirst.mockResolvedValue({ id: 'booking-9' });

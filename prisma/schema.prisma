@@ -230,6 +230,12 @@ enum SubscriptionPeriod {
   ANNUAL
 }
 
+/// STUDIO includes everything in PLUS (ADR-0026).
+enum SubscriptionTier {
+  PLUS
+  STUDIO
+}
+
 enum SubscriptionStore {
   APPLE
   GOOGLE
@@ -439,6 +445,7 @@ model User {
   aiConversations         AiConversation[]
   genres                  UserGenre[]
   signupWaitlist          SignupWaitlist?
+  agencyLeads             AgencyLead[]
 
   @@index([location], type: Gist)
   @@index([role])
@@ -512,6 +519,16 @@ model CreatorProfile {
   referralCode    CreatorReferralCode?
   referredClients User[]               @relation("ReferredClients")
   genres          CreatorGenre[]
+
+  studio          StudioProfile?
+  studioClients   StudioClient[]
+  studioProjects  StudioProject[]
+  studioEvents    StudioEvent[]
+  studioServices  StudioService[]
+  studioRequests  StudioBookingRequest[]
+  studioInvoices  StudioInvoice[]
+  studioContracts StudioContract[]
+  studioFiles     StudioFile[]
 
   @@index([status, idStatus])
   @@map("creator_profiles")
@@ -789,16 +806,16 @@ model BookingGroup {
 }
 
 model BookingEvent {
-  id        String         @id @default(uuid())
-  bookingId String
-  booking   Booking        @relation(fields: [bookingId], references: [id])
-  from      BookingStatus?
-  to        BookingStatus
-  actorId   String?
-  meta      Json?
+  id           String         @id @default(uuid())
+  bookingId    String
+  booking      Booking        @relation(fields: [bookingId], references: [id])
+  from         BookingStatus?
+  to           BookingStatus
+  actorId      String?
+  meta         Json?
   /// The creator's note to the client, set on the DELIVERED event of a delivery round.
   deliveryNote String?
-  at        DateTime       @default(now())
+  at           DateTime       @default(now())
 
   @@index([bookingId])
   @@map("booking_events")
@@ -1307,6 +1324,7 @@ model Subscription {
   userId           String
   user             User               @relation(fields: [userId], references: [id])
   product          String
+  tier             SubscriptionTier   @default(PLUS)
   period           SubscriptionPeriod
   status           SubscriptionStatus
   trial            Boolean            @default(false)
@@ -1698,4 +1716,432 @@ model UserGenre {
   @@id([userId, genreId])
   @@index([genreId])
   @@map("user_genres")
+}
+
+// ---------- Makora Studio (ADR-0026). Every row belongs to one creator. Money is in whole cents. ----------
+
+enum StudioClientSource {
+  MAKORA
+  OWN
+}
+
+enum StudioProjectStatus {
+  INQUIRY
+  BOOKED
+  IN_PROGRESS
+  DELIVERED
+  PAID
+}
+
+enum StudioEventSource {
+  OWN
+  BOOKING_REQUEST
+}
+
+enum StudioRequestStatus {
+  AWAITING_DEPOSIT
+  PENDING
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+/// Overdue is worked out from dueDate, it is not a stored status.
+enum StudioInvoiceStatus {
+  DRAFT
+  SENT
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum StudioPaymentMethod {
+  CARD
+  MANUAL
+}
+
+enum StudioPaymentKind {
+  DEPOSIT
+  BALANCE
+  FULL
+  BOOKING_DEPOSIT
+}
+
+enum StudioPaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  PARTIALLY_REFUNDED
+  REFUNDED
+  DISPUTED
+}
+
+enum StudioContractStatus {
+  DRAFT
+  SENT
+  SIGNED
+  DECLINED
+  EXPIRED
+  VOID
+}
+
+enum StudioFileStatus {
+  UPLOADING
+  READY
+  REJECTED
+}
+
+enum AgencyLeadStatus {
+  NEW
+  CONTACTED
+  WON
+  LOST
+}
+
+enum AgencyLeadSource {
+  SETTINGS
+  CODE_SCREEN
+  STUDIO
+  WEBSITE
+}
+
+model StudioProfile {
+  creatorId        String         @id
+  creator          CreatorProfile @relation(fields: [creatorId], references: [id])
+  businessName     String?        @db.VarChar(120)
+  logoFileId       String?
+  address          String?        @db.VarChar(300)
+  /// Encrypted. Never sent to clients or logs.
+  taxIdEnc         String?
+  invoicePrefix    String         @default("") @db.VarChar(10)
+  nextInvoiceNo    Int            @default(1)
+  defaultTerms     String         @default("") @db.VarChar(2000)
+  /// Percent times 100 (825 = 8.25%).
+  defaultTaxBp     Int            @default(0)
+  remindersOn      Boolean        @default(true)
+  /// Days from the due date: -3 = 3 days before, 0 = on the day, 3 and 7 = after.
+  reminderDays     Int[]          @default([-3, 0, 3, 7])
+  taxSetAsidePct   Int            @default(25)
+  bookingLinkOn    Boolean        @default(false)
+  welcomeSeenAt    DateTime?
+  setupDismissedAt DateTime?
+  /// IANA zone of the creator, for due dates and events.
+  timeZone         String         @default("America/New_York")
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@map("studio_profiles")
+}
+
+model StudioClient {
+  id           String             @id @default(uuid())
+  creatorId    String
+  creator      CreatorProfile     @relation(fields: [creatorId], references: [id])
+  name         String             @db.VarChar(120)
+  /// Lower case. Empty only for a Makora client (their email stays private).
+  email        String?            @db.VarChar(254)
+  phone        String?            @db.VarChar(32)
+  company      String?            @db.VarChar(120)
+  notes        String             @default("") @db.VarChar(4000)
+  source       StudioClientSource @default(OWN)
+  makoraUserId String?
+  archivedAt   DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  projects  StudioProject[]
+  events    StudioEvent[]
+  invoices  StudioInvoice[]
+  contracts StudioContract[]
+  files     StudioFile[]
+
+  @@unique([creatorId, makoraUserId])
+  @@index([creatorId, archivedAt, name])
+  @@index([creatorId, email])
+  @@map("studio_clients")
+}
+
+model StudioProject {
+  id         String              @id @default(uuid())
+  creatorId  String
+  creator    CreatorProfile      @relation(fields: [creatorId], references: [id])
+  clientId   String
+  client     StudioClient        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name       String              @db.VarChar(120)
+  status     StudioProjectStatus @default(INQUIRY)
+  dueDate    DateTime?           @db.Date
+  priceCents Int?
+  notes      String              @default("") @db.VarChar(4000)
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  invoices  StudioInvoice[]
+  contracts StudioContract[]
+  files     StudioFile[]
+
+  @@index([creatorId, clientId])
+  @@map("studio_projects")
+}
+
+model StudioEvent {
+  id             String                @id @default(uuid())
+  creatorId      String
+  creator        CreatorProfile        @relation(fields: [creatorId], references: [id])
+  clientId       String?
+  client         StudioClient?         @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  title          String                @db.VarChar(120)
+  startsAt       DateTime
+  endsAt         DateTime
+  place          String?               @db.VarChar(200)
+  reminderMin    Int?
+  reminderSentAt DateTime?
+  source         StudioEventSource     @default(OWN)
+  requestId      String?               @unique
+  request        StudioBookingRequest? @relation(fields: [requestId], references: [id])
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@index([creatorId, startsAt])
+  @@index([reminderSentAt, startsAt])
+  @@map("studio_events")
+}
+
+model StudioService {
+  id          String         @id @default(uuid())
+  creatorId   String
+  creator     CreatorProfile @relation(fields: [creatorId], references: [id])
+  name        String         @db.VarChar(80)
+  durationMin Int
+  priceCents  Int
+  /// 0 = no deposit.
+  depositPct  Int            @default(0)
+  active      Boolean        @default(true)
+  sort        Int            @default(0)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  requests StudioBookingRequest[]
+
+  @@index([creatorId, active, sort])
+  @@map("studio_services")
+}
+
+model StudioBookingRequest {
+  id           String              @id @default(uuid())
+  creatorId    String
+  creator      CreatorProfile      @relation(fields: [creatorId], references: [id])
+  serviceId    String
+  service      StudioService       @relation(fields: [serviceId], references: [id])
+  /// Copied when asked, so a later edit of the service changes nothing.
+  serviceName  String              @db.VarChar(80)
+  durationMin  Int
+  priceCents   Int
+  depositCents Int                 @default(0)
+  name         String              @db.VarChar(120)
+  email        String              @db.VarChar(254)
+  message      String              @default("") @db.VarChar(1000)
+  startsAt     DateTime
+  status       StudioRequestStatus @default(PENDING)
+  publicToken  String              @unique
+  decidedAt    DateTime?
+  expiresAt    DateTime
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  event    StudioEvent?
+  payments StudioPayment[]
+
+  @@index([creatorId, status, startsAt])
+  @@index([status, expiresAt])
+  @@map("studio_booking_requests")
+}
+
+model StudioInvoice {
+  id            String              @id @default(uuid())
+  creatorId     String
+  creator       CreatorProfile      @relation(fields: [creatorId], references: [id])
+  clientId      String
+  client        StudioClient        @relation(fields: [clientId], references: [id])
+  projectId     String?
+  project       StudioProject?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  /// Given when the invoice is sent.
+  number        String?             @db.VarChar(24)
+  status        StudioInvoiceStatus @default(DRAFT)
+  currency      String              @default("usd")
+  subtotalCents Int                 @default(0)
+  discountCents Int                 @default(0)
+  taxBp         Int                 @default(0)
+  taxCents      Int                 @default(0)
+  totalCents    Int                 @default(0)
+  depositCents  Int                 @default(0)
+  /// Set when the deposit is a percent: then depositCents follows the total while this is a draft.
+  depositPct    Int?
+  paidCents     Int                 @default(0)
+  refundedCents Int                 @default(0)
+  dueDate       DateTime?           @db.Date
+  notes         String              @default("") @db.VarChar(2000)
+  /// Who it is from and to, copied when sent.
+  fromSnapshot  Json?
+  toSnapshot    Json?
+  publicToken   String?             @unique
+  sentAt        DateTime?
+  viewedAt      DateTime?
+  paidAt        DateTime?
+  voidedAt      DateTime?
+  overdueToldAt DateTime?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  lines     StudioInvoiceLine[]
+  payments  StudioPayment[]
+  reminders StudioReminderLog[]
+  files     StudioFile[]
+
+  @@unique([creatorId, number])
+  @@index([creatorId, status, dueDate])
+  @@index([status, dueDate])
+  @@map("studio_invoices")
+}
+
+model StudioInvoiceLine {
+  id             String        @id @default(uuid())
+  invoiceId      String
+  invoice        StudioInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description    String        @db.VarChar(300)
+  qty            Int           @default(1)
+  unitPriceCents Int
+  sort           Int           @default(0)
+
+  @@index([invoiceId, sort])
+  @@map("studio_invoice_lines")
+}
+
+/// One payment for an invoice or a booking deposit. Card money goes straight to the creator's Stripe account.
+model StudioPayment {
+  id                String                @id @default(uuid())
+  invoiceId         String?
+  invoice           StudioInvoice?        @relation(fields: [invoiceId], references: [id])
+  requestId         String?
+  request           StudioBookingRequest? @relation(fields: [requestId], references: [id])
+  kind              StudioPaymentKind
+  method            StudioPaymentMethod
+  status            StudioPaymentStatus   @default(PENDING)
+  amountCents       Int
+  feeCents          Int                   @default(0)
+  netCents          Int                   @default(0)
+  refundedCents     Int                   @default(0)
+  /// Each refund with its date: [{ at, amountCents }]. refundedCents is the total that counts.
+  refundLog         Json                  @default("[]")
+  manualNote        String?               @db.VarChar(200)
+  /// Stripe account the money went to, kept so refunds still work if the creator changes it.
+  stripeAccountId   String?
+  checkoutSessionId String?               @unique
+  paymentIntentId   String?               @unique
+  paidAt            DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  @@index([invoiceId])
+  @@index([requestId])
+  @@index([status, createdAt])
+  @@map("studio_payments")
+}
+
+model StudioReminderLog {
+  id        String        @id @default(uuid())
+  invoiceId String
+  invoice   StudioInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  /// The reminderDays value, or "manual:<date>".
+  kind      String        @db.VarChar(32)
+  sentAt    DateTime      @default(now())
+
+  @@unique([invoiceId, kind])
+  @@map("studio_reminder_logs")
+}
+
+model StudioContract {
+  id           String               @id @default(uuid())
+  creatorId    String
+  creator      CreatorProfile       @relation(fields: [creatorId], references: [id])
+  clientId     String
+  client       StudioClient         @relation(fields: [clientId], references: [id])
+  projectId    String?
+  project      StudioProject?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  title        String               @db.VarChar(120)
+  /// CONTENT_SHOOT, USAGE_RIGHTS, RETAINER or OWN_PDF.
+  templateKey  String               @db.VarChar(40)
+  fields       Json                 @default("{}")
+  /// Exact text the client signs, fixed when sent. Empty for OWN_PDF.
+  bodyText     String               @default("")
+  /// SHA-256 of bodyText or of the uploaded PDF, fixed when sent.
+  bodyHash     String?
+  status       StudioContractStatus @default(DRAFT)
+  publicToken  String?              @unique
+  sentAt       DateTime?
+  viewedAt     DateTime?
+  expiresAt    DateTime?
+  decidedAt    DateTime?
+  signerName   String?              @db.VarChar(120)
+  signerIp     String?              @db.VarChar(64)
+  signerAgent  String?              @db.VarChar(400)
+  consentText  String?
+  signedKey    String?
+  /// Signed copies were emailed. Empty = the job tries again.
+  signedMailAt DateTime?
+  audit        Json                 @default("[]")
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  files StudioFile[]
+
+  @@index([creatorId, status])
+  @@index([status, expiresAt])
+  @@map("studio_contracts")
+}
+
+/// Private file. Read only through a short-lived signed link, never through /media.
+model StudioFile {
+  id         String           @id @default(uuid())
+  creatorId  String
+  creator    CreatorProfile   @relation(fields: [creatorId], references: [id])
+  name       String           @db.VarChar(200)
+  mime       String           @db.VarChar(120)
+  sizeBytes  Int
+  storageKey String           @unique
+  status     StudioFileStatus @default(UPLOADING)
+  clientId   String?
+  client     StudioClient?    @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  projectId  String?
+  project    StudioProject?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  invoiceId  String?
+  invoice    StudioInvoice?   @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  contractId String?
+  contract   StudioContract?  @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  /// Removed from storage 30 days later.
+  deletedAt  DateTime?
+  createdAt  DateTime         @default(now())
+
+  @@index([creatorId, deletedAt])
+  @@index([clientId])
+  @@index([deletedAt])
+  @@map("studio_files")
+}
+
+/// "Book a call" from an agency. Used only to reply.
+model AgencyLead {
+  id            String           @id @default(uuid())
+  name          String           @db.VarChar(120)
+  agencyName    String           @db.VarChar(160)
+  workEmail     String           @db.VarChar(254)
+  creatorsRange String           @db.VarChar(12)
+  message       String           @default("") @db.VarChar(2000)
+  source        AgencyLeadSource
+  userId        String?
+  user          User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  status        AgencyLeadStatus @default(NEW)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([status, createdAt])
+  @@map("agency_leads")
 }

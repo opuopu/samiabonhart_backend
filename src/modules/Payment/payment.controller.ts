@@ -38,7 +38,7 @@ export const PaymentController = {
     sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Payouts', data, meta: pageMeta(page, total) });
   }),
   tip: catchAsync(async (req, res) => {
-    const data = await startTipPayment(await currentUserId(req), req.body.bookingId);
+    const data = await startTipPayment(await currentUserId(req), req.body.bookingId, req.body.tipCents);
     sendResponse(res, { statusCode: httpStatus.OK, success: true, message: 'Tip payment', data });
   }),
   methods: catchAsync(async (req, res) => {

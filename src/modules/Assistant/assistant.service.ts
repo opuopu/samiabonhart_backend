@@ -6,7 +6,7 @@ import { aiModels, aiUnavailable, AiTurn } from '../../lib/ai/provider';
 import { redact } from '../../lib/ai/redact';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
-import { assertNoContact, assertOwnBooking, openTicket } from '../Support/support.service';
+import { assertOwnBooking, openTicket } from '../Support/support.service';
 
 /** Last ~10 turns (user + assistant) go back to the model. */
 const HISTORY_MESSAGES = 20;
@@ -106,7 +106,6 @@ export const AssistantService = {
 
   /** "Talk to a person": opens a ticket with the chat transcript as the first message. Works with AI off. */
   async handoff(userId: string, input: { conversationId?: string; bookingId?: string; message?: string }) {
-    if (input.message) assertNoContact({ message: input.message });
     await assertOwnBooking(userId, input.bookingId);
 
     const bodies: string[] = [];

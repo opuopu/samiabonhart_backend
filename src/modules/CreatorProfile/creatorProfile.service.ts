@@ -3,10 +3,12 @@ import type { GearCamera } from '../../../generated/prisma/client';
 import AppError, { codedError } from '../../errors/AppError';
 import { canReapplyAt } from '../CreatorAccess/creatorAccess.service';
 import { REAPPLY_TOO_SOON } from '../CreatorAccess/creatorAccess.constant';
-import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
+import { contactBlocked, firstBlockedField } from '../../lib/contactBlocker';
 import { isPlus } from '../../lib/plus';
 import { ruleNumber } from '../../lib/ruleNumber';
+import { dayText } from '../../lib/dateText';
 import { prisma } from '../../lib/prisma';
+import { hasNowJob, lockNowJobs, PAUSED } from './availableNow';
 import { AVAILABLE_NOW_FLOOR_MIN, FREE_PROFILE_STYLES, needsGear } from './creatorProfile.constant';
 import { recordViolation } from '../Strike/violation.service';
 import { recalcCreatorMarket } from '../SignupArea/market.service';
@@ -62,7 +64,7 @@ const checkText = async (userId: string, input: TUpdate) => {
   });
   if (bad) {
     await recordViolation(userId, bad === 'displayName' ? 'NAME' : 'BIO', bad);
-    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in your profile'));
   }
 };
 
@@ -142,15 +144,19 @@ const update = async (userId: string, input: TUpdate) => {
   return { ...rest, ...market, genres: tagsOf(genres), needsGear: needsGear(rest) };
 };
 
-/** "Available now" switch. On: ends by itself after AVAILABLE_NOW_MAX_MIN (8 hours at the least), and the old off reason is cleared (ADR-0019). Only a live creator can switch it on (ADR-0025). */
+/** "Available now" switch. On: ends by itself after AVAILABLE_NOW_MAX_MIN (8 hours at the least), and the old off reason is cleared (ADR-0019). Only a live creator can switch it on (ADR-0025). During a Now job it waits, paused, and comes on when the job ends. */
 const setOnline = async (userId: string, online: boolean, now = new Date()) => {
   const creator = await getOwnCreator(userId);
   if (online) assertSelfLive(creator);
   const availableUntil = online ? new Date(now.getTime() + Math.max(AVAILABLE_NOW_FLOOR_MIN, await ruleNumber('AVAILABLE_NOW_MAX_MIN')) * 60_000) : null;
-  return prisma.creatorProfile.update({
-    // Still live at the moment of writing, so a market or payout that closes meanwhile wins.
-    where: { id: creator.id, ...(online ? LIVE_WHERE : {}) },
-    data: { online, availableUntil, onlineOffReason: null, ...(online ? { nowIgnoredCount: 0 } : {}) },
+  return prisma.$transaction(async (tx) => {
+    await lockNowJobs(tx, creator.id);
+    const waits = online && (await hasNowJob(tx, creator.id, now));
+    return tx.creatorProfile.update({
+      // Still live at the moment of writing, so a market or payout that closes meanwhile wins.
+      where: { id: creator.id, ...(online ? LIVE_WHERE : {}) },
+      data: waits ? { ...PAUSED, availableUntil } : { online, availableUntil, onlineOffReason: null, ...(online ? { nowIgnoredCount: 0 } : {}) },
+    });
   });
 };
 
@@ -167,7 +173,7 @@ const submit = async (userId: string) => {
   if (creator.status === 'SUSPENDED') throw new AppError(httpStatus.FORBIDDEN, 'Your profile is suspended');
   const reapplyAt = await canReapplyAt(creator);
   if (reapplyAt && reapplyAt > new Date()) {
-    throw codedError(httpStatus.CONFLICT, `You can submit again after ${reapplyAt.toISOString().slice(0, 10)}.`, REAPPLY_TOO_SOON);
+    throw codedError(httpStatus.CONFLICT, `You can submit again after ${dayText(reapplyAt)}.`, REAPPLY_TOO_SOON);
   }
   // Photo, name, place, genres and work samples must be done first: 422 CREATOR_NOT_READY. ID and payouts come later.
   await assertCreatorReady(userId, SUBMIT_NEEDS);

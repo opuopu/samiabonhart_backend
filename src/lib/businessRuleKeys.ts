@@ -130,6 +130,10 @@ BUSINESS_RULE_DEFAULTS.REMOTE_SESSIONS_ENABLED = { value: false, note: 'Video an
 BUSINESS_RULE_DEFAULTS.CALL_OPEN_BEFORE_MIN = { value: 10, note: 'Minutes before the start when a video or audio call opens' };
 BUSINESS_RULE_DEFAULTS.CALL_GRACE_AFTER_MIN = { value: 15, note: 'Minutes after the planned end when a video or audio call closes' };
 
+// Scheduled bookings only; a Now booking has no such limit.
+BUSINESS_RULE_DEFAULTS.ON_THE_WAY_OPEN_BEFORE_MIN = { value: 180, note: 'Minutes before the start when the creator can tap "I am on my way"' };
+BUSINESS_RULE_DEFAULTS.CHECKIN_OPEN_BEFORE_MIN = { value: 60, note: 'Minutes before the start when the creator can check in with the code' };
+
 // Added by the earnings goal calculator (T-059).
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_BOOKINGS_DEFAULT = { value: 5, note: 'Earnings goal calculator: bookings per week the slider starts on' };
 BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_RATE_DEFAULT_CENTS = { value: 7500, note: 'Earnings goal calculator: starting rate (cents) when the creator has no active offer' };
@@ -140,3 +144,13 @@ BUSINESS_RULE_DEFAULTS.EARNINGS_GOAL_NOTE = { value: 'Illustrative only, not gua
 // Added by creator referral codes (ADR-0021). Whole cents, 0 or more.
 BUSINESS_RULE_DEFAULTS.REFERRAL_DISCOUNT_CENTS = { value: 1000, note: 'Creator referral code: discount (cents) on the first booking with that creator, paid by Makora. 0 = off' };
 BUSINESS_RULE_DEFAULTS.REFERRAL_MIN_BOOKING_CENTS = { value: 4000, note: 'Creator referral code: lowest booking price (cents) that gets the discount' };
+
+// Added by Makora Studio (ADR-0026). Fee, storage and contract days still need the client's yes.
+BUSINESS_RULE_DEFAULTS.STUDIO_ENABLED = { value: false, note: 'Makora Studio is shown in the app and can be used. Off = hidden for everyone' };
+BUSINESS_RULE_DEFAULTS.STUDIO_INVOICE_FEE_RATE = { value: 0, note: 'Makora fee on Studio invoices and booking deposits (0 = none)' };
+BUSINESS_RULE_DEFAULTS.STUDIO_CARD_FEE_RATE = { value: 0.029, note: 'Card processing fee taken from a Studio payment: share of the amount' };
+BUSINESS_RULE_DEFAULTS.STUDIO_CARD_FEE_FIXED_CENTS = { value: 30, note: 'Card processing fee taken from a Studio payment: fixed part (cents)' };
+BUSINESS_RULE_DEFAULTS.STUDIO_STORAGE_GB = { value: 10, note: 'File storage for each Studio creator (GB)' };
+BUSINESS_RULE_DEFAULTS.STUDIO_CONTRACT_EXPIRY_DAYS = { value: 30, note: 'Days a client has to sign a contract' };
+BUSINESS_RULE_DEFAULTS.STUDIO_REQUEST_EXPIRY_HOURS = { value: 48, note: 'Hours a creator has to answer a request from the booking link' };
+BUSINESS_RULE_DEFAULTS.STUDIO_FILE_KEEP_DAYS = { value: 30, note: 'Days a deleted Studio file is kept before it is removed' };

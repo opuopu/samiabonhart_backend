@@ -36,6 +36,7 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
     r = await api().post(`${V1}/bookings`).set(bearer(c)).set('Idempotency-Key', key).send(body);
     expect(r.status).toBe(201);
     const again = await api().post(`${V1}/bookings`).set(bearer(c)).set('Idempotency-Key', key).send(body);
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
     expect(again.headers['idempotent-replayed']).toBe('true');
     expect(again.body.data.booking.id).toBe(r.body.data.booking.id);
     expect(await prisma.booking.count()).toBe(1);
@@ -65,16 +66,28 @@ describe('journey b: creator setup, discovery, card booking, delivery, release, 
     r = await api().get(`${V1}/bookings/${bookingId}`).set(bearer(creator));
     expect(r.body.data.placeText).toBe('Union Station, main hall');
 
-    r = await api().post(`${V1}/bookings/${bookingId}/on-the-way`).set(bearer(creator));
-    expect(r.status).toBe(200);
+    // Three days ahead is too early to leave. The start then comes close: 90 minutes is fine to leave, not to check in.
+    const leave = () => api().post(`${V1}/bookings/${bookingId}/on-the-way`).set(bearer(creator));
+    const checkIn = (c4: string) => api().post(`${V1}/bookings/${bookingId}/check-in`).set(bearer(creator)).send({ code: c4 });
+    const startsIn = (minutes: number) =>
+      prisma.booking.update({ where: { id: bookingId }, data: { startsAt: new Date(Date.now() + minutes * 60_000) } });
+    r = await leave();
+    expect([r.status, r.body.code]).toEqual([409, 'ON_THE_WAY_TOO_EARLY']);
+    await startsIn(90);
+    r = await leave();
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
 
     const code = (await api().get(`${V1}/bookings/${bookingId}`).set(bearer(c))).body.data.sessionCode as string;
     const wrong = code === '0000' ? '1111' : '0000';
-    r = await api().post(`${V1}/bookings/${bookingId}/check-in`).set(bearer(creator)).send({ code: wrong });
+    // An early try is refused and does not count as a wrong code.
+    r = await checkIn(wrong);
+    expect([r.status, r.body.code]).toEqual([409, 'CHECK_IN_TOO_EARLY']);
+    await startsIn(30);
+    r = await checkIn(wrong);
     expect(r.status).toBe(400);
     expect(r.body.message).toMatch(/2 tries left/);
-    r = await api().post(`${V1}/bookings/${bookingId}/check-in`).set(bearer(creator)).send({ code });
-    expect(r.status).toBe(200);
+    r = await checkIn(code);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
 
     // Only the creator's own delivery uploads are taken.
     r = await api().post(`${V1}/bookings/${bookingId}/deliver`).set(bearer(creator)).send({ files: [{ fileUrl: 'https://cdn.example.test/work/1.jpg' }] });

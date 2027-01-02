@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({ queryRaw: vi.fn(), cpFind: vi.fn(), rule: vi.fn(), isPlus: vi.fn() }));
 vi.mock('../src/lib/prisma', () => ({
-  prisma: { $queryRaw: m.queryRaw, user: { findUnique: vi.fn().mockResolvedValue(null) }, creatorProfile: { findFirst: m.cpFind }, booking: { findMany: vi.fn().mockResolvedValue([]) } },
+  prisma: { $queryRaw: m.queryRaw, user: { findUnique: vi.fn().mockResolvedValue(null) }, creatorProfile: { findFirst: m.cpFind }, booking: { findMany: vi.fn().mockResolvedValue([]) }, studioEvent: { findMany: vi.fn().mockResolvedValue([]) } },
 }));
 vi.mock('../src/lib/plus', () => ({ isPlus: m.isPlus }));
 vi.mock('../src/lib/businessRules', () => ({ getBusinessRule: m.rule }));

@@ -13,11 +13,14 @@ const db = vi.hoisted(() => {
   m.adminUser = model('findUnique');
   m.auditLog = model('create', 'findMany', 'count');
   m.strike = model('count', 'create');
-  m.creatorProfile = model('findUnique', 'update', 'updateMany');
+  m.creatorProfile = model('findUnique', 'update', 'updateMany', 'count');
+  m.conversation = model('count');
+  m.meetup = model('count');
+  m.workshop = model('count');
   m.booking = model('count', 'findUnique');
   m.promoCode = model('create');
   m.businessRule = model('upsert');
-  m.report = model('findUnique', 'update');
+  m.report = model('findUnique', 'update', 'findFirst', 'create');
   const root: Record<string, unknown> = { ...m, $transaction: vi.fn() };
   (root.$transaction as ReturnType<typeof vi.fn>).mockImplementation((fn: (tx: unknown) => unknown) => fn(root));
   return root as Record<string, Record<string, ReturnType<typeof vi.fn>>> & { $transaction: ReturnType<typeof vi.fn> };
@@ -145,6 +148,38 @@ describe('report eligibility', () => {
     expect(await canReport('a', 'b')).toBe(true);
     const where = db.booking.count.mock.calls[0][0].where;
     expect(where.OR).toHaveLength(2);
+  });
+  it.each(['creatorProfile', 'conversation', 'meetup', 'workshop'])('allows someone found by %s without a booking', async (found) => {
+    db.booking.count.mockResolvedValue(0);
+    for (const m of ['creatorProfile', 'conversation', 'meetup', 'workshop']) db[m].count.mockResolvedValue(m === found ? 1 : 0);
+    expect(await canReport('a', 'b')).toBe(true);
+    // A booking that is not shared is never a way in.
+    expect(await canReport('a', 'b', 'someone-elses-booking')).toBe(false);
+    db.user.findUnique.mockResolvedValueOnce({ role: 'CREATOR', deletedAt: new Date() });
+    expect(await canReport('a', 'b')).toBe(false);
+    db.user.findUnique.mockResolvedValueOnce({ role: 'ADMIN', deletedAt: null });
+    expect(await canReport('a', 'b')).toBe(false);
+    db.user.findUnique.mockResolvedValueOnce(null);
+    expect(await canReport('a', 'b')).toBe(false);
+    for (const m of ['creatorProfile', 'conversation', 'meetup', 'workshop']) db[m].count.mockResolvedValue(0);
+  });
+  it('takes contact details, returns nothing internal, keeps a repeat as one report, and has a limit', async () => {
+    db.booking.count.mockResolvedValue(0);
+    db.creatorProfile.count.mockResolvedValue(1);
+    db.report.findFirst.mockResolvedValue(null);
+    db.report.create.mockImplementation(async ({ data }: { data: object }) => ({ id: 'r1', status: 'OPEN', aiUrgency: 'HIGH', aiUrgencyReason: 'x', ...data }));
+    const send = () => request(app).post('/api/v1/reports').set('Authorization', token('CREATOR'))
+      .send({ targetUserId: '22222222-2222-4222-8222-222222222222', reason: 'ASKED_OFF_APP', details: 'Wrote: text me on 202-555-0143' });
+    const first = await send();
+    expect(first.status).toBe(201);
+    expect(Object.keys(first.body.data).sort()).toEqual(['id', 'reason', 'status']);
+    db.report.findFirst.mockResolvedValue({ id: 'r1', status: 'OPEN', reason: 'ASKED_OFF_APP', createdAt: new Date() });
+    expect((await send()).body.data.id).toBe('r1');
+    expect(db.report.create).toHaveBeenCalledTimes(1);
+    let last = 0;
+    for (let i = 0; i < 20; i++) last = (await send()).status;
+    expect(last).toBe(429);
+    db.creatorProfile.count.mockResolvedValue(0);
   });
   it('refuses strangers and self', async () => {
     db.booking.count.mockResolvedValue(0);

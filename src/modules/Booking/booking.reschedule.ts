@@ -6,7 +6,9 @@ import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
 import catchAsync from '../../utils/catchAsync';
 import sendResponse from '../../utils/sendResponse';
+import { CREATOR_NOT_FREE, studioBusyLocked } from '../Studio/studio.busy';
 import { currentUserId } from './booking.controller';
+import { timeNote } from '../Studio/studio.time';
 import { fmtWhen, SYSTEM_TEXT, systemNote } from './booking.system';
 
 // BOOK-10: either side proposes a new start; the other side accepts or declines.
@@ -39,6 +41,12 @@ async function lockAccepted(tx: Tx, bookingId: string) {
   if (res.count !== 1) throw new AppError(httpStatus.CONFLICT, 'A new time can only be set while the booking is accepted');
 }
 
+/** The creator's Studio calendar already has this time. */
+async function assertFree(tx: Tx, b: { creatorId: string; durationMin: number }, startsAt: Date, side: TSide) {
+  if (!(await studioBusyLocked(tx, { creatorId: b.creatorId, durationMin: b.durationMin, startsAt }))) return;
+  throw new AppError(httpStatus.CONFLICT, side === 'creator' ? 'You already have something at this time' : CREATOR_NOT_FREE);
+}
+
 const event = (tx: Tx, bookingId: string, actorId: string, meta: Record<string, unknown>) =>
   tx.bookingEvent.create({ data: { bookingId, from: 'ACCEPTED', to: 'ACCEPTED', actorId, meta: { reschedule: meta } as Prisma.InputJsonValue } });
 
@@ -54,7 +62,7 @@ export async function getPending(userId: string, bookingId: string) {
 }
 
 export async function propose(userId: string, bookingId: string, proposedStart: Date, now = new Date()) {
-  const { b, otherId } = await loadParty(bookingId, userId);
+  const { b, side, otherId } = await loadParty(bookingId, userId);
   assertAccepted(b.status);
   if (proposedStart.getTime() <= now.getTime()) throw new AppError(httpStatus.BAD_REQUEST, 'The new time must be in the future');
   if (proposedStart.getTime() === b.startsAt.getTime()) throw new AppError(httpStatus.BAD_REQUEST, 'Pick a different time');
@@ -62,6 +70,7 @@ export async function propose(userId: string, bookingId: string, proposedStart: 
   const created = await prisma.$transaction(async (tx) => {
     await lockAccepted(tx, bookingId);
     if (await pendingOf(tx, bookingId)) throw new AppError(httpStatus.CONFLICT, 'A new time is already waiting for an answer');
+    await assertFree(tx, b, proposedStart, side);
     const r = await tx.rescheduleRequest.create({ data: { bookingId, proposedStart, requestedById: userId } });
     await event(tx, bookingId, userId, { action: 'proposed', requestId: r.id, proposedStart: proposedStart.toISOString() });
     return r;
@@ -69,12 +78,12 @@ export async function propose(userId: string, bookingId: string, proposedStart: 
 
   const when = fmtWhen(proposedStart);
   await systemNote(bookingId, SYSTEM_TEXT.rescheduleProposed(when));
-  tell(otherId, 'booking.reschedule_requested', { bookingId, requestId: created.id }, 'New time proposed', `A new time was proposed: ${when}. Accept or decline it in the booking.`);
+  tell(otherId, 'booking.reschedule_requested', { bookingId, requestId: created.id, ...timeNote(proposedStart, when) }, 'New time proposed', `A new time was proposed: ${when}. Accept or decline it in the booking.`);
   return created;
 }
 
 export async function respond(userId: string, bookingId: string, answer: 'accept' | 'decline', now = new Date()) {
-  const { b } = await loadParty(bookingId, userId);
+  const { b, side } = await loadParty(bookingId, userId);
   assertAccepted(b.status);
   const r = await pendingOf(prisma, bookingId);
   if (!r) throw new AppError(httpStatus.NOT_FOUND, 'No new time is waiting for an answer');
@@ -85,6 +94,8 @@ export async function respond(userId: string, bookingId: string, answer: 'accept
 
   await prisma.$transaction(async (tx) => {
     await lockAccepted(tx, bookingId);
+    // The calendar may have filled up since it was proposed. A creator who says yes decides about their own time.
+    if (answer === 'accept' && side === 'client') await assertFree(tx, b, r.proposedStart, side);
     const status = answer === 'accept' ? 'ACCEPTED' : 'DECLINED';
     const done = await tx.rescheduleRequest.updateMany({ where: { id: r.id, status: 'PENDING' }, data: { status, respondedAt: now } });
     if (done.count !== 1) throw new AppError(httpStatus.CONFLICT, 'This request changed, reload and try again');
@@ -102,7 +113,7 @@ export async function respond(userId: string, bookingId: string, answer: 'accept
   const p = { bookingId, requestId: r.id };
   if (answer === 'accept') {
     await systemNote(bookingId, SYSTEM_TEXT.rescheduleAccepted(when));
-    tell(r.requestedById, 'booking.reschedule_accepted', p, 'New time accepted', `Your booking is now at ${when}.`);
+    tell(r.requestedById, 'booking.reschedule_accepted', { ...p, ...timeNote(r.proposedStart, when) }, 'New time accepted', `Your booking is now at ${when}.`);
   } else {
     await systemNote(bookingId, SYSTEM_TEXT.rescheduleDeclined);
     tell(r.requestedById, 'booking.reschedule_declined', p, 'New time declined', 'The booking keeps its original time.');

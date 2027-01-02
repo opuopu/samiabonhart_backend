@@ -47,6 +47,7 @@
     "http-status": "^1.7.3",
     "jose": "^6.2.18",
     "jsonwebtoken": "^9.0.2",
+    "pdf-lib": "1.17.1",
     "pg": "^8.18.0",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",

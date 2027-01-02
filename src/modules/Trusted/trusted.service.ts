@@ -1,4 +1,5 @@
 import { getBusinessRule } from '../../lib/businessRules';
+import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 
 export type TrustedStats = {
@@ -42,28 +43,38 @@ export async function loadTrustedRules(): Promise<TrustedRules> {
   return { minBookings, minClients, minRating, maxCancelRate, requiresVerified };
 }
 
+type TBookingReader = Pick<typeof prisma, 'booking'>;
+
+/** Different clients with a completed booking. */
+export async function countUniqueClients(db: TBookingReader, creatorId: string): Promise<number> {
+  const rows = await db.booking.findMany({ where: { creatorId, status: 'RELEASED' }, distinct: ['clientId'], select: { clientId: true } });
+  return new Set(rows.map((r) => r.clientId)).size;
+}
+
 /** Recompute the Trusted badge for one creator profile. Returns the new value. */
 export async function refreshTrusted(creatorId: string, rules?: TrustedRules): Promise<boolean> {
   const c = await prisma.creatorProfile.findUnique({ where: { id: creatorId } });
   if (!c) return false;
   const r = rules ?? (await loadTrustedRules());
-  const lossStrikes = await prisma.strike.count({
-    where: { userId: c.userId, level: { in: ['TRUSTED_LOSS', 'REMOVAL'] } },
-  });
+  const [uniqueClients, lossStrikes, user] = await Promise.all([
+    countUniqueClients(prisma, creatorId),
+    prisma.strike.count({ where: { userId: c.userId, level: { in: ['TRUSTED_LOSS', 'REMOVAL'] } } }),
+    prisma.user.findUnique({ where: { id: c.userId }, select: { idStatus: true, blueCheck: true } }),
+  ]);
   const trusted = meetsTrusted(
     {
       completedCount: c.completedCount,
-      uniqueClients: c.uniqueClients,
+      uniqueClients,
       ratingSum: c.ratingSum,
       ratingCount: c.ratingCount,
       cancelCount: c.cancelCount,
-      idVerified: c.idStatus === 'VERIFIED',
+      idVerified: isIdVerified(user),
       hasTrustedLossStrike: lossStrikes > 0,
     },
     r,
   );
-  if (trusted !== c.trusted) {
-    await prisma.creatorProfile.update({ where: { id: creatorId }, data: { trusted } });
+  if (trusted !== c.trusted || uniqueClients !== c.uniqueClients) {
+    await prisma.creatorProfile.update({ where: { id: creatorId }, data: { trusted, uniqueClients } });
   }
   return trusted;
 }

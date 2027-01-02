@@ -5,6 +5,8 @@ import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { FINAL_STATUSES, LEDGER_STATUS } from '../Booking/booking.constant';
 import { ACTIVE_SUB_STATUSES } from '../Plus/plus.constant';
+import { closeBookingLink, endOpenRequests, studioLeaveInfo } from '../Studio/studio.leave';
+import { lockCreator } from '../Studio/studio.rules';
 import { CREATOR_LEAVE_BLOCKED, LEAVE_BLOCK_REASON, TLeaveBlockReason } from './creatorProfile.constant';
 
 // ADR-0015: a creator closes the creator profile. The client account stays; bookings,
@@ -19,6 +21,8 @@ export type TLeaveCheck = {
   canLeave: boolean;
   blockReason: TLeaveBlockReason | null;
   losses: { featured: boolean; trusted: boolean; agencyPlus: boolean };
+  /** A Studio plan must be cancelled in the store. Open invoices can still be paid after leaving. */
+  studio: { active: boolean; openInvoices: number };
 };
 
 /** Free Plus from an agency code: COMP store, no admin granted it. */
@@ -47,7 +51,8 @@ async function blockReasonFor(db: Db, profile: TLeaveProfile): Promise<TLeaveBlo
 export async function leaveCheckFor(db: Db, profile: TLeaveProfile, now: Date): Promise<TLeaveCheck> {
   const blockReason = await blockReasonFor(db, profile);
   const agencyPlus = !!(await db.subscription.findFirst({ where: agencyPlusWhere(profile.userId, now), select: { id: true } }));
-  return { canLeave: blockReason === null, blockReason, losses: { featured: profile.featured, trusted: profile.trusted, agencyPlus } };
+  const studio = await studioLeaveInfo(db, profile.id, profile.userId, now);
+  return { canLeave: blockReason === null, blockReason, losses: { featured: profile.featured, trusted: profile.trusted, agencyPlus }, studio };
 }
 
 export const leaveBlockedError = (blockReason: TLeaveBlockReason) =>
@@ -109,11 +114,15 @@ export async function leaveMakora(userId: string, now = new Date()) {
   if (profile.status === 'LEFT') return { status: 'LEFT' as const, leftAt: profile.leftAt ?? now };
 
   const done = await prisma.$transaction(async (tx) => {
+    // The same order as accepting a chat offer: first the creator's times, then the creator's row. An offer that is
+    // being accepted now finishes first, and its booking then counts below.
+    await lockCreator(tx, profile.id, 'times');
     const check = await leaveCheckFor(tx, profile, now);
     if (check.blockReason) throw leaveBlockedError(check.blockReason);
     // Compare-and-set: only moves on from the status we read, so two taps cannot both run.
     const moved = await tx.creatorProfile.updateMany({ where: { id: profile.id, status: profile.status }, data: leftColumns(now) });
     if (moved.count === 0) return false;
+    await closeBookingLink(tx, profile.id);
     const perks = await removeCreatorPerks(tx, userId, now);
     await tx.auditLog.create({
       data: { adminId: null, action: 'CREATOR_LEFT', target: `creator:${profile.id}`, meta: { userId, losses: check.losses, ...perks } },
@@ -127,5 +136,7 @@ export async function leaveMakora(userId: string, now = new Date()) {
     throw new AppError(httpStatus.CONFLICT, 'Your profile changed. Please try again.');
   }
   logger.info({ userId }, 'creator left');
+  // Stripe is asked for every deposit, so the answer does not wait for it.
+  void endOpenRequests(profile.id, now).catch((err) => logger.error({ err, creatorId: profile.id }, 'open requests not ended after leaving'));
   return { status: 'LEFT' as const, leftAt: now };
 }

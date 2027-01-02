@@ -168,11 +168,11 @@ describe('POST /creator-access/requests (login optional)', () => {
     expect(db.creatorAccessRequest.create).not.toHaveBeenCalled();
   });
 
-  it('a guest needs an email; contact details in "what you create" are blocked', async () => {
+  it('a guest needs an email; contact details in the name are blocked', async () => {
     const { email: _e, ...noEmail } = body;
     void _e;
     await guest.post('/creator-access/requests', noEmail).expect(400);
-    await guest.post('/creator-access/requests', { ...body, whatYouCreate: 'text me on 202-555-0143' }).expect(400);
+    await guest.post('/creator-access/requests', { ...body, name: 'text me on 202-555-0143' }).expect(400);
     expect(db.creatorAccessRequest.create).not.toHaveBeenCalled();
   });
 
@@ -195,6 +195,7 @@ describe('admin approve request makes a personal code', () => {
     expect(r.body.data.code).toMatch(/^MKR-[A-HJ-NP-Z2-9]{6}$/);
     expect(db.creatorAccessCode.create).toHaveBeenCalledWith({ data: expect.objectContaining({
       kind: 'PERSONAL', maxUses: 1, createdById: 'a1', personName: 'Ana', city: 'Washington', email: 'ana@example.com', grantsPlus: false,
+      note: 'Invitation request from Ana',
     }) });
     expect(db.creatorAccessRequest.update).toHaveBeenCalledWith({ where: { id: 'r1' }, data: { codeId: 'kp' } });
     expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'ana@example.com', subject: "You're invited to Makora" }));

@@ -1,0 +1,111 @@
+import { logger } from '../lib/logger';
+import { notify } from '../lib/notify';
+import { isStudio } from '../lib/plus';
+import { prisma } from '../lib/prisma';
+import { ruleNumber } from '../lib/ruleNumber';
+import { onceForEvent } from '../lib/webhookEvent';
+import { removeObjects } from '../modules/Studio/studio.files.storage';
+import { studioOn } from '../modules/Studio/studio.access';
+import { studioSettings } from '../modules/Studio/studio.rules';
+import { localTimeText, timeNote } from '../modules/Studio/studio.time';
+
+const BATCH = 200;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** An upload that was started but never finished is removed after this time. */
+const UPLOAD_KEEP_MS = DAY;
+/** The store renews a little late sometimes. A plan that only ran past its date waits this long for news. */
+const RENEWAL_WAIT_MS = DAY;
+
+/** Reminders for the creator's own calendar events. Claimed first, so each is sent once. None while Studio is switched off. */
+export async function runStudioEventReminders(now = new Date()): Promise<number> {
+  if (!(await studioOn())) return 0;
+  const at = now.toISOString();
+  const due = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "studio_events"
+    WHERE "reminderSentAt" IS NULL AND "reminderMin" IS NOT NULL
+      AND "startsAt" > ${at}::timestamp AND "startsAt" <= ${at}::timestamp + "reminderMin" * INTERVAL '1 minute'
+    ORDER BY "startsAt" LIMIT ${BATCH}`;
+  let sent = 0;
+  for (const { id } of due) {
+    try {
+      const e = await prisma.studioEvent.findUnique({ where: { id }, include: { client: { select: { name: true } }, creator: { select: { id: true, userId: true, status: true } } } });
+      if (!e) continue;
+      // The start is part of the claim: an event moved in this moment is looked at again next time.
+      const claimed = await prisma.studioEvent.updateMany({ where: { id, reminderSentAt: null, startsAt: e.startsAt, reminderMin: e.reminderMin }, data: { reminderSentAt: now } });
+      if (!claimed.count || e.creator.status === 'LEFT' || !(await isStudio(e.creator.userId, now))) continue;
+      const { timeZone } = await studioSettings(e.creator.id);
+      const when = localTimeText(e.startsAt, timeZone);
+      const details = [when, e.client ? `with ${e.client.name}` : null, e.place].filter(Boolean).join(', ');
+      await notify(e.creator.userId, 'studio.event_reminder', { eventId: e.id, ...timeNote(e.startsAt, when, timeZone) }, {
+        title: `Coming up: ${e.title}`, body: `${details}.`, urgent: true, expiresAt: e.startsAt,
+      });
+      sent++;
+    } catch (err) {
+      logger.warn({ err, eventId: id }, 'studio event reminder skipped');
+    }
+  }
+  return sent;
+}
+
+/** Files deleted more than STUDIO_FILE_KEEP_DAYS ago, refused files, and uploads that were never finished. */
+export async function runStudioFileCleanup(now = new Date()): Promise<number> {
+  if (!process.env.S3_BUCKET) return 0;
+  const keepDays = Math.max(0, await ruleNumber('STUDIO_FILE_KEEP_DAYS'));
+  const files = await prisma.studioFile.findMany({
+    where: {
+      OR: [
+        { deletedAt: { lt: new Date(now.getTime() - keepDays * DAY) } },
+        { status: 'REJECTED' },
+        { status: 'UPLOADING', createdAt: { lt: new Date(now.getTime() - UPLOAD_KEEP_MS) } },
+      ],
+    },
+    select: { id: true, storageKey: true },
+    orderBy: { createdAt: 'asc' },
+    take: BATCH,
+  });
+  if (!files.length) return 0;
+  // Storage first: when it fails, the rows stay and the next run tries again.
+  await removeObjects(files.map((f) => f.storageKey));
+  const gone = await prisma.studioFile.deleteMany({ where: { id: { in: files.map((f) => f.id) } } });
+  return gone.count;
+}
+
+const MARK = 'studio_plan_ended:';
+
+/**
+ * Tells a creator once that their Studio plan ended, also when they moved down to Plus. The mark is taken
+ * away when they have Studio again, so the next end is told too. Nothing is told while Studio is switched off.
+ */
+export async function runStudioPlanEnded(now = new Date()): Promise<number> {
+  if (!(await studioOn())) return 0;
+  const since = new Date(now.getTime() - RENEWAL_WAIT_MS).toISOString();
+  await prisma.$executeRaw`
+    DELETE FROM "webhook_events" w WHERE w."provider" = 'job' AND w."id" LIKE ${`${MARK}%`} AND EXISTS (
+      SELECT 1 FROM "subscriptions" s WHERE w."id" = ${MARK} || s."userId" AND s."tier" = 'STUDIO'
+        AND s."status" IN ('TRIAL', 'ACTIVE', 'GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > ${since}::timestamp))`;
+  const ended = await prisma.$queryRaw<{ userId: string }[]>`
+    SELECT u."id" AS "userId" FROM "users" u JOIN "creator_profiles" c ON c."userId" = u."id"
+    WHERE u."deletedAt" IS NULL AND c."status" <> 'LEFT'
+      AND (EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND s."tier" = 'STUDIO')
+        OR EXISTS (SELECT 1 FROM "studio_profiles" p WHERE p."creatorId" = c."id"))
+      AND NOT EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND s."tier" = 'STUDIO'
+        AND s."status" IN ('TRIAL', 'ACTIVE', 'GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > ${since}::timestamp))
+      AND NOT EXISTS (SELECT 1 FROM "webhook_events" w WHERE w."provider" = 'job' AND w."id" = ${MARK} || u."id")
+    LIMIT ${BATCH}`;
+  let sent = 0;
+  for (const { userId } of ended) {
+    try {
+      const out = await onceForEvent('job', `${MARK}${userId}`, () =>
+        notify(userId, 'studio.plan_ended', {}, {
+          title: 'Your Makora Studio plan ended',
+          body: 'Nothing is deleted. You can still see and download everything, and clients can still pay and sign what you sent. Renew to create and send again.',
+        }),
+      );
+      if (!out.duplicate) sent++;
+    } catch (err) {
+      logger.warn({ err, userId }, 'studio plan ended notice skipped');
+    }
+  }
+  return sent;
+}

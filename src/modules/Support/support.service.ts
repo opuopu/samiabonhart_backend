@@ -1,6 +1,5 @@
 import httpStatus from 'http-status';
-import AppError, { codedError } from '../../errors/AppError';
-import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import AppError from '../../errors/AppError';
 import { Page } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
@@ -10,13 +9,7 @@ export type TicketStatus = 'OPEN' | 'ANSWERED' | 'CLOSED';
 
 const who = { select: { id: true, handle: true, displayName: true } };
 
-/** R8 runs on user text here too. A blocked message is refused; it does not add a strike. */
-export function assertNoContact(fields: Record<string, string | null | undefined>): void {
-  for (const value of Object.values(fields)) {
-    const check = checkContact(value);
-    if (check.blocked) throw codedError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE, 'CONTACT_BLOCKED', { reasons: check.reasons });
-  }
-}
+// Text for Makora staff does not pass the contact blocker (R8): only staff read it, and a person may need to give an email or a number.
 
 /** The booking must be the user's own, as client or creator. */
 export async function assertOwnBooking(userId: string, bookingId?: string | null): Promise<void> {
@@ -79,7 +72,6 @@ export const SupportService = {
   },
 
   async create(userId: string, input: { subject: string; message: string; bookingId?: string }) {
-    assertNoContact({ subject: input.subject, message: input.message });
     await assertOwnBooking(userId, input.bookingId);
     return openTicket({ userId, subject: input.subject, bookingId: input.bookingId, source: 'APP', messages: [input.message] });
   },
@@ -87,7 +79,6 @@ export const SupportService = {
   /** A new user message reopens an answered or closed ticket. */
   async addMessage(userId: string, id: string, text: string) {
     await ownTicket(userId, id);
-    assertNoContact({ text });
     const [m] = await prisma.$transaction([
       prisma.supportMessage.create({ data: { ticketId: id, authorId: userId, from: 'USER', body: text } }),
       prisma.supportTicket.update({ where: { id }, data: { status: 'OPEN' } }),

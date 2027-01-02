@@ -1,3 +1,4 @@
+import { idStatusOf } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber, ruleValue } from '../../lib/ruleNumber';
 import { needsGear } from '../CreatorProfile/creatorProfile.constant';
@@ -27,8 +28,7 @@ const getChecklist = async (userId: string) => {
       avatarUrl: user?.avatarUrl,
       bio: profile?.bio,
       portfolioCount: profile?._count?.portfolio ?? 0,
-      idStatus: user?.idStatus,
-      blueCheck: user?.blueCheck,
+      user,
       payoutReady: profile?.payoutReady,
     },
     min,
@@ -41,7 +41,7 @@ const getChecklist = async (userId: string) => {
       { key: 'bio', done: r.bio, optional: true },
       { key: 'genres', done: genreCount > 0 },
       { key: 'portfolio', done: r.portfolioCount >= r.portfolioMin, count: r.portfolioCount, min: r.portfolioMin },
-      { key: 'id', done: r.id, idStatus: user?.idStatus ?? 'NONE' },
+      { key: 'id', done: r.id, idStatus: idStatusOf(user) },
       { key: 'payout', done: r.payout },
     ],
     // Everything needed to get booked, so ID and payouts too.

@@ -1,5 +1,6 @@
 import httpStatus from 'http-status';
 import AppError, { codedError } from '../../errors/AppError';
+import { BUSINESS_RULE_DEFAULTS } from '../../lib/businessRuleKeys';
 import { clearBusinessRuleCache, getBusinessRule } from '../../lib/businessRules';
 import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
@@ -8,6 +9,7 @@ import { refreshTrusted } from '../Trusted/trusted.service';
 import { withAudit } from './admin.audit';
 import { cityCounts, cityKey, plusNow } from './admin.gaps';
 import { assertEarningsGoalRule, isEarningsGoalRule } from './admin.earningsRules';
+import { assertStudioRule, isStudioRule } from './admin.studioRules';
 import { eventStatus, seatCounts, workshopStatusWhere } from './admin.events';
 import { tell } from '../../lib/tell';
 import { TRANSITIONS } from '../Booking/booking.constant';
@@ -35,6 +37,23 @@ const range = (q: Q, field: string) => {
 };
 const who = { select: { id: true, displayName: true, handle: true } };
 const bookingWho = { client: who, creator: { select: { id: true, user: who } } };
+/** What a rule is for. Ours comes first: the saved text of some was replaced by an admin's reason for a change. */
+const withRuleNote = <T extends { key: string; note: string | null }>(r: T): T => ({ ...r, note: BUSINESS_RULE_DEFAULTS[r.key]?.note ?? r.note });
+
+/** Search in bookings: the start of the booking number, or a name or handle of the client or the creator. */
+function bookingText(q: unknown) {
+  const text = str(q)?.trim().slice(0, 100);
+  if (!text) return {};
+  const has = { contains: text.replace(/^@/, ''), mode: 'insensitive' as const };
+  const person = { OR: [{ displayName: has }, { handle: has }] };
+  const number = text.replace(/^#/, '').toLowerCase();
+  return {
+    OR: [
+      { client: person }, { creator: { OR: [{ displayName: has }, { user: person }] } },
+      ...(/^[0-9a-f-]{4,36}$/.test(number) ? [{ id: { startsWith: number } }] : []),
+    ],
+  };
+}
 const checkInMaxAttempts = async () => Number(await getBusinessRule<number>('CHECKIN_MAX_ATTEMPTS').catch(() => 3));
 const paged = async <T>(p: Page, rows: Promise<T[]>, total: Promise<number>) => ({
   rows: await rows,
@@ -142,7 +161,7 @@ export const AdminService = {
         const code = r.user.creatorAccessRedemption?.code;
         const readiness = readinessOf({
           avatarUrl: r.user.avatarUrl, bio: r.bio, portfolioCount: r.portfolio?.length ?? 0,
-          idStatus: r.user.idStatus, blueCheck: r.user.blueCheck, payoutReady: r.payoutReady,
+          user: r.user, payoutReady: r.payoutReady,
         }, min);
         return { ...r, genres: tagsOf(r.genres), agency: code?.kind === 'AGENCY', agencyName: code?.kind === 'AGENCY' ? code.agencyName ?? null : null, readiness, cityOpen: r.marketOpen, samples: r.portfolio?.length ?? 0 };
       }),
@@ -241,6 +260,7 @@ export const AdminService = {
       ...(str(q.status) ? { status: str(q.status) as never } : {}),
       ...(str(q.clientId) ? { clientId: str(q.clientId) } : {}),
       ...(str(q.creatorId) ? { creatorId: str(q.creatorId) } : {}),
+      ...bookingText(q.q),
       ...range(q, 'createdAt'),
     };
     return paged(p, prisma.booking.findMany({ where, skip: p.skip, take: p.limit, orderBy: { createdAt: 'desc' }, include: bookingWho }), prisma.booking.count({ where }));
@@ -383,23 +403,25 @@ export const AdminService = {
     withAudit(adminId, 'PROMO_DELETE', `promo:${id}`, undefined, (tx) => tx.promoCode.delete({ where: { id } })),
 
   // ----- business rules -----
-  listRules: () => prisma.businessRule.findMany({ orderBy: { key: 'asc' } }),
-  async setRule(adminId: string, key: string, value: unknown, note?: string) {
+  listRules: async () => (await prisma.businessRule.findMany({ orderBy: { key: 'asc' } })).map(withRuleNote),
+  /** `reason` only goes to the audit log; the description of the rule stays. */
+  async setRule(adminId: string, key: string, value: unknown, reason?: string) {
     if (isEarningsGoalRule(key)) await assertEarningsGoalRule(key, value);
+    if (isStudioRule(key)) assertStudioRule(key, value);
     if (key === 'REMOTE_SESSIONS_ENABLED' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Remote sessions must be true or false');
     // Nobody should pay for a call that cannot happen (ADR-0023).
     if (key === 'REMOTE_SESSIONS_ENABLED' && value === true && !isDailyConfigured()) throw new AppError(httpStatus.CONFLICT, 'Add the Daily key on the server before switching this on');
     if (key === SIGNUP_AREA_RULE && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'The sign-up limit must be true or false');
     if (key === 'CREATOR_AUTO_APPROVE' && typeof value !== 'boolean') throw new AppError(httpStatus.BAD_REQUEST, 'Auto-approve must be true or false');
     const limitStarts = key === SIGNUP_AREA_RULE && value === true && !(await isAreaLimited());
-    const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note }, async (tx) => {
+    const out = await withAudit(adminId, 'RULE_UPDATE', `rule:${key}`, { value, note: reason }, async (tx) => {
       if (limitStarts) await admitMembers(tx);
-      const saved = await tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note }, update: { value: value as never, ...(note !== undefined ? { note } : {}) } });
+      const saved = await tx.businessRule.upsert({ where: { key }, create: { key, value: value as never, note: BUSINESS_RULE_DEFAULTS[key]?.note }, update: { value: value as never } });
       if (key === SIGNUP_AREA_RULE) await recalcMarkets(tx);
       return saved;
     });
     clearBusinessRuleCache();
-    return out;
+    return withRuleNote(out);
   },
 
   // ----- cities -----

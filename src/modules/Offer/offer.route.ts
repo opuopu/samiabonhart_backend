@@ -10,6 +10,7 @@ const router = express.Router();
 const anyUser = auth(USER_ROLE.client, USER_ROLE.creator, USER_ROLE.both);
 
 router.get('/mine', anyUser, OfferController.listMine);
+router.get('/goal-hints', anyUser, OfferController.goalHints);
 router.get('/creator/:creatorId', anyUser, OfferController.listForCreator);
 router.post('/', anyUser, requireCreatorAccess, validateRequest(OfferValidation.create), OfferController.create);
 router.patch('/:id', anyUser, requireCreatorAccess, validateRequest(OfferValidation.update), OfferController.update);

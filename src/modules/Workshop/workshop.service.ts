@@ -1,7 +1,8 @@
 import httpStatus from 'http-status';
 import type { Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
-import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { checkContact, contactBlocked } from '../../lib/contactBlocker';
+import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { MIN_SEAT_PRICE_CENTS, seatRule } from '../SeatPayment/seatPayment.rules';
 import {
@@ -78,8 +79,8 @@ export async function getWorkshop(userId: string, id: string) {
 // ---------- host ----------
 
 async function requireHost(userId: string) {
-  const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, idStatus: true } });
-  if (!u || !['CREATOR', 'BOTH'].includes(u.role) || u.idStatus !== 'VERIFIED') {
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, idStatus: true, blueCheck: true } });
+  if (!u || !['CREATOR', 'BOTH'].includes(u.role) || !isIdVerified(u)) {
     throw new AppError(httpStatus.FORBIDDEN, 'Only verified creators can host a workshop.');
   }
 }
@@ -102,7 +103,7 @@ async function checkInput(hostId: string, w: Partial<TWorkshopInput>, now: Date)
     }
   }
   const text = [w.title, w.placeText, ...(w.learn ?? [])].filter(Boolean).join(' ');
-  if (text && checkContact(text).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (text && checkContact(text).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a workshop'));
 }
 
 export async function createWorkshop(hostId: string, input: TWorkshopInput, now = new Date()) {

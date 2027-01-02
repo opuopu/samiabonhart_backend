@@ -4,6 +4,7 @@ import AppError from '../../errors/AppError';
 import { checkContact } from '../../lib/contactBlocker';
 import { getBusinessRule } from '../../lib/businessRules';
 import { isPlus } from '../../lib/plus';
+import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { roundCoord } from '../Profile/profile.constant';
 import { MIN_SEAT_PRICE_CENTS } from '../SeatPayment/seatPayment.rules';
@@ -40,7 +41,7 @@ export type CreateMeetup = {
 export async function createMeetup(hostId: string, input: CreateMeetup, now = new Date()) {
   await requirePlus(hostId);
   const u = await viewer(hostId);
-  if (!['CREATOR', 'BOTH'].includes(u.role) || u.idStatus !== 'VERIFIED') {
+  if (!['CREATOR', 'BOTH'].includes(u.role) || !isIdVerified(u)) {
     throw new AppError(httpStatus.FORBIDDEN, 'Only verified creators can host a meetup.');
   }
   const [min, max] = await Promise.all([
@@ -164,7 +165,7 @@ const takenSeats = (tx: Tx, meetupId: string) => tx.meetupRsvp.count({ where: { 
 export async function rsvp(userId: string, meetupId: string, now = new Date()) {
   await requirePlus(userId);
   const u = await viewer(userId);
-  if (u.idStatus !== 'VERIFIED') throw new AppError(httpStatus.FORBIDDEN, 'Verify your ID to join a meetup.');
+  if (!isIdVerified(u)) throw new AppError(httpStatus.FORBIDDEN, 'Verify your ID to join a meetup.');
   // Joining is a client action (ADR-0025). A seat they already have is left alone.
   const seat = await prisma.meetupRsvp.findUnique({ where: { meetupId_userId: { meetupId, userId } }, select: { paymentStatus: true } });
   if (!seat || seat.paymentStatus === 'REFUNDED') await assertAreaOpen(userId);

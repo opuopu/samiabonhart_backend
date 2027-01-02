@@ -35,6 +35,7 @@ function table(defaults: () => Row = () => ({})) {
     findUnique: async ({ where }: Row) => rows.find((r) => matches(r, where)) ?? null,
     findFirst: async ({ where, orderBy }: Row = {}) =>
       sorted(rows.filter((r) => matches(r, where)), orderBy)[0] ?? null,
+    findMany: async ({ where, orderBy }: Row = {}) => sorted(rows.filter((r) => matches(r, where)), orderBy),
     create: async ({ data }: Row) => {
       const now = new Date();
       const row = { id: crypto.randomUUID(), createdAt: now, updatedAt: now, ...defaults(), ...data };
@@ -60,6 +61,7 @@ function webhookEvents() {
   const rows: Row[] = [];
   return {
     rows,
+    findFirst: async ({ where }: Row) => rows.find((r) => matches(r, where)) ?? null,
     create: async ({ data }: Row) => {
       if (rows.some((r) => r.provider === data.provider && r.id === data.id)) {
         throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
@@ -85,6 +87,7 @@ export const fakePrisma: any = {
   // The creator has picked one genre (ADR-0022).
   creatorGenre: { count: async () => 1 },
   webhookEvent: webhookEvents(),
+  $executeRaw: async () => 0,
   $transaction: async (fn: (tx: any) => any) => fn(fakePrisma),
 };
 

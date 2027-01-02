@@ -1,6 +1,7 @@
 import httpStatus from 'http-status';
 import type { LedgerKind } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
+import { dayText } from '../../lib/dateText';
 import { sendEmail } from '../../lib/email';
 import { logger } from '../../lib/logger';
 import type { Page } from '../../lib/pagination';
@@ -47,6 +48,8 @@ export type TClientTotals = {
   /** Paid by Makora, not part of totalCents. */
   referralDiscountCents: number;
   heldCents: number;
+  /** The card hold of a request that closed without a charge. */
+  releasedHoldCents: number;
   tipCents: number;
   refundedCents: number;
   creditBackCents: number;
@@ -72,6 +75,8 @@ export type TReceipt = {
   title: string | null;
   counterpart: string | null;
   sessionAt: Date;
+  /** When the client paid (or the card was held), or when the creator's payout is due. Null while nothing moved. */
+  paidAt: Date | null;
   createdAt: Date;
   currency: string;
   priceCents: number;
@@ -79,10 +84,21 @@ export type TReceipt = {
   lines: TReceiptLine[];
 };
 
+const CLOSED_UNPAID = ['DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'TAKEN'];
+
 const sum = (rows: TLedgerRow[], pick: (r: TLedgerRow) => boolean) => rows.filter(pick).reduce((n, r) => n + r.amountCents, 0);
 
 /** The full price set aside for the creator after accept (`<booking>:hold`). Our own bookkeeping, not a move on the client's card. */
 const isEscrowLine = (r: TLedgerRow) => r.kind === 'HOLD' && !!r.idempotencyKey?.endsWith(':hold');
+
+function paidAtOf(mine: TLedgerRow[], role: TRole): Date | null {
+  const first = (k: LedgerKind) => mine.find((r) => r.kind === k && r.amountCents > 0 && !isTipKey(r.idempotencyKey));
+  if (role === 'creator') {
+    const r = first('TRANSFER');
+    return r ? (r.scheduledFor ?? r.createdAt) : null;
+  }
+  return (first('CHARGE') ?? first('CREDIT_SPEND') ?? first('REFERRAL_DISCOUNT') ?? first('HOLD'))?.createdAt ?? null;
+}
 
 /** Pure: build one receipt from a booking and its ledger lines. */
 export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRole, creatorUserId?: string): TReceipt {
@@ -102,8 +118,11 @@ export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRo
     const creditBackCents = of('CREDIT_ISSUE');
     // A card hold is shown until the card is captured (accept) or the hold is voided. Nothing is held without a card part.
     const noCard = creditCents + referralDiscountCents >= b.priceCents;
-    const heldCents = noCard || cardCents > 0 || ['DECLINED', 'EXPIRED', 'CANCELLED_BY_CLIENT', 'CANCELLED_BY_CREATOR', 'TAKEN'].includes(b.status) ? 0 : of('HOLD');
-    totals = { cardCents, creditCents, referralDiscountCents, heldCents, tipCents, refundedCents, creditBackCents, totalCents: cardCents + creditCents + tipCents - refundedCents - creditBackCents };
+    const uncharged = noCard || cardCents > 0 ? 0 : sum(mine, (r) => r.kind === 'HOLD' && !isEscrowLine(r));
+    const closed = CLOSED_UNPAID.includes(b.status);
+    const heldCents = closed ? 0 : uncharged;
+    const releasedHoldCents = closed ? uncharged : 0;
+    totals = { cardCents, creditCents, referralDiscountCents, heldCents, releasedHoldCents, tipCents, refundedCents, creditBackCents, totalCents: cardCents + creditCents + tipCents - refundedCents - creditBackCents };
   } else {
     const transfers = mine.filter((r) => r.kind === 'TRANSFER');
     const fees = mine.filter((r) => r.kind === 'PLATFORM_FEE');
@@ -127,6 +146,7 @@ export function buildReceipt(b: TReceiptBooking, ledger: TLedgerRow[], role: TRo
     title: b.title,
     counterpart: b.counterpart,
     sessionAt: b.startsAt,
+    paidAt: paidAtOf(mine, role),
     createdAt: b.createdAt,
     currency: b.currency,
     priceCents: b.priceCents,
@@ -194,7 +214,7 @@ const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 /** Plain-text receipt body. */
 export function receiptText(r: TReceipt): string {
-  const head = [`Booking ${r.bookingId.slice(0, 8).toUpperCase()}${r.title ? ` · ${r.title}` : ''}`, `Session: ${r.sessionAt.toISOString().slice(0, 10)}`];
+  const head = [`Booking ${r.bookingId.slice(0, 8).toUpperCase()}${r.title ? ` · ${r.title}` : ''}`, `Session date: ${dayText(r.sessionAt)}`, ...(r.paidAt ? [`${r.role === 'client' ? 'Payment' : 'Payout'} date: ${dayText(r.paidAt)}`] : [])];
   let body: string[];
   if (r.role === 'client') {
     const t = r.totals as TClientTotals;
@@ -202,6 +222,7 @@ export function receiptText(r: TReceipt): string {
       t.cardCents ? `Card: ${usd(t.cardCents)}` : '',
       t.creditCents ? `Makora credit: ${usd(t.creditCents)}` : '',
       t.referralDiscountCents ? `Creator code discount, paid by Makora: ${usd(t.referralDiscountCents)}` : '',
+      t.releasedHoldCents ? `Card hold released, not charged: ${usd(t.releasedHoldCents)}` : '',
       t.tipCents ? `Tip: ${usd(t.tipCents)}` : '',
       t.refundedCents ? `Refunded to card: -${usd(t.refundedCents)}` : '',
       t.creditBackCents ? `Returned as credit: -${usd(t.creditBackCents)}` : '',

@@ -14,8 +14,10 @@ import {
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
 import { isAvailableNow } from '../CreatorProfile/availableNow';
 import { LIVE_SQL, LIVE_WHERE } from '../CreatorProfile/creatorLive';
+import { goalSql } from '../Offer/offer.goals';
 import { isRemote } from '../Offer/offer.remote';
 import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
+import { studioTimes } from '../Studio/studio.busy';
 import { freeSlots, weeklyWindows, zonedToUtc } from './discovery.slots';
 import { CreatorsQuery } from './discovery.validation';
 import { GENRE_LINKS_SELECT, genreIdsSql, genreTextSql, tagsOf } from '../Genre/genre.links';
@@ -129,7 +131,7 @@ function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
   // Mode, goal, price and format must all hold for one active offer (not each for a different one).
   const offer: Prisma.Sql[] = [];
   if (q.mode) offer.push(Prisma.sql`o."mode" = ${q.mode}::"Mode"`);
-  if (q.goal) offer.push(Prisma.sql`${q.goal}::"Goal" = ANY(o."goals")`);
+  if (q.goal) offer.push(goalSql(q.goal));
   if (q.minPriceCents != null) offer.push(Prisma.sql`o."priceCents" >= ${q.minPriceCents}`);
   if (q.maxPriceCents != null) offer.push(Prisma.sql`o."priceCents" <= ${q.maxPriceCents}`);
   if (isRemote(q.format)) f.push(CREATOR_PLUS_SQL);
@@ -398,7 +400,7 @@ async function getCreator(viewerId: string, creatorUserId: string) {
 }
 
 /**
- * Free start slots on one day: weekly hours minus the creator's active bookings. Only for a live creator,
+ * Free start slots on one day: weekly hours minus the creator's active bookings and Studio events. Only for a live creator,
  * except for the creator and for a client with an open booking, who may need to move it.
  */
 async function getAvailability(creatorUserId: string, date: string, now = new Date(), viewerId?: string) {
@@ -428,7 +430,7 @@ async function getAvailability(creatorUserId: string, date: string, now = new Da
     },
     select: { startsAt: true, durationMin: true },
   });
-  const busy = booked.map((b) => [b.startsAt.getTime(), b.startsAt.getTime() + b.durationMin * 60_000]);
+  const busy = [...booked.map((b) => [b.startsAt.getTime(), b.startsAt.getTime() + b.durationMin * 60_000]), ...(await studioTimes(prisma, creator.id, dayStart, dayEnd))];
   return { date, timezone, slots: freeSlots(windows, date, timezone, busy, now) };
 }
 

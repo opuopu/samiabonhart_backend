@@ -3,6 +3,7 @@ import { notifyCreatorJoined } from '../Discovery/discovery.emptyState';
 import { Buffer } from 'buffer';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
+import { idStatusOf, isIdVerified, TIdStatus as TUserIdStatus } from '../../lib/idVerified';
 import { logger } from '../../lib/logger';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
@@ -15,8 +16,6 @@ import {
   TVerificationStatus,
 } from './verification.constant';
 import { PersonaClient, verifyPersonaSignature } from './verification.persona';
-
-type TUserIdStatus = 'NONE' | 'PENDING' | 'VERIFIED' | 'FAILED';
 
 /** Status the app shows (ADR-0003). */
 export const PUBLIC_STATUS: Record<TUserIdStatus, string> = {
@@ -68,7 +67,7 @@ export function userIdStatusFor(status: TVerificationStatus): TUserIdStatus | nu
 const startSession = async (userId: string) => {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) throw new AppError(httpStatus.NOT_FOUND, 'User not found');
-  if (user.idStatus === 'VERIFIED') throw new AppError(httpStatus.CONFLICT, 'You are already verified.');
+  if (isIdVerified(user)) throw new AppError(httpStatus.CONFLICT, 'You are already verified.');
 
   const latest = await prisma.idVerification.findFirst({
     where: { userId },
@@ -99,10 +98,10 @@ const getStatus = async (userId: string) => {
     where: { userId },
     orderBy: { createdAt: 'desc' },
   });
-  const idStatus = user.idStatus as TUserIdStatus;
+  const idStatus = idStatusOf(user);
   return {
     status: PUBLIC_STATUS[idStatus],
-    blueCheck: user.blueCheck,
+    blueCheck: isIdVerified(user),
     reason: idStatus === 'FAILED' ? latest?.failReason ?? FAIL_REASONS.NEEDS_RETRY : null,
     inquiryId: latest?.inquiryId ?? null,
     updatedAt: latest?.updatedAt ?? null,

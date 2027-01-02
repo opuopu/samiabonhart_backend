@@ -73,7 +73,7 @@ describe('sendMessage', () => {
 
 describe('counterpart', () => {
   it('inbox rows carry the other person, offer title and status', async () => {
-    db.booking.findMany.mockResolvedValue([{ ...booking('ACCEPTED'), messages: [] }]);
+    db.booking.findMany.mockResolvedValue([{ ...booking('ACCEPTED'), messages: [], chatOffers: [] }]);
     db.conversation.findMany.mockResolvedValue([]);
     db.message.count.mockResolvedValue(0);
     const [row] = await listInbox('client') as any[];
@@ -83,6 +83,18 @@ describe('counterpart', () => {
     const [asCreator] = await listInbox('creator') as any[];
     expect(asCreator.counterpart.userId).toBe('client');
     expect(JSON.stringify(row)).not.toMatch(/email|phone|place/i);
+  });
+
+  it('a chat that only holds an offer is listed, newest first', async () => {
+    const old = { id: 'm0', body: 'Hi', createdAt: new Date('2026-12-01T10:00:00Z') };
+    const offer = { title: 'Short reel', status: 'OPEN', createdAt: new Date('2026-12-05T10:00:00Z') };
+    db.booking.findMany.mockResolvedValue([{ ...booking('RELEASED'), messages: [old], chatOffers: [] }, { ...booking('RELEASED'), id: 'b2', messages: [], chatOffers: [offer] }]);
+    db.conversation.findMany.mockResolvedValue([]);
+    db.message.count.mockResolvedValue(0);
+    const rows = await listInbox('client') as any[];
+    expect(rows.map((r) => r.bookingId)).toEqual(['b2', 'b1']);
+    expect(rows[0]).toMatchObject({ lastMessage: null, lastOffer: offer });
+    expect(db.booking.findMany.mock.calls[0][0].where.AND).toEqual([{ OR: [{ messages: { some: {} } }, { chatOffers: { some: {} } }] }]);
   });
 
   it('thread detail includes counterpart', async () => {

@@ -6,6 +6,7 @@ vi.mock('../src/lib/prisma', () => ({ prisma: new Proxy({}, { get: (_t, k) => h.
 vi.mock('../src/lib/notify', () => ({ notify: vi.fn().mockResolvedValue(null) }));
 
 import { clearBusinessRuleCache } from '../src/lib/businessRules';
+import { dayText } from '../src/lib/dateText';
 import { notify } from '../src/lib/notify';
 import { runCreditExpiry, runCreditExpiryReminders } from '../src/jobs/creditJobs';
 import { creditBalance, creditSummary, getWallet, grantCredit, spendCredit } from '../src/modules/Credit/credit.service';
@@ -126,7 +127,12 @@ describe('expiry job', () => {
     await grant(900, 100); // too far out
     expect(await runCreditExpiryReminders(now)).toBe(1);
     expect(notify).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(notify).mock.calls[0][2]).toEqual({ amountCents: 500, expiresAt: at(20).toISOString() });
+    expect(vi.mocked(notify).mock.calls[0][2]).toEqual({
+      amountCents: 500, expiresAt: at(20).toISOString(),
+      // The app shows the day in the phone's own zone; the text must be the one in the message.
+      when: { at: at(20).toISOString(), text: dayText(at(20)), dateOnly: true },
+    });
+    expect(vi.mocked(notify).mock.calls[0][3]?.body).toContain(dayText(at(20)));
     expect(grants().filter((r: any) => r.reminderAt).length).toBe(2);
     expect(await runCreditExpiryReminders(now)).toBe(0);
   });

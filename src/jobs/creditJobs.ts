@@ -1,3 +1,5 @@
+import { dayNote, dayText } from '../lib/dateText';
+import { moneyText } from '../lib/moneyText';
 import { logger } from '../lib/logger';
 import { LEDGER_STATUS } from '../modules/Booking/booking.constant';
 import { prisma } from '../lib/prisma';
@@ -9,7 +11,6 @@ import { CREDIT_EXPIRED_REASON, creditRule } from '../modules/Credit/credit.serv
 const BATCH = 100;
 const MAX_BATCHES = 50; // daily job: work through the backlog, but never loop forever
 const DAY_MS = 24 * 60 * 60 * 1000;
-const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 /** Grants past expiresAt with credit left: write off the rest (negative EXPIRED line, remainingCents 0). */
 export async function runCreditExpiry(now = new Date()): Promise<number> {
@@ -71,9 +72,9 @@ export async function runCreditExpiryReminders(now = new Date()): Promise<number
     tell(
       userId,
       'credit.expiring',
-      { amountCents: r.cents, expiresAt: r.expiresAt.toISOString() },
+      { amountCents: r.cents, expiresAt: r.expiresAt.toISOString(), ...dayNote(r.expiresAt, dayText(r.expiresAt)) },
       'Your Makora credit is expiring',
-      `${dollars(r.cents)} of credit expires on ${r.expiresAt.toISOString().slice(0, 10)}. Use it on your next booking.`,
+      `${moneyText(r.cents)} of credit expires on ${dayText(r.expiresAt)}. Use it on your next booking.`,
     );
   }
   return perUser.size;

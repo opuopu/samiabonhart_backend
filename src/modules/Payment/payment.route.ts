@@ -7,7 +7,7 @@ import { USER_ROLE } from '../User/user.utils';
 import { ConfirmPayment } from './payment.confirm.route';
 import { PaymentController as C } from './payment.controller';
 import { PaymentReturnRoutes } from './payment.return';
-import { tipSchema } from './payment.validation';
+import { startTipSchema, tipSchema } from './payment.validation';
 
 const router = Router();
 // Pages Stripe sends the creator to after payout setup. No auth: they open in a browser.
@@ -23,8 +23,8 @@ router.get('/receipts/:id', anyUser, C.receipt);
 // CRTR-08 earnings by week and payout history.
 router.get('/earnings', creator, C.earnings);
 router.get('/payouts', creator, C.payouts);
-// PAY-07 pay the tip set on the client's review.
-router.post('/tips', anyUser, idempotency, validateRequest(tipSchema), C.tip);
+// PAY-07 pay the tip set on the client's review, or add or change it (tipCents) while it is not paid.
+router.post('/tips', anyUser, idempotency, validateRequest(startTipSchema), C.tip);
 router.post('/tips/confirm', anyUser, validateRequest(tipSchema), ...ConfirmPayment.tip);
 // T-060 saved cards (the payment sheet saves them; here the client lists and removes them).
 router.get('/methods', anyUser, C.methods);

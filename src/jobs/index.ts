@@ -7,8 +7,12 @@ import { runCallReminders } from './callJobs';
 import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
+import { runStudioDepositRefunds, runStudioRequestExpiry } from './studioBookingJobs';
+import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
+import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './studioInvoiceJobs';
+import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
-import { runAvailableNowOff } from '../modules/CreatorProfile/availableNow';
+import { runAvailableNowOff, runAvailableNowResume } from '../modules/CreatorProfile/availableNow';
 import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
 import { runAcceptRecovery, runAutoRelease, runAutoReleaseReminders, runDeliveryReminders, runExpiry, runNoDeliveryRefunds, runPayouts, runTakenCleanup, runVoidRetries } from './bookingJobs';
 
@@ -18,6 +22,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const JOBS: TJob[] = [
   { name: 'available-now-off', run: () => runAvailableNowOff() },
+  { name: 'available-now-resume', run: () => runAvailableNowResume() },
   { name: 'booking-accept-recovery', run: () => runAcceptRecovery() },
   { name: 'booking-taken-cleanup', run: () => runTakenCleanup() },
   { name: 'booking-void-retry', run: () => runVoidRetries() },
@@ -39,6 +44,16 @@ const JOBS: TJob[] = [
   { name: 'comp-plus-reminder', everyMs: 60 * 60 * 1000, run: () => runCompPlusReminders() },
   { name: 'plus-trial-reminder', everyMs: 60 * 60 * 1000, run: () => runPlusTrialReminders() },
   { name: 'meetup-reminder', everyMs: 5 * 60 * 1000, run: () => runMeetupReminders() },
+  { name: 'studio-request-expiry', run: () => runStudioRequestExpiry() },
+  { name: 'studio-deposit-refund', everyMs: 5 * 60 * 1000, run: () => runStudioDepositRefunds() },
+  { name: 'studio-contract-expiry', run: () => runStudioContractExpiry() },
+  { name: 'studio-signed-copies', run: () => runStudioSignedCopies() },
+  { name: 'studio-event-reminder', run: () => runStudioEventReminders() },
+  { name: 'studio-invoice-reminder', everyMs: 15 * 60 * 1000, run: () => runStudioReminders() },
+  { name: 'studio-invoice-overdue', everyMs: 15 * 60 * 1000, run: () => runStudioOverdue() },
+  { name: 'studio-payment-check', everyMs: 5 * 60 * 1000, run: () => runStudioPaymentCheck() },
+  { name: 'studio-file-cleanup', everyMs: 60 * 60 * 1000, run: () => runStudioFileCleanup() },
+  { name: 'studio-plan-ended', everyMs: 60 * 60 * 1000, run: () => runStudioPlanEnded() },
   { name: 'trusted-refresh', everyMs: DAY_MS, run: async () => (await runTrustedJob()).changed },
 ];
 

@@ -4,14 +4,17 @@ import { ZodError } from 'zod';
 import type { OfferFormat, Prisma } from '../../../generated/prisma/client';
 import AppError, { codedError } from '../../errors/AppError';
 import config from '../../config';
-import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { checkContact, contactBlocked } from '../../lib/contactBlocker';
 import { sendEmail } from '../../lib/email';
 import { fmtTimeLeft } from '../../lib/duration';
 import { logger } from '../../lib/logger';
 import { notify } from '../../lib/notify';
 import { tell } from '../../lib/tell';
+import { isIdVerified } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
-import { isAvailableNow, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
+import { countUniqueClients } from '../Trusted/trusted.service';
+import { hasNowJob, isAvailableNow, lockNowJobs, PAUSED, switchOff, tellSwitchedOff } from '../CreatorProfile/availableNow';
+import { CREATOR_NOT_FREE, studioBusy, studioBusyLocked } from '../Studio/studio.busy';
 import { assertRemoteBookable, assertRemoteOpen, isRemote, OFFER_UNAVAILABLE } from '../Offer/offer.remote';
 import { finishPaidChatOffer, tellChatOfferAccepted } from '../ChatOffer/chatOffer.accept';
 import { REFERRAL_ERROR, referralTerms } from '../Referral/referral.constant';
@@ -24,7 +27,10 @@ import { emailBookingReceipts } from '../Payment/payment.receipts';
 import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVAL_MINUTES, SEEN_BY_CREATOR, TBookingStatus } from './booking.constant';
 import { assertClientMissedCall, callInfo } from './booking.call';
 import { AWAITING_DELIVERY, awaitsDelivery, deliveryDueAfter, deliveryDueFrom, deliveryInfo, isOverdue, needsDelivery } from './booking.delivery';
+import { arrivalInfo, assertCheckInOpen, assertOnTheWayOpen, sameStart } from './booking.arrival';
+import { fileInfo, moneyBackOf, myReviewOf } from './booking.extras';
 import { assertTransition } from './booking.machine';
+import { assertNoContact, placeFor } from './booking.place';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
 import { SYSTEM_TEXT, systemNote } from './booking.system';
@@ -358,7 +364,9 @@ async function finish(
       }).concat(extra.ledger ?? []),
     );
     if (extra.countCancel) await tx.creatorProfile.update({ where: { id: creator.id }, data: { cancelCount: { increment: 1 } } });
-    if (extra.countComplete) await tx.creatorProfile.update({ where: { id: creator.id }, data: { completedCount: { increment: 1 } } });
+    if (extra.countComplete) {
+      await tx.creatorProfile.update({ where: { id: creator.id }, data: { completedCount: { increment: 1 }, uniqueClients: await countUniqueClients(tx, creator.id) } });
+    }
     await extra.inTx?.(tx);
   }, { timeout: REFUND_TX_TIMEOUT_MS });
   if (holdToRelease) await releaseHold(b);
@@ -428,7 +436,13 @@ export async function viewFor(b: TBookingRow, viewer: 'client' | 'creator') {
   void chatOfferId; void paymentIntentId; void acceptClaimedAt; void voidPending;
   if (viewer === 'client') return { ...rest, groupId, sessionCode, referralDiscountCents };
   // The creator is not told that other creators were asked too, nor about the discount Makora pays.
-  return { ...rest, placeText: b.acceptedAt ? b.placeText : null };
+  return {
+    ...rest,
+    placeText: b.acceptedAt ? b.placeText : null,
+    /** False when the client gave no place: the address is then not hidden but missing. */
+    placeSet: !!b.placeText || b.whereKind === 'VIDEO_CALL',
+    ...(await arrivalInfo(b)),
+  };
 }
 
 // ---------- client actions ----------
@@ -444,7 +458,8 @@ async function assertCanAsk(db: Tx, clientId: string, creatorId: string, groupId
   });
   const active = rows.filter((b) => !isUnpaidChatOffer(b));
   const open = groupId ? active.filter((b) => b.groupId === groupId && b.status === 'REQUESTED') : [];
-  if (active.length > open.length) throw new AppError(httpStatus.CONFLICT, 'You already have an active booking');
+  const other = active.find((b) => !open.includes(b));
+  if (other) throw codedError(httpStatus.CONFLICT, 'You already have an active booking', 'ACTIVE_BOOKING', { bookingId: other.id });
   if (open.some((b) => b.creatorId === creatorId)) throw new AppError(httpStatus.CONFLICT, 'You already asked this creator');
   if (open.length > 0 && open.length >= askMax) throw new AppError(httpStatus.CONFLICT, `You can ask up to ${askMax} creators at once`);
 }
@@ -482,10 +497,13 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
   if (isNow && !isAvailableNow(creator, now)) {
     throw new AppError(httpStatus.CONFLICT, 'This creator is offline. Choose someone available now, or schedule a time');
   }
-  if (checkContact(input.brief).blocked || checkContact(input.placeText).blocked) {
-    await recordViolation(clientId, 'NOTE', [...checkContact(input.brief).reasons, ...checkContact(input.placeText).reasons]);
-    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
-  }
+  await assertNoContact(clientId, input);
+  const placeText = placeFor(whereKind, input.placeText);
+
+  const notFree = () => new AppError(httpStatus.CONFLICT, CREATOR_NOT_FREE);
+  const session = { creatorId: creator.id, startsAt, durationMin: offer.durationMin };
+  // A Now request has no time yet. Checked again under a lock below.
+  if (!isNow && (await studioBusy(prisma, session))) throw notFree();
 
   const joinGroupId = isNow ? (input.groupId ?? null) : null;
   if (joinGroupId) {
@@ -508,7 +526,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
       startsAt,
       expiresAt,
       whereKind,
-      placeText: remote ? null : (input.placeText ?? null),
+      placeText,
       platforms: input.platforms ?? [],
       vibes: input.vibes ?? [],
       brief: input.brief ?? null,
@@ -516,6 +534,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
     },
     prepare: async (tx) => {
       await assertCanAsk(tx, clientId, creator.id, joinGroupId, askMax);
+      if (!isNow && (await studioBusyLocked(tx, session))) throw notFree();
       let groupId = joinGroupId;
       if (joinGroupId) {
         // Locks the group against an accept finishing right now.
@@ -730,7 +749,7 @@ export async function approve(clientId: string, bookingId: string) {
  * The money stays held and nothing releases on its own until the creator delivers again.
  */
 export async function requestChange(clientId: string, bookingId: string, input: TChangeInput, now = new Date()) {
-  if (checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (checkContact(input.details).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a change request'));
   const l = await load(bookingId);
   asClient(l, clientId);
   if (l.b.status !== 'DELIVERED') throw new AppError(httpStatus.CONFLICT, 'You can ask for a change only while a delivery waits for your review');
@@ -780,7 +799,6 @@ function emailSupportOfReport(l: TLoaded, actorId: string | null, reason: string
 
 /** BOOK-11: report a problem. Pauses payment until an admin decides. */
 export async function openDispute(actorId: string | null, bookingId: string, reason: string, opts: { asClientId?: string; now?: Date } = {}) {
-  if (opts.asClientId && checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
   const l = await load(bookingId);
   if (opts.asClientId) asClient(l, opts.asClientId);
   assertTransition(l.b.status, 'DISPUTED');
@@ -802,7 +820,7 @@ export async function openDispute(actorId: string | null, bookingId: string, rea
 
 export async function assertCreatorCanWork(userId: string, creator: TCreatorRow) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
-  if (!user || user.idStatus !== 'VERIFIED') throw new AppError(httpStatus.FORBIDDEN, 'Verify your ID before accepting bookings');
+  if (!isIdVerified(user)) throw new AppError(httpStatus.FORBIDDEN, 'Verify your ID before accepting bookings');
   if (!creator.payoutReady || !creator.payoutAccountRef) {
     throw new AppError(httpStatus.FORBIDDEN, 'Add payout details before accepting bookings');
   }
@@ -930,6 +948,12 @@ async function claimAccept(
   }
   const claimedAt = clock();
   await prisma.$transaction(async (tx) => {
+    if (b.kind === 'NOW') {
+      await lockNowJobs(tx, b.creatorId);
+      if (await hasNowJob(tx, b.creatorId, claimedAt, b.id)) {
+        throw codedError(httpStatus.CONFLICT, 'You are already on a Now job. You can take another one when it ends.', 'ON_NOW_JOB');
+      }
+    }
     const mine = await tx.booking.updateMany({
       where: { id: b.id, status: 'REQUESTED', acceptClaimedAt: null, expiresAt: { gt: claimedAt } },
       data: { acceptClaimedAt: claimedAt, arrivalMinutes },
@@ -961,7 +985,7 @@ async function captureClaimed(b: TBookingRow, paymentIntentId: string, claimedAt
 async function finalizeAccept(l: TLoaded, claimedAt: Date, cardCents: number) {
   const { b, creator } = l;
   const startsAt = b.kind === 'NOW' ? new Date(claimedAt.getTime() + (b.arrivalMinutes ?? ARRIVAL_MINUTES.min) * MINUTE) : b.startsAt;
-  const wasOnline = await prisma.$transaction(async (tx) => {
+  const paused = await prisma.$transaction(async (tx) => {
     await transition(
       tx, b, 'ACCEPTED', creator.userId,
       { acceptedAt: claimedAt, acceptClaimedAt: null, startsAt },
@@ -981,13 +1005,14 @@ async function finalizeAccept(l: TLoaded, claimedAt: Date, cardCents: number) {
       { bookingId: b.id, userId: b.clientId, kind: 'CHARGE', amountCents: cardCents, currency: b.currency, providerRef: b.paymentIntentId, idempotencyKey: `${b.id}:charge` },
       { bookingId: b.id, kind: 'HOLD', amountCents: b.priceCents, currency: b.currency, idempotencyKey: `${b.id}:hold` },
     ]);
-    const off = await tx.creatorProfile.updateMany({ where: { id: creator.id, online: true }, data: switchOff('BOOKED') });
+    // Only a job that starts now takes the creator off; a booking for later changes nothing today.
+    const off = b.kind === 'NOW' ? await tx.creatorProfile.updateMany({ where: { id: creator.id, online: true }, data: PAUSED }) : { count: 0 };
     if (off.count === 0) await tx.creatorProfile.updateMany({ where: { id: creator.id }, data: { nowIgnoredCount: 0 } });
     return off.count > 0;
   });
   if (b.chatOfferId) void tellChatOfferAccepted(b.chatOfferId);
   else announce(l, 'ACCEPTED', creator.userId);
-  if (wasOnline) tellSwitchedOff(creator.userId, 'BOOKED');
+  if (paused) tellSwitchedOff(creator.userId, 'BOOKED');
   if (b.groupId) {
     // The win is saved; a failure here is picked up by the minute job.
     await closeSiblings(b.groupId).catch((err) => logger.error({ err, groupId: b.groupId }, 'closing other requests failed, will retry'));
@@ -1103,10 +1128,12 @@ export async function cancelByCreator(creatorUserId: string, bookingId: string) 
   await fullRefund(l, 'CANCELLED_BY_CREATOR', 'CREATOR_CANCEL', creatorUserId, { countCancel: true });
 }
 
-export async function onTheWay(creatorUserId: string, bookingId: string) {
+export async function onTheWay(creatorUserId: string, bookingId: string, now = new Date()) {
   const l = await load(bookingId);
   asCreator(l, creatorUserId);
-  await prisma.$transaction((tx) => transition(tx, l.b, 'ON_THE_WAY', creatorUserId));
+  assertTransition(l.b.status, 'ON_THE_WAY');
+  await assertOnTheWayOpen(l.b, now);
+  await prisma.$transaction((tx) => transition(tx, l.b, 'ON_THE_WAY', creatorUserId, {}, undefined, sameStart(l.b)));
   announce(l, 'ON_THE_WAY', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.onTheWay);
 }
@@ -1118,6 +1145,8 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   assertTransition(l.b.status, 'STARTED');
   const max = await rule('CHECKIN_MAX_ATTEMPTS');
   if (l.b.checkInLockedAt || l.b.codeAttempts >= max) throw new AppError(httpStatus.LOCKED, 'Check-in is locked. Contact support.');
+  // Before the code is looked at, so an early try never counts as a wrong one.
+  await assertCheckInOpen(l.b, now);
   if (!sameCode(code, l.b.sessionCode)) {
     const left = Math.max(0, max - l.b.codeAttempts - 1);
     const res = await prisma.booking.updateMany({
@@ -1139,7 +1168,7 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   // The delivery clock starts when the session ends. Lessons and calls have nothing to deliver, so no date.
   const offer = await prisma.offer.findUnique({ where: { id: l.b.offerId } });
   const deliveryDueAt = needsDelivery(offer?.mode, l.b.format) ? await deliveryDueFrom(now, l.b.durationMin) : null;
-  await prisma.$transaction((tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now, deliveryDueAt }));
+  await prisma.$transaction((tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now, deliveryDueAt }, undefined, sameStart(l.b)));
   announce(l, 'STARTED', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.checkedIn, SYSTEM_TEXT.started);
 }
@@ -1216,7 +1245,7 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   const contact = checkContact(note);
   if (contact.blocked) {
     await recordViolation(creatorUserId, 'NOTE', contact.reasons);
-    throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+    throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in a note'));
   }
   // A delivery after a change request is a new round; `deliveredAt` moves, so the auto-release clock starts again.
   const redo = l.b.status === 'CHANGES_REQUESTED';
@@ -1445,7 +1474,8 @@ export async function expireBooking(bookingId: string, now = new Date()) {
     // A hold confirmed meanwhile restarts the clock: then this is not due any more.
     guard: { expiresAt: { lte: now } },
     inTx: async (tx) => {
-      if (seen && l.b.kind === 'NOW') switchedOff = await countIgnored(tx, l.creator.id, limit);
+      // On another Now job they cannot accept, so that is not ignoring it.
+      if (seen && l.b.kind === 'NOW' && !(await hasNowJob(tx, l.creator.id, now, l.b.id))) switchedOff = await countIgnored(tx, l.creator.id, limit);
     },
   });
   if (switchedOff) tellSwitchedOff(l.creator.userId, 'IGNORED');
@@ -1526,9 +1556,9 @@ export async function getBooking(userId: string, bookingId: string) {
   const [extra] = await withCounterparts([l.b], viewer);
   return {
     ...(await viewFor(l.b, viewer)),
-    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
+    ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), myReview: await myReviewOf(l.b), moneyBack: await moneyBackOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
     ...extra,
-    deliveries: deliveries.map((d) => (unlocked ? d : { ...d, fileUrl: null, previewUrl: safePreview(d.previewUrl) })),
+    deliveries: deliveries.map((d) => ({ ...d, ...fileInfo(d.fileUrl), ...(unlocked ? {} : { fileUrl: null, previewUrl: safePreview(d.previewUrl) }) })),
     downloadsUnlocked: unlocked,
     changeRequests,
     deliveryNotes,

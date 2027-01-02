@@ -151,12 +151,16 @@ export async function markThreadRead(bookingId: string, userId: string) {
   return { readAt: now };
 }
 
-/** Inbox (CHAT-05): booking threads and Plus conversations, with last message and unread count. */
+/** The newest offer in a chat. A chat can hold an offer and no message at all. */
+const LAST_OFFER = { orderBy: { createdAt: 'desc' }, take: 1, select: { title: true, status: true, createdAt: true } } as const;
+
+/** Inbox (CHAT-05): booking threads and Plus conversations, newest first, with last message, last offer and unread count. */
 export async function listInbox(userId: string) {
   const bookings = await prisma.booking.findMany({
     where: {
       OR: [{ clientId: userId }, { creator: { userId }, ...SEEN_BY_CREATOR }],
-      messages: { some: {} },
+      // AND, because OR above is taken. A thread counts with a message or with an offer in it.
+      AND: [{ OR: [{ messages: { some: {} } }, { chatOffers: { some: {} } }] }],
     },
     select: {
       id: true, status: true, clientId: true,
@@ -164,6 +168,7 @@ export async function listInbox(userId: string) {
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
       messages: { orderBy: { createdAt: 'desc' }, take: 1 },
+      chatOffers: LAST_OFFER,
     },
     orderBy: { updatedAt: 'desc' },
     take: 100,
@@ -176,12 +181,14 @@ export async function listInbox(userId: string) {
       const other = userId === b.clientId ? b.creator.user : b.client;
       return {
         kind: 'booking' as const, bookingId: b.id, status: b.status, offerTitle: b.offerTitle,
-        counterpart: toCounterpart(other), lastMessage: b.messages[0] ?? null, unread,
+        counterpart: toCounterpart(other), lastMessage: b.messages[0] ?? null, lastOffer: b.chatOffers[0] ?? null, unread,
       };
     }),
   );
   const conversations = await listConversations(userId);
-  return [...threads, ...conversations];
+  const at = (r: { lastMessage: { createdAt: Date } | null; lastOffer: { createdAt: Date } | null }) =>
+    Math.max(r.lastMessage?.createdAt.getTime() ?? 0, r.lastOffer?.createdAt.getTime() ?? 0);
+  return [...threads, ...conversations].sort((a, b) => at(b) - at(a));
 }
 
 // ---------- Plus pre-trip conversations ----------
@@ -303,6 +310,7 @@ export async function listConversations(userId: string) {
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
       messages: { orderBy: { createdAt: 'desc' }, take: 1 },
+      chatOffers: LAST_OFFER,
     },
     orderBy: { updatedAt: 'desc' },
     take: 100,
@@ -316,7 +324,7 @@ export async function listConversations(userId: string) {
       return {
         kind: 'conversation' as const, conversationId: c.id, clientId: c.clientId, creatorId: c.creatorId,
         counterpart: toCounterpart(userId === c.clientId ? c.creator.user : c.client),
-        lastMessage: c.messages[0] ?? null, unread,
+        lastMessage: c.messages[0] ?? null, lastOffer: c.chatOffers[0] ?? null, unread,
         // Inbox tag "Before booking" while no booking links this chat.
         bookingId, beforeBooking: bookingId === null,
       };

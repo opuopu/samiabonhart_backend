@@ -33,6 +33,10 @@ export type TRawMetrics = {
   disputes: number;
   plusTrialStarts: number;
   plusTrialConversions: number;
+  studioTrialStarts: number;
+  studioTrialConversions: number;
+  plusMembers: number;
+  studioMembers: number;
   lockedProfileTaps: number;
   meetupRsvps: number;
   bookingsWithin14DaysOfMeetup: number;
@@ -77,6 +81,11 @@ export function buildMetrics(range: TRange, raw: TRawMetrics) {
     disputesPer100Bookings: { disputes: raw.disputes, bookings: raw.bookings.created, rate: disputeRate == null ? null : Math.round(disputeRate * 100) / 100 },
     plusTrialStarts: raw.plusTrialStarts,
     plusTrialConversions: raw.plusTrialConversions,
+    studioTrialStarts: raw.studioTrialStarts,
+    studioTrialConversions: raw.studioTrialConversions,
+    /** Right now, not for the period. */
+    plusMembers: raw.plusMembers,
+    studioMembers: raw.studioMembers,
     lockedProfileTaps: raw.lockedProfileTaps,
     meetupRsvps: raw.meetupRsvps,
     bookingsWithin14DaysOfMeetup: raw.bookingsWithin14DaysOfMeetup,

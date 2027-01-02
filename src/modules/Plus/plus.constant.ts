@@ -19,3 +19,8 @@ export const RC_REFUND_REASONS = ['CUSTOMER_SUPPORT'];
 
 export const RC_API_BASE = 'https://api.revenuecat.com/v1';
 export const RC_DEFAULT_ENTITLEMENT = 'plus';
+/** Store products of Makora Studio carry "studio" in their id and grant this entitlement (and plus). */
+export const RC_STUDIO_ENTITLEMENT = 'studio';
+
+export type TSubTier = 'PLUS' | 'STUDIO';
+export const tierFromProduct = (productId: string): TSubTier => (/studio/i.test(productId) ? 'STUDIO' : 'PLUS');

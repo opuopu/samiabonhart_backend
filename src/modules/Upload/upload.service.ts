@@ -15,7 +15,7 @@ import {
 } from './upload.constant';
 
 let client: S3Client | null = null;
-const s3 = () =>
+export const s3 = () =>
   (client ??= new S3Client({
     region: process.env.S3_REGION || 'auto',
     endpoint: process.env.S3_ENDPOINT || undefined,

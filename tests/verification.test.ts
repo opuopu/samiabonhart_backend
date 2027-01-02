@@ -166,7 +166,7 @@ describe('POST /verification/session', () => {
   });
 
   it('409 when already verified', async () => {
-    fakePrisma.user.rows[0].idStatus = 'VERIFIED';
+    Object.assign(fakePrisma.user.rows[0], { idStatus: 'VERIFIED', blueCheck: true });
     const res = await request(app).post('/api/v1/verification/session').set('Authorization', `Bearer ${token()}`);
     expect(res.status).toBe(409);
   });

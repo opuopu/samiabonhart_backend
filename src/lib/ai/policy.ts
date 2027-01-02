@@ -1,6 +1,6 @@
 import { fmtMinutes } from '../duration';
 import { AVAILABLE_NOW_FLOOR_MIN } from '../../modules/CreatorProfile/creatorProfile.constant';
-import { ruleNumber, ruleValue } from '../ruleNumber';
+import { ruleBool, ruleNumber, ruleValue } from '../ruleNumber';
 
 const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 const pct = (rate: number) => `${Math.round(rate * 100)}%`;
@@ -39,6 +39,11 @@ export async function buildPolicyText(): Promise<string> {
     ruleNumber('AVAILABLE_NOW_MAX_MIN'),
     ruleNumber('NOW_IGNORED_LIMIT'),
   ]);
+  const studio = (await ruleBool('STUDIO_ENABLED'))
+    ? [
+        `Makora Studio: a separate plan for creators who also have clients of their own. It includes everything in Makora Plus and adds client records, projects, a calendar, a booking link, invoices with card payment, contracts to sign online, private files and an earnings overview. Creators open and manage it in the app under Studio. The price is on the Studio screen; it is billed and cancelled through the App Store or Google Play. After it ends, everything stays readable, and clients can still pay and sign what was sent. People a creator met on Makora are booked and paid in Makora, not with a Studio invoice, contract or deposit.`,
+      ]
+    : [];
   const prices = (await ruleValue<PlusPrice[]>('PLUS_PRICES')) ?? [];
   const priceText = Array.isArray(prices) && prices.length
     ? prices.map((p) => `${String(p.plan).toLowerCase()} ${usd(Number(p.cents))}`).join(', ')
@@ -50,7 +55,7 @@ export async function buildPolicyText(): Promise<string> {
     `Booking flow: the client picks a creator and an offer, sends a request; the full price is held on the card, not charged. The card is charged only when the creator accepts. If the creator declines or does not answer in time, the hold is released and the client is not charged. After acceptance the exact meeting place is shared. On the day the creator checks in with a session code, delivers the content in the app, and the client confirms.`,
     `Time to answer a request (shown on the request): ${fmtMinutes(winNow)} for a "Now" request; ${fmtMinutes(win6)} if the session starts in under 6 hours; ${fmtMinutes(win24)} for 6 to 24 hours; ${fmtMinutes(win3d)} for over 24 hours up to 3 days; ${fmtMinutes(winLong)} for over 3 days. A scheduled request always closes at least ${fmtMinutes(closeBefore)} before the start, and the start must be at least ${fmtMinutes(minLead)} away.`,
     `Now requests: only creators who are "Available now" can be asked. The client can ask up to ${askMax} creators at once, with one card hold each. The first to accept gets the booking; the other requests close, their holds are released and nothing is charged for them. Expired or taken requests do not count against a creator.`,
-    `"Available now" turns off by itself after ${fmtMinutes(Math.max(AVAILABLE_NOW_FLOOR_MIN, availableMax))}, when the creator accepts a booking, or after ${ignoredLimit} missed Now requests in a row.`,
+    `"Available now" turns off by itself after ${fmtMinutes(Math.max(AVAILABLE_NOW_FLOOR_MIN, availableMax))} or after ${ignoredLimit} missed Now requests in a row. It pauses during a Now job and comes back when that job ends. A booking for later does not change it.`,
     `Fees: Makora keeps ${pct(fee)} of the booking price; the creator gets the rest. Tips go ${pct(1 - tipFee)} to the creator. The lowest offer price is ${usd(minPrice)}.`,
     `Cancellations by the client: ${freeHours} hours or more before the start, the client gets Makora credit for the amount minus a ${pct(creditFee)} service charge. Later than that, the client gets ${pct(lateRefund)} back. If the creator cancels or does not show up, the client gets a full refund. If the client does not show up or does not give the start code in time, the creator can mark a no-show: no refund, and the creator is paid in full less the ${pct(fee)} fee.`,
     `Makora credit expires ${creditDays} days after it is issued. Users get a reminder before it expires.`,
@@ -58,6 +63,7 @@ export async function buildPolicyText(): Promise<string> {
     `Problems with a booking: the client can report a problem within ${autoRelease} hours of delivery. The Makora team reviews disputes and decides; the assistant cannot.`,
     `Paid meetups and workshops: full refund if a seat is cancelled at least ${seatHours} hours before the start; later, ${pct(seatLate)} back.`,
     `Makora Plus: subscription with a ${trialDays}-day free trial. Prices: ${priceText}. Plus adds a wider search radius, other cities, messaging before booking, seeing who viewed you, private browsing, all profile styles, meetups and being featured. It is billed and cancelled through the App Store or Google Play.`,
-    'Safety: never share phone numbers, emails or social handles, and never pay outside the app. Contact details in messages are blocked. In an emergency, call local emergency services first.',
+    ...studio,
+    'Safety, for people who met on Makora: never share phone numbers, emails or social handles, and never pay outside the app. Contact details in messages are blocked. In an emergency, call local emergency services first.',
   ].join('\n');
 }

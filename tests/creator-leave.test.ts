@@ -8,6 +8,8 @@ vi.hoisted(() => {
 });
 
 const h = vi.hoisted(() => ({ db: {} as Record<string, any> }));
+// Studio has its own tests.
+vi.mock('../src/modules/Studio/studio.account', () => ({ wipeStudio: vi.fn(), forgetStudioClient: vi.fn(), removeStudioFiles: vi.fn() }));
 vi.mock('../src/lib/prisma', () => ({
   prisma: new Proxy({}, { get: (_t, k: string) => h.db[k] }),
 }));
@@ -35,6 +37,7 @@ function subscriptions() {
   return {
     rows: t.rows,
     create: t.create,
+    async findMany({ where }: any) { return t.rows.filter((r) => live(r, where)); },
     async findFirst({ where }: any) { return t.rows.find((r) => live(r, where)) ?? null; },
     async updateMany({ where, data }: any) {
       const hit = t.rows.filter((r) => live(r, where));
@@ -54,6 +57,9 @@ function freshDb() {
     creatorAccessRedemption: table('creatorAccessRedemption'),
     auditLog: table('auditLog'),
     adminUser: table('adminUser'),
+    studioProfile: table('studioProfile'),
+    studioInvoice: table('studioInvoice'),
+    studioBookingRequest: table('studioBookingRequest'),
   };
   for (const m of ['refreshToken', 'device', 'authCode', 'favorite', 'inspirationItem', 'notification', 'profileView',
     'emptyStateSeen', 'idempotencyKey', 'creatorAccessRequest', 'offer', 'portfolioItem', 'userGenre', 'signupWaitlist', 'creatorGenre']) db[m] = table(m);
@@ -91,7 +97,15 @@ describe('GET /creator/me/leave-check', () => {
   it('can leave: lists what is lost', async () => {
     const res = await request(app).get(`${api}/creator/me/leave-check`).set('Authorization', token('u1', 'BOTH'));
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ canLeave: true, blockReason: null, losses: { featured: true, trusted: true, agencyPlus: true } });
+    expect(res.body.data).toEqual({ canLeave: true, blockReason: null, losses: { featured: true, trusted: true, agencyPlus: true }, studio: { active: false, openInvoices: 0 } });
+  });
+
+  it('tells about a Studio plan in the store and invoices that can still be paid', async () => {
+    await h.db.subscription.create({ data: { userId: 'u1', store: 'APPLE', tier: 'STUDIO', status: 'ACTIVE', periodEnd: later } });
+    for (const status of ['DRAFT', 'SENT', 'PARTIAL', 'PAID', 'VOID']) await h.db.studioInvoice.create({ data: { creatorId: 'c1', status } });
+    await h.db.studioInvoice.create({ data: { creatorId: 'other', status: 'SENT' } });
+    const res = await request(app).get(`${api}/creator/me/leave-check`).set('Authorization', token('u1', 'BOTH'));
+    expect(res.body.data).toMatchObject({ canLeave: true, studio: { active: true, openInvoices: 2 } });
   });
 
   it('an admin-granted COMP Plus is not an agency perk', async () => {

@@ -59,7 +59,7 @@ beforeEach(() => {
 describe('receipts from the ledger (PAY-08)', () => {
   it('client view: card + credit + tip, no hold once captured', () => {
     const r = buildReceipt({ ...booking, title: 'Reels', counterpart: 'Maya' }, ledger() as any, 'client');
-    expect(r.totals as TClientTotals).toEqual({ cardCents: 4000, creditCents: 2000, referralDiscountCents: 0, heldCents: 0, tipCents: 1000, refundedCents: 0, creditBackCents: 0, totalCents: 7000 });
+    expect(r.totals as TClientTotals).toEqual({ cardCents: 4000, creditCents: 2000, referralDiscountCents: 0, heldCents: 0, releasedHoldCents: 0, tipCents: 1000, refundedCents: 0, creditBackCents: 0, totalCents: 7000 });
     expect(r.lines.map((l) => l.kind)).not.toContain('TRANSFER');
     expect(receiptText(r)).toContain('Total paid: $70.00');
   });
@@ -84,6 +84,11 @@ describe('receipts from the ledger (PAY-08)', () => {
     const held = [line('HOLD', 5000)];
     expect((buildReceipt({ ...booking, status: 'REQUESTED', title: null, counterpart: null }, held as any, 'client').totals as TClientTotals).heldCents).toBe(5000);
     expect((buildReceipt({ ...booking, status: 'EXPIRED', title: null, counterpart: null }, held as any, 'client').totals as TClientTotals).heldCents).toBe(0);
+    const closed = buildReceipt({ ...booking, status: 'EXPIRED', title: null, counterpart: null }, held as any, 'client');
+    expect(closed.totals).toMatchObject({ releasedHoldCents: 5000, totalCents: 0 });
+    expect(receiptText(closed)).toContain('Card hold released, not charged: $50.00');
+    expect(closed.paidAt).toEqual(at('2026-12-02T10:00:00Z'));
+    expect(receiptText(closed)).toContain('Session date: Dec 1, 2026\nPayment date: Dec 2, 2026');
   });
 
   it('only the two parties can read a receipt', async () => {

@@ -2,7 +2,8 @@ import { randomUUID } from 'crypto';
 import httpStatus from 'http-status';
 import { z } from 'zod';
 import AppError, { codedError } from '../../errors/AppError';
-import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker';
+import { checkContact, contactBlocked } from '../../lib/contactBlocker';
+import { dayNote, dayText } from '../../lib/dateText';
 import { prisma } from '../../lib/prisma';
 import { tell } from '../../lib/tell';
 import catchAsync from '../../utils/catchAsync';
@@ -30,8 +31,8 @@ async function loadParty(bookingId: string, userId: string, side: 'client' | 'cr
   return { b, clientId: b.clientId, creatorUserId: creator.userId };
 }
 
-/** Day of a date for notifications and chat rows (UTC; the apps show the local date on the booking). */
-const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+/** Day in notifications (the payload lets the app show the phone's own day) and in chat rows. */
+const day = dayText;
 
 async function current(bookingId: string) {
   const b = await prisma.booking.findUnique({ where: { id: bookingId } });
@@ -45,7 +46,7 @@ async function current(bookingId: string) {
  */
 export async function requestExtension(creatorUserId: string, bookingId: string, input: TExtensionInput, now = new Date()) {
   const reason = input.reason.trim();
-  if (checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, CONTACT_BLOCKED_MESSAGE);
+  if (checkContact(reason).blocked) throw new AppError(httpStatus.BAD_REQUEST, contactBlocked('in the reason'));
   const { b, clientId } = await loadParty(bookingId, creatorUserId, 'creator');
   const due = b.deliveryDueAt;
   if (!awaitsDelivery(b) || !due) throw new AppError(httpStatus.CONFLICT, 'You can ask for more time only while a delivery is due');
@@ -69,7 +70,7 @@ export async function requestExtension(creatorUserId: string, bookingId: string,
       data: { id, bookingId, by: 'CREATOR', requestedById: creatorUserId, previousDueAt: due, newDueAt, reason, status: 'PENDING', createdAt: now },
     });
   });
-  tell(clientId, 'booking.extension_requested', { bookingId, extensionId: id, newDueAt: newDueAt.toISOString() }, 'Your creator asked for more time',
+  tell(clientId, 'booking.extension_requested', { bookingId, extensionId: id, newDueAt: newDueAt.toISOString(), ...dayNote(newDueAt, day(newDueAt)) }, 'Your creator asked for more time',
     `They would like to deliver by ${day(newDueAt)}. Accept or decline in the booking.`);
   await systemNote(bookingId, SYSTEM_TEXT.extensionRequested(day(newDueAt)));
   return current(bookingId);
@@ -96,10 +97,10 @@ export async function answerExtension(clientId: string, bookingId: string, exten
   });
   const p = { bookingId, extensionId, newDueAt: ext.newDueAt.toISOString() };
   if (accept) {
-    tell(creatorUserId, 'booking.extension_accepted', p, 'More time accepted', `Your client accepted. Deliver by ${day(ext.newDueAt)}.`);
+    tell(creatorUserId, 'booking.extension_accepted', { ...p, ...dayNote(ext.newDueAt, day(ext.newDueAt)) }, 'More time accepted', `Your client accepted. Deliver by ${day(ext.newDueAt)}.`);
     await systemNote(bookingId, SYSTEM_TEXT.extensionAccepted(day(ext.newDueAt)));
   } else {
-    tell(creatorUserId, 'booking.extension_declined', p, 'More time declined', `Your client declined. Delivery is still due ${b.deliveryDueAt ? day(b.deliveryDueAt) : 'on the same date'}.`);
+    tell(creatorUserId, 'booking.extension_declined', { ...p, ...(b.deliveryDueAt ? dayNote(b.deliveryDueAt, day(b.deliveryDueAt)) : {}) }, 'More time declined', `Your client declined. Delivery is still due ${b.deliveryDueAt ? day(b.deliveryDueAt) : 'on the same date'}.`);
     await systemNote(bookingId, SYSTEM_TEXT.extensionDeclined);
   }
   return current(bookingId);
@@ -133,7 +134,7 @@ export async function giveMoreTime(clientId: string, bookingId: string, input: T
       data: { id, bookingId, by: 'CLIENT', requestedById: clientId, previousDueAt: due, newDueAt, reason: null, status: 'ACCEPTED', createdAt: now, answeredAt: now },
     });
   });
-  tell(creatorUserId, 'booking.more_time_given', { bookingId, extensionId: id, newDueAt: newDueAt.toISOString() }, 'Your client gave you more time',
+  tell(creatorUserId, 'booking.more_time_given', { bookingId, extensionId: id, newDueAt: newDueAt.toISOString(), ...dayNote(newDueAt, day(newDueAt)) }, 'Your client gave you more time',
     `Deliver by ${day(newDueAt)}. After that the client can get a full refund.`);
   await systemNote(bookingId, SYSTEM_TEXT.moreTimeGiven(day(newDueAt)));
   return current(bookingId);

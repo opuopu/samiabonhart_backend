@@ -1,7 +1,8 @@
 import httpStatus from 'http-status';
+import type { Prisma, Subscription } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { logger } from '../../lib/logger';
-import { isPlus } from '../../lib/plus';
+import { isActivePlan, isPlus, isStudio, pickPlan } from '../../lib/plus';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { onceForEvent } from '../../lib/webhookEvent';
@@ -10,11 +11,13 @@ import {
   RC_DEFAULT_ENTITLEMENT,
   RC_REFUND_REASONS,
   RC_STORE_MAP,
+  RC_STUDIO_ENTITLEMENT,
+  tierFromProduct,
   TSubPeriod,
   TSubStatus,
   TSubStore,
 } from './plus.constant';
-import { checkRevenueCatAuth, RevenueCatClient } from './plus.revenuecat';
+import { checkRevenueCatAuth, RevenueCatClient, TRcSubscriber } from './plus.revenuecat';
 
 export type TRcEvent = {
   id: string;
@@ -25,6 +28,8 @@ export type TRcEvent = {
   product_id?: string;
   new_product_id?: string;
   period_type?: string;
+  event_timestamp_ms?: number | null;
+  purchased_at_ms?: number | null;
   expiration_at_ms?: number | null;
   grace_period_expiration_at_ms?: number | null;
   store?: string;
@@ -67,18 +72,18 @@ export function mapRevenueCatEvent(ev: TRcEvent, existing: TExisting, now = new 
     case 'SUBSCRIPTION_EXTENDED':
       return { status: activeStatus, trial: isTrial, periodEnd: expiresAt, product };
     case 'PRODUCT_CHANGE': {
+      // Only tells what the user chose. Another tier starts with the RENEWAL (Apple) or INITIAL_PURCHASE (Google) of its product.
+      const to = ev.new_product_id ?? product;
+      if (tierFromProduct(to) !== tierFromProduct(product)) return null;
       const keep =
         existing && ACTIVE_SUB_STATUSES.includes(existing.status as TSubStatus)
           ? (existing.status as TSubStatus)
           : activeStatus;
-      return {
-        status: keep,
-        trial: keep === 'TRIAL',
-        periodEnd: expiresAt ?? existing?.periodEnd ?? null,
-        product: ev.new_product_id ?? product,
-      };
+      return { status: keep, trial: keep === 'TRIAL', periodEnd: expiresAt ?? existing?.periodEnd ?? null, product: to };
     }
     case 'CANCELLATION':
+      // Sent together with BILLING_ISSUE, which also knows the grace period.
+      if (ev.cancel_reason === 'BILLING_ERROR') return null;
       // Refund: perks end now. Normal cancel: auto-renew off, perks stay until period end.
       if (ev.cancel_reason && RC_REFUND_REASONS.includes(ev.cancel_reason)) {
         return { status: 'CANCELLED', trial: false, periodEnd: expiresAt ?? now, product };
@@ -124,6 +129,66 @@ const handleWebhook = async (authHeader: string | undefined, body: unknown): Pro
   return out.duplicate ? 'duplicate' : out.result;
 };
 
+type Tx = Prisma.TransactionClient;
+
+/** One change of a user's store plans at a time: the events of an upgrade arrive together. */
+const withPlans = <T>(userId: string, fn: (tx: Tx) => Promise<T>): Promise<T> =>
+  prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`plans:${userId}`}))`;
+    return fn(tx);
+  });
+
+/**
+ * What a subscription row was last written from: when its store transaction was bought, and when the event was
+ * made. Kept next to the handled events, so a late event can be told from a new one.
+ */
+type TMark = { purchase?: number; event?: number };
+const MARK_PROVIDER = 'revenuecat-mark';
+const markId = (subId: string, kind: keyof TMark) => `${subId}:${kind}`;
+
+async function readMark(tx: Tx, subId: string): Promise<TMark> {
+  const read = async (kind: keyof TMark) =>
+    (await tx.webhookEvent.findFirst({ where: { provider: MARK_PROVIDER, id: markId(subId, kind) } }))?.receivedAt.getTime();
+  return { purchase: await read('purchase'), event: await read('event') };
+}
+
+async function saveMark(tx: Tx, subId: string, mark: TMark) {
+  for (const kind of ['purchase', 'event'] as const) {
+    const at = mark[kind];
+    if (at === undefined) continue;
+    const key = { provider: MARK_PROVIDER, id: markId(subId, kind) };
+    await tx.webhookEvent.deleteMany({ where: key });
+    await tx.webhookEvent.create({ data: { ...key, receivedAt: new Date(at) } });
+  }
+}
+
+const before = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && a < b;
+
+/** About an older purchase than the row, or about the same one but made earlier. */
+const isLate = (ev: TMark, row: TMark) => before(ev.purchase, row.purchase) || (!before(row.purchase, ev.purchase) && before(ev.event, row.event));
+
+/** The other tier took over at `at`. A period that ends earlier keeps its own end. */
+async function endReplaced(tx: Tx, row: Subscription, at: Date, by: { status: TSubStatus; trial: boolean }, now: Date) {
+  const end = row.periodEnd && row.periodEnd < at ? row.periodEnd : at;
+  const over = end <= now;
+  await tx.subscription.update({
+    where: { id: row.id },
+    data: {
+      periodEnd: end,
+      ...(over ? { status: 'EXPIRED', trial: false } : {}),
+      // A trial that goes on as a paid plan of the other tier counts as converted.
+      ...(row.trial && !by.trial && by.status === 'ACTIVE' ? { trialConvertedAt: now } : {}),
+    },
+  });
+}
+
+const START_EVENTS = ['INITIAL_PURCHASE', 'TRIAL', 'RENEWAL'];
+const isEnd = (ev: TRcEvent) => ev.type === 'EXPIRATION' || (ev.type === 'CANCELLATION' && RC_REFUND_REASONS.includes(ev.cancel_reason ?? ''));
+
+/**
+ * Plus and Studio have one row each per store, so an event only ever changes the plan it is about. Both are in one
+ * subscription group: the newest purchase counts and ends the other one.
+ */
 const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
   // RC_STORE_MAP only yields APPLE or GOOGLE, so a webhook never reads or writes a COMP row.
   const store = ev.store ? RC_STORE_MAP[ev.store] : undefined;
@@ -133,68 +198,74 @@ const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
     return 'ignored';
   }
 
-  const existing = await prisma.subscription.findFirst({
-    where: { userId, store },
-    orderBy: { updatedAt: 'desc' },
-  });
-  if (existing?.lastEventId === ev.id) return 'duplicate';
+  return withPlans<TWebhookResult>(userId, async (tx) => {
+    const now = new Date();
+    const rows = await tx.subscription.findMany({ where: { userId, store }, orderBy: { updatedAt: 'desc' } });
+    if (rows.some((r) => r.lastEventId === ev.id)) return 'duplicate';
 
-  const next = mapRevenueCatEvent(ev, existing);
-  if (!next) return 'ignored';
-  const data = {
-    ...next,
-    ...trialMarks(existing, next),
-    period: periodFromProduct(next.product),
-    rcAppUserId: ev.app_user_id ?? null,
-    lastEventId: ev.id,
-  };
+    const tier = ev.product_id ? tierFromProduct(ev.product_id) : (rows[0]?.tier ?? 'PLUS');
+    const existing = rows.find((r) => r.tier === tier) ?? null;
+    const others = rows.filter((r) => r.tier !== tier);
+    const mark: TMark = { purchase: ev.purchased_at_ms ?? undefined, event: ev.event_timestamp_ms ?? undefined };
+    let replaced = false;
+    for (const r of others) replaced ||= before(mark.purchase, (await readMark(tx, r.id)).purchase);
+    if ((existing && isLate(mark, await readMark(tx, existing.id))) || (replaced && !(existing && isEnd(ev)))) {
+      logger.info({ eventId: ev.id, type: ev.type }, 'late revenuecat event ignored');
+      return 'ignored';
+    }
 
-  if (!existing) {
-    await prisma.subscription.create({ data: { userId, store, ...data } });
+    const next = mapRevenueCatEvent(ev, existing, now);
+    if (!next) return 'ignored';
+    if (START_EVENTS.includes(ev.type)) {
+      for (const r of others.filter((o) => isActivePlan(o, now))) await endReplaced(tx, r, new Date(mark.purchase ?? now), next, now);
+    }
+    const data = {
+      ...next,
+      ...trialMarks(existing, next, now),
+      period: periodFromProduct(next.product),
+      tier,
+      rcAppUserId: ev.app_user_id ?? null,
+      lastEventId: ev.id,
+    };
+    const row = existing
+      ? await tx.subscription.update({ where: { id: existing.id }, data })
+      : await tx.subscription.create({ data: { userId, store, ...data } });
+    await saveMark(tx, row.id, mark);
     return 'updated';
-  }
-  const res = await prisma.subscription.updateMany({
-    where: { id: existing.id, OR: [{ lastEventId: null }, { lastEventId: { not: ev.id } }] },
-    data,
   });
-  return res.count === 0 ? 'duplicate' : 'updated';
 };
 
 const getStatus = async (userId: string) => {
-  const sub = await prisma.subscription.findFirst({
-    where: { userId },
-    orderBy: { updatedAt: 'desc' },
-  });
+  const now = new Date();
+  const rows = await prisma.subscription.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' } });
+  const sub = pickPlan(rows, now);
+  const free = rows.filter((r) => r.store === 'COMP' && isActivePlan(r, now));
+  const freeEnds = free.map((r) => r.periodEnd?.getTime() ?? null);
   return {
     isPlus: await isPlus(userId),
+    isStudio: await isStudio(userId),
+    tier: sub?.tier ?? null,
     status: sub?.status ?? null,
     product: sub?.product ?? null,
     period: sub?.period ?? null,
     trial: sub?.trial ?? false,
     periodEnd: sub?.periodEnd ?? null,
     store: sub?.store ?? null,
+    // End of a free Plus that is running now, also next to a store plan. null = none, or one without an end.
+    compUntil: freeEnds.length === 0 || freeEnds.includes(null) ? null : new Date(Math.max(...(freeEnds as number[]))),
     // Free (agency) Plus: we remind the user this many days before it ends (COMP_PLUS_REMINDER_DAYS).
     reminderDays: await ruleNumber('COMP_PLUS_REMINDER_DAYS'),
   };
 };
 
-/** Restore: reads the user's state from RevenueCat REST and writes it to the Subscription row. */
-const sync = async (userId: string, now = new Date()) => {
-  const subscriber = await RevenueCatClient.fetchSubscriber(userId);
-  const entitlementId = process.env.REVENUECAT_ENTITLEMENT_ID || RC_DEFAULT_ENTITLEMENT;
-  const ent = subscriber.entitlements?.[entitlementId];
-  const productId = ent?.product_identifier;
-  const sub = productId ? subscriber.subscriptions?.[productId] : undefined;
-  const store: TSubStore | undefined = sub?.store ? RC_STORE_MAP[sub.store] : undefined;
+type TRcEntitlement = NonNullable<TRcSubscriber['entitlements']>[string];
 
-  if (!ent || !productId || !store) {
-    // Nothing to restore: close any store row that still claims perks. Free Plus (COMP) is never touched.
-    await prisma.subscription.updateMany({
-      where: { userId, store: { not: 'COMP' }, status: { in: ACTIVE_SUB_STATUSES } },
-      data: { status: 'EXPIRED', periodEnd: now },
-    });
-    return getStatus(userId);
-  }
+/** One entitlement as the row it should become. null = nothing we can use. */
+function planFrom(subscriber: TRcSubscriber, ent: TRcEntitlement | undefined, now: Date) {
+  const product = ent?.product_identifier;
+  const sub = product ? subscriber.subscriptions?.[product] : undefined;
+  const store: TSubStore | undefined = sub?.store ? RC_STORE_MAP[sub.store] : undefined;
+  if (!ent || !product || !store) return null;
 
   const expires = ent.expires_date ? new Date(ent.expires_date) : null;
   const grace = sub?.grace_period_expires_date ? new Date(sub.grace_period_expires_date) : null;
@@ -207,21 +278,58 @@ const sync = async (userId: string, now = new Date()) => {
   } else if (expires && expires <= now) status = 'EXPIRED';
   else status = (sub?.period_type ?? '').toLowerCase() === 'trial' ? 'TRIAL' : 'ACTIVE';
 
-  const data = {
-    product: productId,
-    period: periodFromProduct(productId),
-    status,
-    trial: status === 'TRIAL',
-    periodEnd,
-    rcAppUserId: userId,
+  return {
+    store,
+    purchase: sub?.purchase_date ? new Date(sub.purchase_date).getTime() : undefined,
+    data: { product, period: periodFromProduct(product), tier: tierFromProduct(product), status, trial: status === 'TRIAL', periodEnd },
   };
-  const existing = await prisma.subscription.findFirst({
-    where: { userId, store },
-    orderBy: { updatedAt: 'desc' },
+}
+type TPlan = NonNullable<ReturnType<typeof planFrom>>;
+
+/** Restore: reads the user's state from RevenueCat REST and writes it to the Subscription rows. */
+const sync = async (userId: string, now = new Date()) => {
+  const subscriber = await RevenueCatClient.fetchSubscriber(userId);
+  const plusId = process.env.REVENUECAT_ENTITLEMENT_ID || RC_DEFAULT_ENTITLEMENT;
+  const isLive = (p: TPlan) => ACTIVE_SUB_STATUSES.includes(p.data.status);
+  const plans: TPlan[] = [];
+  // Studio first: its product grants both entitlements.
+  for (const id of [RC_STUDIO_ENTITLEMENT, plusId]) {
+    const plan = planFrom(subscriber, subscriber.entitlements?.[id], now);
+    if (!plan) continue;
+    const same = plans.findIndex((p) => p.data.tier === plan.data.tier);
+    if (same < 0) plans.push(plan);
+    else if (!isLive(plans[same]) && isLive(plan)) plans[same] = plan;
+  }
+
+  await withPlans<void>(userId, async (tx) => {
+    const rows = await tx.subscription.findMany({ where: { userId, store: { not: 'COMP' } }, orderBy: { updatedAt: 'desc' } });
+    if (!plans.length) {
+      // Nothing to restore: close any store row that still claims perks. Free Plus (COMP) is never touched.
+      await tx.subscription.updateMany({
+        where: { userId, store: { not: 'COMP' }, status: { in: ACTIVE_SUB_STATUSES } },
+        data: { status: 'EXPIRED', periodEnd: now },
+      });
+      return;
+    }
+    const main = plans.find(isLive) ?? plans[0];
+    for (const plan of plans) {
+      const existing = rows.find((r) => r.store === plan.store && r.tier === plan.data.tier);
+      // An old plan we never had a row for is of no use next to the main one.
+      if (!existing && !isLive(plan) && plan !== main) continue;
+      // A webhook told us about a newer purchase while we were asking.
+      if (existing && before(plan.purchase, (await readMark(tx, existing.id)).purchase)) continue;
+      const data = { ...plan.data, rcAppUserId: userId, ...trialMarks(existing ?? null, plan.data, now) };
+      const row = existing
+        ? await tx.subscription.update({ where: { id: existing.id }, data })
+        : await tx.subscription.create({ data: { userId, store: plan.store, ...data } });
+      await saveMark(tx, row.id, { purchase: plan.purchase });
+    }
+    // The tier RevenueCat no longer names was replaced, unless we already know of a later purchase.
+    for (const r of rows) {
+      if (r.store !== main.store || !isActivePlan(r, now) || plans.some((p) => p.store === r.store && p.data.tier === r.tier)) continue;
+      if (!before(main.purchase, (await readMark(tx, r.id)).purchase)) await endReplaced(tx, r, now, main.data, now);
+    }
   });
-  const marks = trialMarks(existing, data, now);
-  if (existing) await prisma.subscription.update({ where: { id: existing.id }, data: { ...data, ...marks } });
-  else await prisma.subscription.create({ data: { userId, store, ...data, ...marks } });
   return getStatus(userId);
 };
 

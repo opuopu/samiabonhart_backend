@@ -1,5 +1,6 @@
 import httpStatus from 'http-status';
 import { codedError } from '../../errors/AppError';
+import { isIdVerified, TIdFields } from '../../lib/idVerified';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { activeGenreCountForUser } from '../Genre/genre.links';
@@ -22,8 +23,8 @@ export type ReadinessInput = {
   avatarUrl: string | null | undefined;
   bio: string | null | undefined;
   portfolioCount: number;
-  idStatus: string | null | undefined;
-  blueCheck: boolean | null | undefined;
+  /** The user row, which holds the ID status. */
+  user: TIdFields | null | undefined;
   payoutReady: boolean | null | undefined;
 };
 
@@ -33,7 +34,7 @@ export function readinessOf(i: ReadinessInput, portfolioMin: number): Readiness 
     bio: Boolean(i.bio && i.bio.trim()),
     portfolioCount: i.portfolioCount,
     portfolioMin,
-    id: i.idStatus === 'VERIFIED' && i.blueCheck === true,
+    id: isIdVerified(i.user),
     payout: i.payoutReady === true,
   };
   return { ...r, ready: r.photo && r.portfolioCount >= portfolioMin };
@@ -64,8 +65,7 @@ export async function loadReadiness(userId: string): Promise<Readiness> {
       avatarUrl: user?.avatarUrl,
       bio: profile?.bio,
       portfolioCount: profile?._count?.portfolio ?? 0,
-      idStatus: user?.idStatus,
-      blueCheck: user?.blueCheck,
+      user,
       payoutReady: profile?.payoutReady,
     },
     min,

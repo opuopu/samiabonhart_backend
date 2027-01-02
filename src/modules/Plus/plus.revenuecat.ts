@@ -17,6 +17,7 @@ export type TRcSubscriber = {
     string,
     {
       expires_date?: string | null;
+      purchase_date?: string | null;
       period_type?: string;
       store?: string;
       billing_issues_detected_at?: string | null;

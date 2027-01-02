@@ -8,6 +8,7 @@ import { logger } from '../../lib/logger';
 import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
+import { goalsOf } from '../Offer/offer.goals';
 
 /**
  * Admin AI tools (ADR-0017). Every tool only returns text for a person to read; nothing here
@@ -74,9 +75,10 @@ ${await buildPolicyText()}`;
         displayName: true, bio: true, homeCity: true, createdAt: true, violationCount: true, idStatus: true,
         creator: {
           select: {
-            displayName: true, bio: true, city: true, skills: true, languages: true, gear: true, level: true, goals: true, status: true,
+            displayName: true, bio: true, city: true, skills: true, languages: true, gear: true, level: true, status: true,
             trusted: true, ratingSum: true, ratingCount: true, completedCount: true, cancelCount: true, uniqueClients: true, declineReason: true, createdAt: true,
-            offers: { where: { kind: { not: 'CHAT' } }, select: { title: true, mode: true, durationMin: true, priceCents: true, active: true } },
+            offers: { where: { kind: { not: 'CHAT' } }, select: { title: true, description: true, goals: true, format: true, mode: true, durationMin: true, priceCents: true, active: true } },
+            genres: { where: { genre: { active: true } }, select: { genre: { select: { name: true, synonyms: true } } } },
             _count: { select: { portfolio: true } },
           },
         },
@@ -87,10 +89,13 @@ ${await buildPolicyText()}`;
     });
     if (!u || !u.creator) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
     const c = u.creator;
+    const from = { skills: c.skills, genres: (c.genres ?? []).map((g) => g.genre) };
+    // What clients find the creator under, by the same rule as the search.
+    const goals = [...new Set(c.offers.filter((o) => o.active).flatMap((o) => goalsOf(o, from)))];
     const facts = {
       name: c.displayName, city: c.city ?? u.homeCity, joined: iso(u.createdAt), creatorSince: iso(c.createdAt),
       status: c.status, idCheck: u.idStatus, trusted: c.trusted, bio: redact(c.bio || u.bio), skills: c.skills, languages: c.languages,
-      gear: c.gear, level: c.level, goals: c.goals, portfolioItems: c._count.portfolio, lastDeclineReason: c.declineReason ? redact(c.declineReason) : null,
+      gear: c.gear, level: c.level, goals, portfolioItems: c._count.portfolio, lastDeclineReason: c.declineReason ? redact(c.declineReason) : null,
       offers: c.offers.map((o) => ({ title: redact(o.title), mode: o.mode, minutes: o.durationMin, price: `$${(o.priceCents / 100).toFixed(2)}`, active: o.active })),
       stats: { completed: c.completedCount, cancelled: c.cancelCount, uniqueClients: c.uniqueClients, rating: c.ratingCount ? +(c.ratingSum / c.ratingCount).toFixed(2) : null, ratings: c.ratingCount },
       recentReviews: u.reviewsReceived.map((r) => ({ rating: r.rating, chips: r.chips, text: r.text ? redact(r.text) : null, at: iso(r.createdAt) })),

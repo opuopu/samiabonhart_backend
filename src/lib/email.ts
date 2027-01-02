@@ -1,13 +1,29 @@
 import { Resend } from 'resend';
 import { logger } from './logger';
 
-export type TEmail = { to: string; subject: string; text: string; html?: string };
+export type TEmail = {
+  to: string;
+  subject: string;
+  text: string;
+  html?: string;
+  /** Name shown as the sender. The address stays ours. */
+  fromName?: string;
+  replyTo?: string;
+  attachments?: { filename: string; content: Buffer }[];
+};
 
 /** On our verified domain, so it always works with our key. */
 export const DEFAULT_SENDER = 'Makora <no-reply@getmakora.app>';
 
 /** A value from an env file, without the quote marks some loaders keep. */
 const clean = (v: string | undefined) => (v ?? '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+
+/** "Name <address>" with another name. Characters that could break the header are dropped. */
+function withName(sender: string, name: string | undefined): string {
+  const safe = (name ?? '').replace(/[\p{Cc}"<>\\]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
+  if (!safe) return sender;
+  return `"${safe}" <${/<([^<>]+)>/.exec(sender)?.[1] ?? sender}>`;
+}
 
 let client: Resend | null = null;
 
@@ -28,7 +44,15 @@ export async function sendEmail(mail: TEmail): Promise<boolean> {
   }
   client ??= new Resend(key);
   const resend = client;
-  const send = (from: string) => resend.emails.send({ from, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html });
+  const send = (from: string) => resend.emails.send({
+    from: withName(from, mail.fromName),
+    to: mail.to,
+    subject: mail.subject,
+    text: mail.text,
+    html: mail.html,
+    ...(mail.replyTo ? { replyTo: mail.replyTo } : {}),
+    ...(mail.attachments?.length ? { attachments: mail.attachments } : {}),
+  });
 
   const sender = clean(process.env.EMAIL_FROM) || DEFAULT_SENDER;
   let { error } = await send(sender);

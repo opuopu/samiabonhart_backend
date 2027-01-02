@@ -2,12 +2,13 @@ import httpStatus from 'http-status';
 import type { Offer, Prisma } from '../../../generated/prisma/client';
 import AppError from '../../errors/AppError';
 import { getBusinessRule } from '../../lib/businessRules';
-import { CONTACT_BLOCKED_MESSAGE, firstBlockedField } from '../../lib/contactBlocker';
+import { contactBlocked, firstBlockedField } from '../../lib/contactBlocker';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
 import { isLive } from '../CreatorProfile/creatorLive';
 import { getOwnCreator } from '../CreatorProfile/creatorProfile.service';
 import { recordViolation } from '../Strike/violation.service';
+import { goalsOf, TGoalOffer } from './offer.goals';
 import { assertCreatorPlus, isRemote } from './offer.remote';
 import { customUpdate, standardUpdate, TCustomOffer, TStandardOffer } from './offer.validation';
 import { LISTED_OFFER, offersFor, ownOffers } from './offer.view';
@@ -23,7 +24,7 @@ const blockContact = async (userId: string, fields: Record<string, string | unde
 };
 
 const checkStandard = async (userId: string, input: Partial<TStandardOffer>) => {
-  await blockContact(userId, { title: input.title }, CONTACT_BLOCKED_MESSAGE);
+  await blockContact(userId, { title: input.title }, contactBlocked('in an offer'));
   if (input.priceCents !== undefined) {
     const min = await getBusinessRule<number>('MIN_OFFER_PRICE_CENTS');
     if (input.priceCents < min) throw bad(`Minimum price is ${min} cents`);
@@ -129,6 +130,16 @@ const listMine = async (userId: string) => {
   return ownOffers(userId, offers);
 };
 
+/** The goals clients find this offer under while the creator chose none. The form shows them as already picked. */
+const goalHints = async (userId: string, offer: TGoalOffer) => {
+  const creator = await prisma.creatorProfile.findUnique({
+    where: { userId },
+    select: { skills: true, genres: { where: { genre: { active: true } }, select: { genre: { select: { name: true, synonyms: true } } } } },
+  });
+  if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'Creator profile not found');
+  return { goals: goalsOf({ title: offer.title, description: offer.description, format: offer.format }, { skills: creator.skills, genres: creator.genres.map((g) => g.genre) }) };
+};
+
 const listForCreator = async (viewerId: string, creatorId: string) => {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
   if (!creator || (creator.userId !== viewerId && !isLive(creator))) return [];
@@ -136,4 +147,4 @@ const listForCreator = async (viewerId: string, creatorId: string) => {
   return offersFor(viewerId, creator.userId, offers);
 };
 
-export const OfferService = { create, update, remove, listMine, listForCreator };
+export const OfferService = { create, update, remove, listMine, listForCreator, goalHints };

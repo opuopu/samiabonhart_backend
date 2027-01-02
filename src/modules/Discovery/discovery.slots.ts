@@ -24,7 +24,7 @@ export function zonedToUtc(date: string, minutes: number, timeZone: string): Dat
   return new Date(guess - offsetMin(new Date(first), timeZone) * 60_000);
 }
 
-const toMin = (hhmm: string) => {
+export const toMin = (hhmm: string) => {
   const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm);
   return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
 };

@@ -20,7 +20,7 @@ const list = catchAsync(async (req, res) => {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
     return respond(res, null, 'lat and lng are required', httpStatus.BAD_REQUEST);
   }
-  respond(res, await MeetupService.listMeetups(req.user.id, { lat, lng, radiusMi }), 'Meetups near you');
+  respond(res, await MeetupService.listMeetups(req.user.id, { lat, lng, radiusMi, anywhere: req.query.anywhere === 'true' }), 'Meetups near you');
 });
 const mine = catchAsync(async (req, res) => {
   respond(res, await MeetupService.hostedMeetups(req.user.id), 'Meetups you host');

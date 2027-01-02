@@ -69,9 +69,9 @@ type Row = { id: string; title: string; lat: number | null; lng: number | null; 
 
 /**
  * Meetups near me. Free users get a locked preview (count + blurred placeholders, no details).
- * Plus users get the real list.
+ * Plus users get the real list. `anywhere` (Plus, and only without a radius): no distance limit, nearest first.
  */
-export async function listMeetups(userId: string, q: { lat: number; lng: number; radiusMi?: number }, now = new Date()) {
+export async function listMeetups(userId: string, q: { lat: number; lng: number; radiusMi?: number; anywhere?: boolean }, now = new Date()) {
   const plus = await isPlus(userId);
   const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
   const rawMax = await getBusinessRule<number>(plus ? 'PLUS_MAX_RADIUS_MI' : 'FREE_MAX_RADIUS_MI');
@@ -80,7 +80,9 @@ export async function listMeetups(userId: string, q: { lat: number; lng: number;
   // No limit: the asked radius is not capped; with none asked, nearby (free radius) is the default.
   const asked = q.radiusMi != null && Number.isFinite(q.radiusMi) && q.radiusMi > 0 ? q.radiusMi : undefined;
   const mi = maxMi == null ? (asked ?? (await getBusinessRule<number>('FREE_MAX_RADIUS_MI'))) : Math.min(asked ?? maxMi, maxMi);
-  const within = Prisma.sql`ST_DWithin(m."location", ${point}, ${mi * MILES_TO_METERS})`;
+  const anywhere = plus && !!q.anywhere && asked === undefined;
+  const within = anywhere ? Prisma.sql`TRUE` : Prisma.sql`ST_DWithin(m."location", ${point}, ${mi * MILES_TO_METERS})`;
+  const order = anywhere ? Prisma.sql`m."location" <-> ${point}, m."id"` : Prisma.sql`m."startsAt" ASC`;
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
     SELECT m."id", m."title", m."startsAt", m."placeText", m."capacity", m."priceCents", m."hostId", m."lat", m."lng",
       ST_Distance(m."location", ${point}) AS "distanceM",
@@ -89,7 +91,7 @@ export async function listMeetups(userId: string, q: { lat: number; lng: number;
     WHERE m."approved" = true AND m."cancelledAt" IS NULL AND m."startsAt" > ${now} AND m."location" IS NOT NULL
       AND ${within}
       AND NOT EXISTS (SELECT 1 FROM "blocks" b WHERE (b."blockerId" = ${userId} AND b."blockedId" = m."hostId") OR (b."blockerId" = m."hostId" AND b."blockedId" = ${userId}))
-    ORDER BY m."startsAt" ASC LIMIT 100`);
+    ORDER BY ${order} LIMIT 100`);
 
   if (!plus) {
     const teaserMax = await getBusinessRule<number>('TEASER_MAX_COUNT');
@@ -111,7 +113,7 @@ export async function listMeetups(userId: string, q: { lat: number; lng: number;
   };
 }
 
-/** Detail: Plus, or the host of this meetup. Who sees what about the attendees: meetup.attendees.ts. */
+/** Detail: Plus, the host of this meetup, or someone with a seat in it. Who sees what about the attendees: meetup.attendees.ts. */
 export async function getMeetup(userId: string, id: string) {
   const m = await prisma.meetup.findUnique({
     where: { id },
@@ -122,14 +124,16 @@ export async function getMeetup(userId: string, id: string) {
       rsvps: { select: { paymentStatus: true, amountCents: true, changedAt: true, user: { select: ATTENDEE_SELECT } } },
     },
   });
+  const mine = m?.rsvps.find((r) => r.user.id === userId);
+  // Whoever has a seat keeps the page when their Plus ends. So does someone refunded because it was cancelled.
+  const seated = mine?.paymentStatus === 'FREE' || mine?.paymentStatus === 'PAID' || (mine?.paymentStatus === 'REFUNDED' && !!m && meetupCancelled(m));
   // Without Plus the answer is the same whether the meetup exists or not.
-  if (m?.hostId !== userId) await requirePlus(userId);
+  if (m?.hostId !== userId && !seated) await requirePlus(userId);
   if (!m || (!m.approved && m.hostId !== userId)) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');
   const { rsvps, ...rest } = m;
   const blocked = await blockedWith(userId);
   // Unpaid and refunded seats are not "going".
   const going = rsvps.filter((r) => r.paymentStatus !== 'PENDING' && r.paymentStatus !== 'REFUNDED');
-  const mine = rsvps.find((r) => r.user.id === userId);
   const paid = mine?.paymentStatus === 'PAID' ? mine : null;
   // Blocked by or blocking the host: not shown, unless they have a seat and need to reach it.
   if (blocked.has(m.hostId) && !mine) throw new AppError(httpStatus.NOT_FOUND, 'Meetup not found');

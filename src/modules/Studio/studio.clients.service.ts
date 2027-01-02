@@ -113,7 +113,7 @@ const create = async (creatorId: string, input: TClientCreate) =>
       await lockCreator(tx, creatorId, 'clients');
       const same = await byEmail(tx, creatorId, input.email);
       if (same && !same.archivedAt) throw clientExists(same.id);
-      if (same) return tx.studioClient.update({ where: { id: same.id }, data: { ...input, archivedAt: null } });
+      if (same) return tx.studioClient.update({ where: { id: same.id }, data: { ...input, archivedAt: null, deletedAt: null } });
       return tx.studioClient.create({ data: { creatorId, source: 'OWN', ...input } });
     }),
   );
@@ -143,11 +143,15 @@ const isForeignKey = (err: unknown) => ['P2003', 'P2014'].includes((err as { cod
 /**
  * Removes the client with their projects and drafts. Archived instead when something was sent to them
  * (those records stay), and for a Makora client, who would otherwise come back with the next sync.
+ * Of an archived own client the name stays with the records; a job clears the contact details (runStudioClientPurge).
  */
 async function remove(creatorId: string, id: string) {
   const row = await findOwn(creatorId, id);
   const archive = async () => {
-    await prisma.studioClient.update({ where: { id }, data: { archivedAt: row.archivedAt ?? new Date() } });
+    const now = new Date();
+    await prisma.studioClient.update({
+      where: { id }, data: { archivedAt: row.archivedAt ?? now, ...(row.source === 'OWN' ? { deletedAt: row.deletedAt ?? now } : {}) },
+    });
     return { id, archived: true };
   };
   const [invoices, contracts] = await Promise.all([
@@ -181,7 +185,7 @@ async function importContacts(creatorId: string, contacts: unknown[]) {
     const known = await tx.studioClient.findMany({ where: { creatorId, source: 'OWN', email: { in: [...people.keys()] } }, select: { id: true, email: true, archivedAt: true } });
     const active = new Set(known.filter((k) => !k.archivedAt).map((k) => k.email));
     const back = known.filter((k) => k.archivedAt && !active.has(k.email));
-    if (back.length) await tx.studioClient.updateMany({ where: { id: { in: back.map((b) => b.id) } }, data: { archivedAt: null } });
+    if (back.length) await tx.studioClient.updateMany({ where: { id: { in: back.map((b) => b.id) } }, data: { archivedAt: null, deletedAt: null } });
     const all = new Set(known.map((k) => k.email));
     const fresh = [...people.values()].filter((p) => !all.has(p.email));
     if (fresh.length) await tx.studioClient.createMany({ data: fresh.map((p) => ({ creatorId, source: 'OWN' as const, ...p })) });

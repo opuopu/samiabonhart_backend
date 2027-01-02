@@ -100,8 +100,15 @@ describe('who gets in', () => {
     await runStudioPlanEnded();
     const told = () => prisma.notification.count({ where: { userId: u.id, type: 'studio.plan_ended' } });
     expect(await told()).toBe(0);
-    // Past its date but maybe only renewing late: closed now, told a day later.
-    await prisma.subscription.updateMany({ where: { userId: u.id }, data: { periodEnd: new Date(Date.now() - HOUR) } });
+    // In the days of grace everything works and nothing is told.
+    const ended = (days: number) => prisma.subscription.updateMany({ where: { userId: u.id }, data: { status: 'EXPIRED', periodEnd: new Date(Date.now() - days * DAY), graceFrom: new Date(Date.now() - days * DAY) } });
+    await ended(6.9);
+    expect((await call(u, 'get', '/access')).body.data).toMatchObject({ isStudio: true, readOnly: false });
+    expect((await call(u, 'patch', `/clients/${c.id}`, { company: 'Park Co' })).status).toBe(200);
+    await runStudioPlanEnded();
+    expect(await told()).toBe(0);
+    // No days of grace and past its date, but maybe only renewing late: closed now, told a day later.
+    await prisma.subscription.updateMany({ where: { userId: u.id }, data: { status: 'ACTIVE', periodEnd: new Date(Date.now() - HOUR), graceFrom: null } });
     expect((await call(u, 'get', '/access')).body.data).toMatchObject({ isStudio: false, readOnly: true });
     expect((await call(u, 'get', `/clients/${c.id}`)).status).toBe(200);
     for (const [m, p, b] of [['post', '/clients', { name: 'B', email: 'b@b.co' }], ['patch', `/clients/${c.id}`, { name: 'B' }], ['delete', `/clients/${c.id}`, {}], ['post', '/files/presign', {}]] as const) {
@@ -109,14 +116,14 @@ describe('who gets in', () => {
     }
     await runStudioPlanEnded();
     expect(await told()).toBe(0);
-    await prisma.subscription.updateMany({ where: { userId: u.id }, data: { status: 'EXPIRED' } });
+    await ended(7.1);
     await runStudioPlanEnded();
     await runStudioPlanEnded();
     expect(await told()).toBe(1);
     // Renewed, then ended again: a new notice.
-    await prisma.subscription.updateMany({ where: { userId: u.id }, data: { status: 'ACTIVE', periodEnd: new Date(Date.now() + DAY) } });
+    await prisma.subscription.updateMany({ where: { userId: u.id }, data: { status: 'ACTIVE', periodEnd: new Date(Date.now() + DAY), graceFrom: new Date(Date.now() + DAY) } });
     await runStudioPlanEnded();
-    await prisma.subscription.updateMany({ where: { userId: u.id }, data: { status: 'EXPIRED' } });
+    await prisma.subscription.updateMany({ where: { userId: u.id }, data: { status: 'CANCELLED', graceFrom: null } });
     await runStudioPlanEnded();
     expect(await told()).toBe(2);
   });
@@ -331,8 +338,8 @@ describe('files', () => {
     const old = (d: number) => new Date(Date.now() - d * DAY);
     const row = (tag: string, d: object) => prisma.studioFile.create({ data: { creatorId: m.creatorId, name: tag, mime: 'application/pdf', sizeBytes: 9, storageKey: `vic-${tag}`, status: 'READY', ...d } });
     await row('kept', {});
-    await row('fresh-delete', { deletedAt: old(29) });
-    await row('old-delete', { deletedAt: old(31) });
+    await row('fresh-delete', { deletedAt: old(28.9) });
+    await row('old-delete', { deletedAt: old(29) });
     await row('uploading', { status: 'UPLOADING' });
     await row('abandoned', { status: 'UPLOADING', createdAt: old(2) });
     await runStudioFileCleanup();
@@ -342,7 +349,7 @@ describe('files', () => {
 });
 
 describe('deleting the account', () => {
-  it('keeps sent invoices and payments without client details, removes the rest', async () => {
+  it('keeps sent invoices, payments and signed contracts with their names, removes the rest', async () => {
     const m = await maker('wes', 'STUDIO');
     await call(m, 'patch', '/settings', { businessName: 'Wes Photo', taxId: '99-8887776' });
     const a = await made(m, '/clients', { name: 'Petra Quinn', email: 'petra@quinn.co', phone: '555', notes: 'likes tea' });
@@ -350,13 +357,14 @@ describe('deleting the account', () => {
     await made(m, '/projects', { clientId: a.id, name: 'Petra wedding' });
     const sent = await prisma.studioInvoice.create({
       data: {
-        creatorId: m.creatorId, clientId: a.id, status: 'PARTIAL', sentAt: new Date(), number: 'W-1', totalCents: 5000, paidCents: 2000, publicToken: randomUUID(), toSnapshot: { name: 'Petra Quinn' },
+        creatorId: m.creatorId, clientId: a.id, status: 'PARTIAL', sentAt: new Date(), number: 'W-1', totalCents: 5000, paidCents: 2000, publicToken: randomUUID(), toSnapshot: { clientName: 'Petra Quinn', clientCompany: null, clientEmail: 'petra@quinn.co' },
         lines: { create: { description: 'Petra wedding', unitPriceCents: 5000 } },
         payments: { create: { kind: 'DEPOSIT', method: 'MANUAL', status: 'SUCCEEDED', amountCents: 2000, netCents: 2000, manualNote: 'cash from Petra', paidAt: new Date() } },
       },
     });
     await prisma.studioInvoice.create({ data: { creatorId: m.creatorId, clientId: a.id } });
-    await prisma.studioContract.create({ data: { creatorId: m.creatorId, clientId: a.id, title: 'T', templateKey: 'RETAINER', status: 'SIGNED', signerName: 'Petra Quinn' } });
+    await prisma.studioContract.create({ data: { creatorId: m.creatorId, clientId: a.id, title: 'T', templateKey: 'RETAINER', status: 'SIGNED', signerName: 'Petra Quinn', publicToken: randomUUID() } });
+    for (const status of ['DRAFT', 'SENT', 'DECLINED', 'EXPIRED', 'VOID'] as const) await prisma.studioContract.create({ data: { creatorId: m.creatorId, clientId: a.id, title: status, templateKey: 'RETAINER', status } });
     // Wes is also a client of Nora.
     await book(nora, m);
     await call(nora, 'get', '/clients');
@@ -372,11 +380,13 @@ describe('deleting the account', () => {
     ]);
     expect(invoices).toHaveLength(1);
     expect(invoices[0]).toMatchObject({ id: sent.id, number: 'W-1', status: 'VOID', totalCents: 5000, publicToken: null });
-    expect(invoices[0].payments[0].amountCents).toBe(2000);
-    expect(clients).toEqual([expect.objectContaining({ name: 'Deleted client', email: null, notes: '' })]);
-    expect(JSON.stringify([invoices, clients])).not.toMatch(/petra/i);
+    expect(invoices[0].toSnapshot).toEqual({ clientName: 'Petra Quinn', clientCompany: null });
+    expect(invoices[0].lines[0].description).toBe('Petra wedding');
+    expect(invoices[0].payments[0]).toMatchObject({ amountCents: 2000, manualNote: null });
+    expect(clients).toEqual([expect.objectContaining({ name: 'Petra Quinn', email: null, phone: null, company: null, notes: '' })]);
+    expect(JSON.stringify([invoices, clients])).not.toMatch(/quinn\.co|likes tea/i);
     expect(await prisma.studioProfile.count({ where })).toBe(0);
-    expect(await prisma.studioContract.count({ where })).toBe(0);
+    expect(await prisma.studioContract.findMany({ where })).toEqual([expect.objectContaining({ status: 'SIGNED', signerName: 'Petra Quinn', publicToken: null })]);
     expect(await prisma.studioProject.count({ where })).toBe(0);
     expect(store.folders).toContain(m.creatorId);
     expect((await prisma.studioClient.findFirstOrThrow({ where: { creatorId: nora.creatorId, makoraUserId: m.id } })).name).toBe('Deleted user');

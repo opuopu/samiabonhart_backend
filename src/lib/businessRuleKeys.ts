@@ -153,4 +153,6 @@ BUSINESS_RULE_DEFAULTS.STUDIO_CARD_FEE_FIXED_CENTS = { value: 30, note: 'Card pr
 BUSINESS_RULE_DEFAULTS.STUDIO_STORAGE_GB = { value: 10, note: 'File storage for each Studio creator (GB)' };
 BUSINESS_RULE_DEFAULTS.STUDIO_CONTRACT_EXPIRY_DAYS = { value: 30, note: 'Days a client has to sign a contract' };
 BUSINESS_RULE_DEFAULTS.STUDIO_REQUEST_EXPIRY_HOURS = { value: 48, note: 'Hours a creator has to answer a request from the booking link' };
-BUSINESS_RULE_DEFAULTS.STUDIO_FILE_KEEP_DAYS = { value: 30, note: 'Days a deleted Studio file is kept before it is removed' };
+BUSINESS_RULE_DEFAULTS.STUDIO_FILE_KEEP_DAYS = { value: 30, note: 'Days until a deleted Studio file is gone from storage. The legal text promises 30 at most' };
+BUSINESS_RULE_DEFAULTS.STUDIO_GRACE_DAYS = { value: 7, note: 'Days Studio stays fully usable after the paid period ends, then it is read-only. Not for refunded plans' };
+BUSINESS_RULE_DEFAULTS.STUDIO_RECORD_KEEP_YEARS = { value: 7, note: 'Years sent invoices, payments and signed contracts are kept after the account is deleted' };

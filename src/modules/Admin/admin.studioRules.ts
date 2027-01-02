@@ -10,7 +10,10 @@ const LIMITS: Record<string, Limit> = {
   STUDIO_STORAGE_GB: { label: 'Storage in GB', min: 1, max: 1000, whole: true },
   STUDIO_CONTRACT_EXPIRY_DAYS: { label: 'Days to sign a contract', min: 1, max: 365, whole: true },
   STUDIO_REQUEST_EXPIRY_HOURS: { label: 'Hours to answer a request', min: 1, max: 336, whole: true },
-  STUDIO_FILE_KEEP_DAYS: { label: 'Days a deleted file is kept', min: 1, max: 365, whole: true },
+  // The legal text promises 30 days at most, 7 days of grace and 7 years at least.
+  STUDIO_FILE_KEEP_DAYS: { label: 'Days a deleted file is kept', min: 1, max: 30, whole: true },
+  STUDIO_GRACE_DAYS: { label: 'Days Studio stays usable after a plan ends', min: 0, max: 60, whole: true },
+  STUDIO_RECORD_KEEP_YEARS: { label: 'Years records are kept', min: 7, max: 30, whole: true },
 };
 
 const bad = (message: string) => new AppError(httpStatus.BAD_REQUEST, message);

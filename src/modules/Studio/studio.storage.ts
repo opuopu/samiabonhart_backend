@@ -9,6 +9,9 @@ export const STUDIO_LINK_SECONDS = 300;
 /** Every private Studio object of a creator lives under this folder. */
 export const studioKeyPrefix = (creatorId: string) => `studio/${creatorId}/`;
 
+/** The signed PDF of a contract and the copy that was sent. */
+export const contractFolder = (creatorId: string, contractId: string) => `${studioKeyPrefix(creatorId)}contracts/${contractId}/`;
+
 /** Store a file we made ourselves. Throws when storage is not set up or refuses it. */
 export async function putStudioObject(key: string, bytes: Buffer, mime: string): Promise<void> {
   const Bucket = process.env.S3_BUCKET;

@@ -11,6 +11,7 @@ import { runStudioDepositRefunds, runStudioRequestExpiry } from './studioBooking
 import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
 import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './studioInvoiceJobs';
 import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
+import { runStudioAccountFiles, runStudioClientPurge, runStudioRecordExpiry } from './studioRetentionJobs';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff, runAvailableNowResume } from '../modules/CreatorProfile/availableNow';
 import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
@@ -53,6 +54,9 @@ const JOBS: TJob[] = [
   { name: 'studio-invoice-overdue', everyMs: 15 * 60 * 1000, run: () => runStudioOverdue() },
   { name: 'studio-payment-check', everyMs: 5 * 60 * 1000, run: () => runStudioPaymentCheck() },
   { name: 'studio-file-cleanup', everyMs: 60 * 60 * 1000, run: () => runStudioFileCleanup() },
+  { name: 'studio-account-files', everyMs: 60 * 60 * 1000, run: () => runStudioAccountFiles() },
+  { name: 'studio-client-purge', everyMs: 60 * 60 * 1000, run: () => runStudioClientPurge() },
+  { name: 'studio-record-expiry', everyMs: DAY_MS, run: () => runStudioRecordExpiry() },
   { name: 'studio-plan-ended', everyMs: 60 * 60 * 1000, run: () => runStudioPlanEnded() },
   { name: 'trusted-refresh', everyMs: DAY_MS, run: async () => (await runTrustedJob()).changed },
 ];

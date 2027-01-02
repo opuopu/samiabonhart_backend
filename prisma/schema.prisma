@@ -1329,6 +1329,8 @@ model Subscription {
   status           SubscriptionStatus
   trial            Boolean            @default(false)
   periodEnd        DateTime?
+  /// End of the paid period, without the store's own grace. Studio stays usable STUDIO_GRACE_DAYS from here. Empty = no such days (refunded, revoked).
+  graceFrom        DateTime?
   store            SubscriptionStore
   rcAppUserId      String?
   lastEventId      String?
@@ -1846,6 +1848,8 @@ model StudioClient {
   source       StudioClientSource @default(OWN)
   makoraUserId String?
   archivedAt   DateTime?
+  /// Deleted by the creator but kept for its invoices and contracts. Contact details are cleared within 30 days.
+  deletedAt    DateTime?
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
 
@@ -1858,6 +1862,7 @@ model StudioClient {
   @@unique([creatorId, makoraUserId])
   @@index([creatorId, archivedAt, name])
   @@index([creatorId, email])
+  @@index([deletedAt])
   @@map("studio_clients")
 }
 
@@ -2119,7 +2124,7 @@ model StudioFile {
   invoice    StudioInvoice?   @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   contractId String?
   contract   StudioContract?  @relation(fields: [contractId], references: [id], onDelete: SetNull)
-  /// Removed from storage 30 days later.
+  /// Removed from storage before day 30 is over.
   deletedAt  DateTime?
   createdAt  DateTime         @default(now())
 
@@ -2127,6 +2132,15 @@ model StudioFile {
   @@index([clientId])
   @@index([deletedAt])
   @@map("studio_files")
+}
+
+/// A deleted account whose Studio folder in storage still has to be emptied. The row goes when that is done.
+model StudioRemoval {
+  creatorId String    @id
+  createdAt DateTime  @default(now())
+  triedAt   DateTime?
+
+  @@map("studio_removals")
 }
 
 /// "Book a call" from an agency. Used only to reply.

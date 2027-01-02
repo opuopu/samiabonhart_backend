@@ -1,6 +1,7 @@
+import { Prisma } from '../../generated/prisma/client';
 import { logger } from '../lib/logger';
 import { notify } from '../lib/notify';
-import { isStudio } from '../lib/plus';
+import { isStudio, studioGraceDays } from '../lib/plus';
 import { prisma } from '../lib/prisma';
 import { ruleNumber } from '../lib/ruleNumber';
 import { onceForEvent } from '../lib/webhookEvent';
@@ -14,6 +15,8 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** An upload that was started but never finished is removed after this time. */
 const UPLOAD_KEEP_MS = DAY;
+/** The legal text promises that a deleted file is gone within 30 days. */
+const FILE_KEEP_MAX_DAYS = 30;
 /** The store renews a little late sometimes. A plan that only ran past its date waits this long for news. */
 const RENEWAL_WAIT_MS = DAY;
 
@@ -48,49 +51,59 @@ export async function runStudioEventReminders(now = new Date()): Promise<number>
   return sent;
 }
 
-/** Files deleted more than STUDIO_FILE_KEEP_DAYS ago, refused files, and uploads that were never finished. */
+/**
+ * Deleted files, refused files, and uploads that were never finished. A deleted file goes one day before
+ * STUDIO_FILE_KEEP_DAYS are over, so a day is left to try again when storage fails.
+ */
 export async function runStudioFileCleanup(now = new Date()): Promise<number> {
   if (!process.env.S3_BUCKET) return 0;
-  const keepDays = Math.max(0, await ruleNumber('STUDIO_FILE_KEEP_DAYS'));
-  const files = await prisma.studioFile.findMany({
-    where: {
-      OR: [
-        { deletedAt: { lt: new Date(now.getTime() - keepDays * DAY) } },
-        { status: 'REJECTED' },
-        { status: 'UPLOADING', createdAt: { lt: new Date(now.getTime() - UPLOAD_KEEP_MS) } },
-      ],
-    },
-    select: { id: true, storageKey: true },
-    orderBy: { createdAt: 'asc' },
-    take: BATCH,
-  });
-  if (!files.length) return 0;
-  // Storage first: when it fails, the rows stay and the next run tries again.
-  await removeObjects(files.map((f) => f.storageKey));
-  const gone = await prisma.studioFile.deleteMany({ where: { id: { in: files.map((f) => f.id) } } });
-  return gone.count;
+  const keepDays = Math.min(FILE_KEEP_MAX_DAYS, Math.max(1, await ruleNumber('STUDIO_FILE_KEEP_DAYS')));
+  const where = {
+    OR: [
+      { deletedAt: { lte: new Date(now.getTime() - (keepDays - 1) * DAY) } },
+      { status: 'REJECTED' },
+      { status: 'UPLOADING', createdAt: { lt: new Date(now.getTime() - UPLOAD_KEEP_MS) } },
+    ],
+  } satisfies Prisma.StudioFileWhereInput;
+  let gone = 0;
+  let after = '';
+  for (;;) {
+    const files = await prisma.studioFile.findMany({ where: { ...where, id: { gt: after } }, select: { id: true, storageKey: true }, orderBy: { id: 'asc' }, take: BATCH });
+    if (!files.length) return gone;
+    try {
+      // Storage first: when it fails, the rows stay and the next run tries again.
+      await removeObjects(files.map((f) => f.storageKey));
+      gone += (await prisma.studioFile.deleteMany({ where: { id: { in: files.map((f) => f.id) } } })).count;
+    } catch (err) {
+      logger.warn({ err, files: files.length }, 'deleted Studio files not removed yet');
+    }
+    after = files[files.length - 1].id;
+  }
 }
 
 const MARK = 'studio_plan_ended:';
 
 /**
- * Tells a creator once that their Studio plan ended, also when they moved down to Plus. The mark is taken
- * away when they have Studio again, so the next end is told too. Nothing is told while Studio is switched off.
+ * Tells a creator once that Studio turned read-only: after the days of grace, or at once for a refunded plan. Also
+ * when they moved down to Plus. The mark is taken away when they have Studio again, so the next end is told too.
+ * Nothing is told while Studio is switched off.
  */
 export async function runStudioPlanEnded(now = new Date()): Promise<number> {
   if (!(await studioOn())) return 0;
   const since = new Date(now.getTime() - RENEWAL_WAIT_MS).toISOString();
+  const graceSince = new Date(now.getTime() - (await studioGraceDays()) * DAY).toISOString();
+  // The same rule as isStudio.
+  const usable = Prisma.sql`s."tier" = 'STUDIO' AND (s."graceFrom" > ${graceSince}::timestamp
+    OR (s."status" IN ('TRIAL', 'ACTIVE', 'GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > ${since}::timestamp)))`;
   await prisma.$executeRaw`
     DELETE FROM "webhook_events" w WHERE w."provider" = 'job' AND w."id" LIKE ${`${MARK}%`} AND EXISTS (
-      SELECT 1 FROM "subscriptions" s WHERE w."id" = ${MARK} || s."userId" AND s."tier" = 'STUDIO'
-        AND s."status" IN ('TRIAL', 'ACTIVE', 'GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > ${since}::timestamp))`;
+      SELECT 1 FROM "subscriptions" s WHERE w."id" = ${MARK} || s."userId" AND ${usable})`;
   const ended = await prisma.$queryRaw<{ userId: string }[]>`
     SELECT u."id" AS "userId" FROM "users" u JOIN "creator_profiles" c ON c."userId" = u."id"
     WHERE u."deletedAt" IS NULL AND c."status" <> 'LEFT'
       AND (EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND s."tier" = 'STUDIO')
         OR EXISTS (SELECT 1 FROM "studio_profiles" p WHERE p."creatorId" = c."id"))
-      AND NOT EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND s."tier" = 'STUDIO'
-        AND s."status" IN ('TRIAL', 'ACTIVE', 'GRACE') AND (s."periodEnd" IS NULL OR s."periodEnd" > ${since}::timestamp))
+      AND NOT EXISTS (SELECT 1 FROM "subscriptions" s WHERE s."userId" = u."id" AND ${usable})
       AND NOT EXISTS (SELECT 1 FROM "webhook_events" w WHERE w."provider" = 'job' AND w."id" = ${MARK} || u."id")
     LIMIT ${BATCH}`;
   let sent = 0;
@@ -98,8 +111,8 @@ export async function runStudioPlanEnded(now = new Date()): Promise<number> {
     try {
       const out = await onceForEvent('job', `${MARK}${userId}`, () =>
         notify(userId, 'studio.plan_ended', {}, {
-          title: 'Your Makora Studio plan ended',
-          body: 'Nothing is deleted. You can still see and download everything, and clients can still pay and sign what you sent. Renew to create and send again.',
+          title: 'Makora Studio is now read-only',
+          body: 'Your plan ended. Nothing is deleted. You can still see and download everything, and clients can still pay and sign what you sent. Renew to create and send again.',
         }),
       );
       if (!out.duplicate) sent++;

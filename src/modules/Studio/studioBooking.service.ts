@@ -109,7 +109,7 @@ export async function acceptRequest(creatorId: string, id: string) {
     await lockCreator(tx, creatorId, 'clients');
     const known = await tx.studioClient.findFirst({ where: { creatorId, source: 'OWN', email: r.email }, orderBy: { archivedAt: { sort: 'asc', nulls: 'first' } } });
     // What the creator wrote about a known client stays as it is.
-    if (known?.archivedAt) await tx.studioClient.update({ where: { id: known.id }, data: { archivedAt: null } });
+    if (known?.archivedAt) await tx.studioClient.update({ where: { id: known.id }, data: { archivedAt: null, deletedAt: null } });
     const client = known ?? (await tx.studioClient.create({ data: { creatorId, source: 'OWN', name: r.name, email: r.email } }));
     await tx.studioEvent.create({
       data: { creatorId, clientId: client.id, title: r.serviceName, startsAt: r.startsAt, endsAt, source: 'BOOKING_REQUEST', requestId: id },

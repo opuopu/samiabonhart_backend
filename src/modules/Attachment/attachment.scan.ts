@@ -20,7 +20,7 @@ const MAX_FAILED = 3;
 /** The sender waits no longer than this. */
 const WHILE_SENDING = { connectMs: 2_000, idleMs: 5_000, totalMs: 6_000 };
 
-/** The state a new PDF starts with. Without a scanner only a local machine goes on, as with Studio files. */
+/** The state a new PDF starts with. Without a scanner only a local machine gets here (assertPdfOn). */
 export async function firstScan(bytes: Buffer): Promise<'READY' | 'CHECKING' | 'INFECTED'> {
   if (!isScannerConfigured()) {
     if (process.env.NODE_ENV !== 'production') return 'READY';

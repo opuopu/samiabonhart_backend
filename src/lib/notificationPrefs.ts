@@ -32,6 +32,7 @@ export type TNotificationPrefs = z.infer<typeof notificationPrefsSchema>;
 export const MANDATORY_PREFIXES = [
   'safety.', 'payment.', 'payout.', 'policy.', 'verification.', 'access.', 'account.', 'security.',
   'plus.trial_ending', // a charge follows
+  'plus.payment_failed',
 ];
 
 const TOPIC_OF_PREFIX: Record<string, TNotificationTopic> = {

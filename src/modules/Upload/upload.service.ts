@@ -4,6 +4,8 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import httpStatus from 'http-status';
 import AppError from '../../errors/AppError';
 import { apiPublicUrl } from '../../lib/apiPublicUrl';
+import { prisma } from '../../lib/prisma';
+import { assertPdfOn } from '../Attachment/attachment.pdfOn';
 import {
   ALLOWED_TYPES,
   AVATAR_MAX_BYTES,
@@ -86,6 +88,7 @@ const createPresignedUpload = async (
   if (type.kind === 'pdf' && input.purpose !== 'portfolio' && !isPrivate) {
     throw new AppError(httpStatus.BAD_REQUEST, 'PDF files can only be added to a portfolio');
   }
+  if (type.kind === 'pdf' && isPrivate) assertPdfOn();
   const max = input.purpose === 'avatar' ? AVATAR_MAX_BYTES : MAX_SIZE_BYTES[isPrivate ? 'attachment' : type.kind];
   if (!Number.isInteger(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > max) {
     throw new AppError(httpStatus.BAD_REQUEST, `File is too large (max ${Math.floor(max / 1024 / 1024)} MB)`);
@@ -99,6 +102,8 @@ const createPresignedUpload = async (
     ContentLength: input.sizeBytes, // signed, so the upload must match the declared size
   });
   const uploadUrl = await getSignedUrl(s3(), command, { expiresIn: PRESIGN_EXPIRES_SECONDS });
+  // Noted, so a file that is never sent is removed a day later.
+  if (isPrivate) await prisma.pendingUpload.create({ data: { key } });
 
   return {
     uploadUrl,

@@ -6,6 +6,7 @@ import { runCreditExpiry, runCreditExpiryReminders } from './creditJobs';
 import { runCallReminders } from './callJobs';
 import { runCompPlusReminders } from './compPlusJobs';
 import { runMeetupReminders } from './meetupJobs';
+import { runPlanProblems } from './planProblemJobs';
 import { runPlusTrialReminders } from './plusTrialJobs';
 import { runStudioDepositRefunds, runStudioRequestExpiry } from './studioBookingJobs';
 import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
@@ -13,6 +14,7 @@ import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './s
 import { runStudioEventReminders, runStudioFileCleanup, runStudioFileScan, runStudioPlanEnded } from './studioJobs';
 import { runStudioAccountFiles, runStudioClientPurge, runStudioRecordExpiry } from './studioRetentionJobs';
 import { runAttachmentScans } from '../modules/Attachment/attachment.scan';
+import { runUnsentUploadCleanup } from './uploadJobs';
 import { runDeliveryPreviews } from '../modules/Booking/booking.preview';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff, runAvailableNowResume } from '../modules/CreatorProfile/availableNow';
@@ -48,6 +50,8 @@ const JOBS: TJob[] = [
   { name: 'credit-expiry-reminder', everyMs: DAY_MS, run: () => runCreditExpiryReminders() },
   { name: 'comp-plus-reminder', everyMs: 60 * 60 * 1000, run: () => runCompPlusReminders() },
   { name: 'plus-trial-reminder', everyMs: 60 * 60 * 1000, run: () => runPlusTrialReminders() },
+  { name: 'plus-problems', everyMs: DAY_MS, run: () => runPlanProblems() },
+  { name: 'unsent-upload-cleanup', everyMs: 60 * 60 * 1000, run: () => runUnsentUploadCleanup() },
   { name: 'meetup-reminder', everyMs: 5 * 60 * 1000, run: () => runMeetupReminders() },
   { name: 'studio-request-expiry', run: () => runStudioRequestExpiry() },
   { name: 'studio-deposit-refund', everyMs: 5 * 60 * 1000, run: () => runStudioDepositRefunds() },

@@ -18,6 +18,7 @@ import {
   TSubStatus,
   TSubStore,
 } from './plus.constant';
+import { NEW_PERIOD, planProblem, problemMarks, problemOf, tellPlanProblem } from './plus.problem';
 import { checkRevenueCatAuth, RevenueCatClient, TRcSubscriber } from './plus.revenuecat';
 
 export type TRcEvent = {
@@ -213,6 +214,8 @@ async function endReplaced(tx: Tx, row: Subscription, at: Date, by: { status: TS
 }
 
 const START_EVENTS = ['INITIAL_PURCHASE', 'TRIAL', 'RENEWAL'];
+/** Events that come with a new paid period. Switching renewal on again is not one. */
+const PERIOD_EVENTS = [...START_EVENTS, 'SUBSCRIPTION_EXTENDED'];
 const isEnd = (ev: TRcEvent) => ev.type === 'EXPIRATION' || (ev.type === 'CANCELLATION' && RC_REFUND_REASONS.includes(ev.cancel_reason ?? ''));
 
 /**
@@ -228,7 +231,7 @@ const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
     return 'ignored';
   }
 
-  return withPlans<TWebhookResult>(userId, async (tx) => {
+  const result = await withPlans<TWebhookResult>(userId, async (tx) => {
     const now = new Date();
     const rows = await tx.subscription.findMany({ where: { userId, store }, orderBy: { updatedAt: 'desc' } });
     if (rows.some((r) => r.lastEventId === ev.id)) return 'duplicate';
@@ -253,6 +256,7 @@ const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
       ...next,
       graceFrom: graceStart(ev, existing, next, now),
       ...trialMarks(existing, next, now),
+      ...(PERIOD_EVENTS.includes(ev.type) ? NEW_PERIOD : problemMarks(existing, next.status, new Date(Math.min(mark.event ?? now.getTime(), now.getTime())))),
       period: periodFromProduct(next.product),
       tier,
       rcAppUserId: ev.app_user_id ?? null,
@@ -264,6 +268,9 @@ const applyRevenueCatEvent = async (ev: TRcEvent): Promise<TWebhookResult> => {
     await saveMark(tx, row.id, mark);
     return 'updated';
   });
+  // The plan is saved. A notice that fails here is sent by the nightly check.
+  if (result === 'updated') await tellPlanProblem(userId).catch((err) => logger.warn({ err, userId }, 'plan notice not sent'));
+  return result;
 };
 
 const getStatus = async (userId: string) => {
@@ -271,6 +278,7 @@ const getStatus = async (userId: string) => {
   const rows = await prisma.subscription.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' } });
   const sub = pickPlan(rows, now);
   const free = rows.filter((r) => r.store === 'COMP' && isActivePlan(r, now));
+  const problem = planProblem(rows, now);
   const freeEnds = free.map((r) => r.periodEnd?.getTime() ?? null);
   return {
     isPlus: await isPlus(userId),
@@ -284,6 +292,9 @@ const getStatus = async (userId: string) => {
     period: sub?.period ?? null,
     trial: sub?.trial ?? false,
     periodEnd: sub?.periodEnd ?? null,
+    // A payment that fails or a plan that is over, while no other plan makes up for it.
+    problem: problem?.kind ?? null,
+    problemAt: problem?.at ?? null,
     store: sub?.store ?? null,
     // End of a free Plus that is running now, also next to a store plan. null = none, or one without an end.
     compUntil: freeEnds.length === 0 || freeEnds.includes(null) ? null : new Date(Math.max(...(freeEnds as number[]))),
@@ -321,6 +332,14 @@ function planFrom(subscriber: TRcSubscriber, ent: TRcEntitlement | undefined, no
 }
 type TPlan = NonNullable<ReturnType<typeof planFrom>>;
 
+/** Running again after a problem is a new period. A plan that was over before we knew it is no news. */
+function syncMarks(existing: Subscription | null, plan: TPlan, now: Date) {
+  const { status } = plan.data;
+  if (status === 'TRIAL' || status === 'ACTIVE') return existing && problemOf(existing, now) ? NEW_PERIOD : {};
+  const at = status !== 'GRACE' && plan.data.periodEnd && plan.data.periodEnd < now ? plan.data.periodEnd : now;
+  return { ...problemMarks(existing, status, at), ...(existing || status === 'GRACE' ? {} : { endedToldAt: now }) };
+}
+
 /** Restore: reads the user's state from RevenueCat REST and writes it to the Subscription rows. */
 const sync = async (userId: string, now = new Date()) => {
   const subscriber = await RevenueCatClient.fetchSubscriber(userId);
@@ -343,7 +362,7 @@ const sync = async (userId: string, now = new Date()) => {
       await tx.subscription.updateMany({
         where: { userId, store: { not: 'COMP' }, status: { in: ACTIVE_SUB_STATUSES } },
         // The store no longer knows this purchase for this user, so there are no days of grace either.
-        data: { status: 'EXPIRED', periodEnd: now, graceFrom: null },
+        data: { status: 'EXPIRED', periodEnd: now, graceFrom: null, endedAt: now },
       });
       return;
     }
@@ -355,7 +374,7 @@ const sync = async (userId: string, now = new Date()) => {
       // A webhook told us about a newer purchase while we were asking.
       if (existing && before(plan.purchase, (await readMark(tx, existing.id)).purchase)) continue;
       const graceFrom = plan.paidUntil && !isLive(plan) ? graceAfterEnd(existing ?? null, plan.paidUntil) : plan.paidUntil;
-      const data = { ...plan.data, graceFrom, rcAppUserId: userId, ...trialMarks(existing ?? null, plan.data, now) };
+      const data = { ...plan.data, graceFrom, rcAppUserId: userId, ...trialMarks(existing ?? null, plan.data, now), ...syncMarks(existing ?? null, plan, now) };
       const row = existing
         ? await tx.subscription.update({ where: { id: existing.id }, data })
         : await tx.subscription.create({ data: { userId, store: plan.store, ...data } });

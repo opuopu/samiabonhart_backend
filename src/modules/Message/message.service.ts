@@ -12,6 +12,7 @@ import { notify } from '../../lib/notify';
 import { emitToRoom, threadRoom, userRoom } from '../../realtime/io';
 import { checkFileName } from '../Attachment/attachment.name';
 import { filesLine, WITH_FILES, withFiles } from '../Attachment/attachment.out';
+import { canSendPdf } from '../Attachment/attachment.pdfOn';
 import { saveWithFiles } from '../Attachment/attachment.service';
 import type { TSentFile } from '../Attachment/attachment.validation';
 import { screenMessageLater } from '../Moderation/moderation.ai';
@@ -148,7 +149,7 @@ export async function listMessages(
   const { booking, otherId, counterpart } = await getThread(bookingId, userId);
   const page = await pageMessages({ bookingId }, userId, opts);
   const canAttach = CHAT_OPEN_STATUSES.includes(booking.status) && (await attachmentsOn()) && !(await isBlockedEitherWay(userId, otherId));
-  return { ...page, counterpart, offerTitle: booking.offerTitle, status: booking.status, canAttach };
+  return { ...page, counterpart, offerTitle: booking.offerTitle, status: booking.status, canAttach, canAttachPdf: canAttach && canSendPdf() };
 }
 
 /** Shared by booking threads and conversations. */
@@ -340,7 +341,7 @@ export async function listConversationMessages(
   const canAttach = bookingId !== null && (await attachmentsOn()) && (await hasOpenBooking(c.clientId, c.creatorId)) && !(await isBlockedEitherWay(userId, c.otherId));
   return {
     ...(await pageMessages({ conversationId }, userId, opts)),
-    counterpart: c.counterpart, bookingId, beforeBooking: bookingId === null, canAttach,
+    counterpart: c.counterpart, bookingId, beforeBooking: bookingId === null, canAttach, canAttachPdf: canAttach && canSendPdf(),
   };
 }
 

@@ -17,6 +17,7 @@ const db = vi.hoisted(() => ({
   report: { findFirst: vi.fn(), create: vi.fn(), findMany: vi.fn(), count: vi.fn() },
   moderationItem: { findUnique: vi.fn(), update: vi.fn() },
   auditLog: { create: vi.fn() },
+  pendingUpload: { create: vi.fn() },
   $transaction: vi.fn(),
 }));
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
@@ -287,6 +288,22 @@ describe('virus scan', () => {
     await expect(send(await key())).rejects.toThrow('virus');
     state.mode = 'hangup';
     expect((await send(await key())).message.attachments[0]).toMatchObject({ status: 'CHECKING', url: null });
+  });
+
+  it('in production without a scanner a PDF is refused, also one that was uploaded as a photo', async () => {
+    const list = () => M.listMessages('b1', CLIENT, { limit: 5 });
+    db.message.findMany.mockResolvedValue([]);
+    expect(await list()).toMatchObject({ canAttach: true, canAttachPdf: true });
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      expect(await list()).toMatchObject({ canAttach: true, canAttachPdf: false });
+      await expect(send([{ key: upload(await pdf(), 'jpg') }])).rejects.toMatchObject({ statusCode: 409, code: 'ATTACH_PDF_OFF' });
+      expect((await send([{ key: await jpg() }])).sent).toBe(true);
+      await on();
+      expect(await list()).toMatchObject({ canAttachPdf: true });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('the job finishes what waits', async () => {

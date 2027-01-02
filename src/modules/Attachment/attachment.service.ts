@@ -13,6 +13,7 @@ import { makeAttachmentImage } from './attachment.image';
 import { fileName, TAttachmentKind } from './attachment.name';
 import { removeQuietly } from './attachment.out';
 import { pdfProblem } from './attachment.pdf';
+import { assertPdfOn } from './attachment.pdfOn';
 import { firstScan } from './attachment.scan';
 import type { TSentFile } from './attachment.validation';
 
@@ -64,6 +65,7 @@ async function makeImage(bytes: Buffer) {
 }
 
 async function checkPdf(bytes: Buffer): Promise<'READY' | 'CHECKING'> {
+  assertPdfOn(); // also for a PDF that was uploaded as a photo
   const problem = pdfProblem(bytes);
   if (problem) throw bad(PDF_ERRORS[problem]);
   const scan = await firstScan(bytes);

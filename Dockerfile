@@ -32,6 +32,8 @@ RUN npm ci --omit=dev \
 
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/generated ./generated
+# Fonts drawn into contract PDFs.
+COPY assets ./assets
 COPY prisma ./prisma
 COPY prisma.config.ts tsconfig.json ./
 COPY docker-entrypoint.sh ./

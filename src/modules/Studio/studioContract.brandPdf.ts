@@ -1,4 +1,8 @@
+import fontkit from '@pdf-lib/fontkit';
+import { existsSync, readFileSync } from 'fs';
+import path from 'path';
 import { PDFDocument, PDFFont, PDFPage, rgb, setCharacterSpacing, StandardFonts } from 'pdf-lib';
+import { logger } from '../../lib/logger';
 import { toPrintable } from './studioContract.pdf';
 import { CONSENT_TEXT, TDocument, TICK_BOX, TRun } from './studioContract.templates';
 
@@ -43,22 +47,110 @@ export type TSignatures = {
   events: { what: string; at: string }[];
 };
 
-type TFonts = { body: PDFFont; bold: PDFFont; serif: PDFFont; script: PDFFont };
-/** The only place that picks fonts. The brand fonts can be embedded here later. */
-async function loadFonts(doc: PDFDocument): Promise<TFonts> {
-  const [body, bold, serif, script] = await Promise.all(
-    [StandardFonts.Helvetica, StandardFonts.HelveticaBold, StandardFonts.TimesRoman, StandardFonts.TimesRomanItalic].map((f) => doc.embedFont(f)),
-  );
-  return { body, bold, serif, script };
+type TFonts = { body: PDFFont; medium: PDFFont; bold: PDFFont; serif: PDFFont; script: PDFFont };
+
+// Inter and Lora, from assets/fonts (with their OFL licences).
+const FONT_FILES: Record<keyof TFonts, string> = {
+  body: 'Inter_400Regular.ttf',
+  medium: 'Inter_500Medium.ttf',
+  bold: 'Inter_700Bold.ttf',
+  serif: 'Lora_400Regular.ttf',
+  script: 'Lora_400Regular_Italic.ttf',
+};
+// Swapped-in letter forms would be missing from the text a reader copies out of the PDF.
+const NO_SWAPS = { liga: false, clig: false, dlig: false, calt: false };
+
+let brandFiles: Record<string, Buffer> | null | undefined;
+/** Read once. null = not there, so the built-in fonts are used. */
+function readBrandFiles() {
+  if (brandFiles !== undefined) return brandFiles;
+  try {
+    // The compiled code sits one folder deeper (dist/src) than the source.
+    const dirs = ['../../..', '../../../..'].map((up) => path.resolve(__dirname, up, 'assets/fonts'));
+    const dir = dirs.find((d) => existsSync(d)) ?? dirs[0];
+    brandFiles = Object.fromEntries(Object.entries(FONT_FILES).map(([key, file]) => [key, readFileSync(path.join(dir, file))]));
+  } catch (err) {
+    logger.error({ err }, 'Contract fonts are missing; using the built-in PDF fonts');
+    brandFiles = null;
+  }
+  return brandFiles;
+}
+
+type TSubset = { offset: number; glyf: Buffer[]; _addGlyph: (id: number) => number };
+/**
+ * A fault in fontkit's subsetting: a small font stores glyph positions halved, so a glyph of odd length
+ * shifts all after it and letters disappear. Every glyph is padded to an even length.
+ */
+function padGlyphs(font: PDFFont) {
+  const { subset } = (font as unknown as { embedder: { subset: TSubset } }).embedder;
+  const add = subset._addGlyph;
+  subset._addGlyph = function (this: TSubset, id) {
+    const added = add.call(this, id);
+    if (this.offset % 2) {
+      // fontkit brings its own Buffer type and accepts no other.
+      const Own = this.glyf[added].constructor as unknown as typeof Buffer;
+      this.glyf[added] = Own.concat([this.glyf[added], Own.alloc(1)]);
+      this.offset++;
+    }
+    return added;
+  };
+}
+
+/** What each brand font can show. The built-in fonts are not listed. */
+const glyphs = new WeakMap<PDFFont, Set<number>>();
+
+/** The only place that picks fonts. */
+async function loadFonts(doc: PDFDocument, brand: boolean): Promise<TFonts> {
+  const files = brand ? readBrandFiles() : null;
+  if (files) doc.registerFontkit(fontkit);
+  const builtIn: Record<keyof TFonts, StandardFonts> = {
+    body: StandardFonts.Helvetica,
+    medium: StandardFonts.Helvetica,
+    bold: StandardFonts.HelveticaBold,
+    serif: StandardFonts.TimesRoman,
+    script: StandardFonts.TimesRomanItalic,
+  };
+  const fonts = {} as TFonts;
+  for (const key of Object.keys(builtIn) as (keyof TFonts)[]) {
+    fonts[key] = files ? await doc.embedFont(files[key], { subset: true, features: NO_SWAPS }) : await doc.embedFont(builtIn[key]);
+    if (files) {
+      padGlyphs(fonts[key]);
+      glyphs.set(fonts[key], new Set(fonts[key].getCharacterSet()));
+    }
+  }
+  return fonts;
 }
 
 type TPiece = { text: string; font: PDFFont; underline?: boolean; box?: boolean };
 type TLine = { piece: TPiece; x: number; width: number }[];
 
-const show = (s: string) => toPrintable(s).text.replace(/\s+/g, ' ');
+/** Text the font can show, on one line. A letter it lacks becomes its closest plain one, or "?". */
+function show(text: string, font: PDFFont): string {
+  const has = glyphs.get(font);
+  if (!has) return toPrintable(text).text.replace(/\s+/g, ' ');
+  const known = (s: string) => [...s].every((c) => has.has(c.codePointAt(0) as number));
+  return [...text.normalize('NFC').replace(/\u00ad|\u200b|\u200c|\u200d|\ufe0f|\ufeff/g, '').replace(/\s+/g, ' ')]
+    .map((c) => {
+      if (known(c)) return c;
+      const plain = toPrintable(c).text;
+      return known(plain) ? plain : '?';
+    })
+    .join('');
+}
 
-/** As drawn: pdf-lib measures with kerning but draws without it. */
-const widthOf = (font: PDFFont, text: string, size: number) => [...text].reduce((n, ch) => n + font.widthOfTextAtSize(ch, size), 0);
+const widths = new WeakMap<PDFFont, Map<string, number>>();
+/** As drawn: pdf-lib measures with kerning but draws without it. Each letter is measured once. */
+function widthOf(font: PDFFont, text: string, size: number) {
+  let known = widths.get(font);
+  if (!known) widths.set(font, (known = new Map()));
+  let total = 0;
+  for (const ch of text) {
+    let w = known.get(ch);
+    if (w === undefined) known.set(ch, (w = font.widthOfTextAtSize(ch, 1000)));
+    total += w;
+  }
+  return (total * size) / 1000;
+}
 
 /** Breaks styled text into lines. A word longer than the line is cut. */
 function layout(pieces: TPiece[], size: number, width: number): TLine[] {
@@ -199,9 +291,9 @@ function header(s: Sheet, title: string, under: string) {
   s.spaced(label, RIGHT - widthOf(bold, label, 8) - spacing * (label.length - 1), s.y - 15, 8, bold, ORANGE, spacing);
   s.page.drawLine({ start: { x: LEFT, y: s.y - 35 }, end: { x: RIGHT, y: s.y - 35 }, thickness: 1.2, color: GREEN });
   s.y -= 52;
-  s.paragraph([{ text: show(title), font: serif }], { size: 26, line: 31, color: INK });
+  s.paragraph([{ text: show(title, serif), font: serif }], { size: 26, line: 31, color: INK });
   s.y -= 6;
-  s.paragraph([{ text: show(under), font: body }], { size: 9.5, line: 14, color: GREY });
+  s.paragraph([{ text: show(under, body), font: body }], { size: 9.5, line: 14, color: GREY });
   s.y -= 10;
 }
 
@@ -212,14 +304,14 @@ function heading(s: Sheet, text: string, after: number) {
 }
 
 function clauses(s: Sheet, d: TDocument, ticked: boolean) {
-  const { body, bold } = s.fonts;
+  const { body, medium, bold } = s.fonts;
   const pieces = (r: TRun): TPiece[] => {
-    if (r.fill) return [{ text: show(r.text), font: body, underline: true }];
-    const [before, ...after] = r.text.split(TICK_BOX);
+    if (r.fill) return [{ text: show(r.text, medium), font: medium, underline: true }];
+    const [before, ...after] = show(r.text, body).split(TICK_BOX);
     return [{ text: before, font: body }, ...after.flatMap((t): TPiece[] => [{ text: '', font: body, box: true }, { text: t, font: body }])];
   };
   for (const clause of d.clauses) {
-    const lines = layout([{ text: `${clause.heading}.`, font: bold }, { text: ' ', font: body }, ...clause.runs.flatMap(pieces)], TEXT.size, RIGHT - CLAUSE_X);
+    const lines = layout([{ text: show(`${clause.heading}.`, bold), font: bold }, { text: ' ', font: body }, ...clause.runs.flatMap(pieces)], TEXT.size, RIGHT - CLAUSE_X);
     const height = lines.length * TEXT.line;
     // A clause stays together, unless it is longer than half a page.
     s.need(height <= (TOP - BOTTOM) / 2 ? height : TEXT.line * 2);
@@ -252,14 +344,14 @@ function signatures(s: Sheet, r: TSignatures, own: boolean) {
   const width = (RIGHT - LEFT - gap) / 2;
   const inner = width - 26;
   const card = (label: string, signed: TSigned | null, name: string, role: string) => {
-    const text = signed ? show(signed.name) : '';
+    const text = signed ? show(signed.name, script) : '';
     let size = 20;
     while (size > 11 && widthOf(script, text, size) > inner) size--;
     const under = signed ? [`${signed.name} · ${role}`, `Signed ${when(signed.at, r.timeZone, ' · ')}`] : [`Typed name (signature) · ${name}`, 'Date and time: added when signed'];
     return {
       label, size,
       name: layout([{ text, font: script }], size, inner),
-      under: under.flatMap((t) => layout([{ text: show(t), font: body }], SMALL.size, inner)),
+      under: under.flatMap((t) => layout([{ text: show(t, body), font: body }], SMALL.size, inner)),
     };
   };
   const cards = [
@@ -285,7 +377,7 @@ function signatures(s: Sheet, r: TSignatures, own: boolean) {
 
   const consentLabel = r.client ? 'Both parties agreed to: ' : 'Shown to each signer before signing: ';
   if (own || !r.client) {
-    s.paragraph([{ text: consentLabel, font: bold }, { text: show(r.consent || CONSENT_TEXT), font: body }], { ...SMALL, color: GREY });
+    s.paragraph([{ text: consentLabel, font: bold }, { text: show(r.consent || CONSENT_TEXT, body), font: body }], { ...SMALL, color: GREY });
     s.y -= 8;
   }
   const sideText = (label: string, x: TSigned) => `${label}: ${x.name}, ${when(x.at, r.timeZone, ' ')}, IP ${x.ip || 'unknown'}, ${deviceName(x.device)}.`;
@@ -296,7 +388,7 @@ function signatures(s: Sheet, r: TSignatures, own: boolean) {
       + `${choice} Both parties agreed to sign electronically. A copy is emailed to both. Fingerprint (SHA-256): ${r.hash}`;
   }
   s.box(
-    [{ text: r.client ? 'Signing record.' : 'Signing record (added automatically after signing).', font: bold }, { text: show(record), font: body }],
+    [{ text: r.client ? 'Signing record.' : 'Signing record (added automatically after signing).', font: bold }, { text: show(record, body), font: body }],
     { border: GREEN, dashed: true, color: GREEN },
   );
 }
@@ -322,13 +414,23 @@ async function attachRecord(doc: PDFDocument, r: TSignatures) {
 
 const save = async (doc: PDFDocument) => Buffer.from(await doc.save({ updateFieldAppearances: false }));
 
+/** A fault in the brand fonts must never stop a signing. */
+async function withFonts(make: (brand: boolean) => Promise<Buffer>): Promise<Buffer> {
+  try {
+    return await make(true);
+  } catch (err) {
+    logger.error({ err }, 'Contract PDF failed with the brand fonts; using the built-in ones');
+    return make(false);
+  }
+}
+
 /** A contract made from a template: a draft, sent or signed. */
-export async function contractPdf(d: TDocument, r: TSignatures): Promise<Buffer> {
+export const contractPdf = (d: TDocument, r: TSignatures): Promise<Buffer> => withFonts(async (brand) => {
   const doc = await PDFDocument.create();
   doc.setTitle(d.title);
-  const s = new Sheet(doc, await loadFonts(doc));
+  const s = new Sheet(doc, await loadFonts(doc, brand));
   header(s, d.title, `Created with Makora Studio. Document ${d.number}`);
-  s.box([{ text: show(d.notice), font: s.fonts.body }], { fill: SAND, border: LINE, color: INK });
+  s.box([{ text: show(d.notice, s.fonts.body), font: s.fonts.body }], { fill: SAND, border: LINE, color: INK });
   s.y -= 22;
   heading(s, 'Agreement', 14);
   clauses(s, d, r.noPortfolio === true);
@@ -336,15 +438,15 @@ export async function contractPdf(d: TDocument, r: TSignatures): Promise<Buffer>
   footers(doc, s, FOOTER);
   await attachRecord(doc, r);
   return save(doc);
-}
+});
 
 /** The creator's own PDF as it is, with a signature page after it. */
-export async function ownPdfSigned(pdf: Uint8Array, title: string, r: TSignatures): Promise<Buffer> {
+export const ownPdfSigned = (pdf: Uint8Array, title: string, r: TSignatures): Promise<Buffer> => withFonts(async (brand) => {
   const doc = await PDFDocument.load(pdf, { updateMetadata: false });
-  const s = new Sheet(doc, await loadFonts(doc));
+  const s = new Sheet(doc, await loadFonts(doc, brand));
   header(s, 'Signature page', `For "${title}". Signed with Makora Studio. Document ${r.number}`);
   signatures(s, r, true);
   footers(doc, s, FOOTER_OWN);
   await attachRecord(doc, r);
   return save(doc);
-}
+});

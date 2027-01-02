@@ -827,6 +827,10 @@ model Delivery {
   booking    Booking  @relation(fields: [bookingId], references: [id])
   fileUrl    String
   previewUrl String?
+  /// Where the server stores the preview it makes. Chosen on the first try and reused, so a retry never leaves a second file.
+  previewKey      String?
+  previewAttempts Int       @default(0)
+  previewRetryAt  DateTime?
   /// 1 = first delivery; 2 and 3 answer a change request.
   round      Int      @default(1)
   createdAt  DateTime @default(now())
@@ -1789,6 +1793,8 @@ enum StudioContractStatus {
 
 enum StudioFileStatus {
   UPLOADING
+  /// Size and type are checked, the virus scan is not done yet. Only READY files can be used.
+  SCANNING
   READY
   REJECTED
 }
@@ -2124,11 +2130,21 @@ model StudioFile {
   invoice    StudioInvoice?   @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
   contractId String?
   contract   StudioContract?  @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  /// The open multipart upload in storage. Empty for a single upload, and when the parts are put together.
+  uploadId   String?
+  /// Time of the clean virus scan. Empty on a READY file: saved without a scanner, scanned by the job later.
+  scannedAt  DateTime?
+  /// A scan is under way or failed: not tried again before this time.
+  scanNextAt DateTime?
+  scanTries  Int              @default(0)
+  /// Was READY before it was scanned, so it keeps its links to what was already sent.
+  rescan     Boolean          @default(false)
   /// Removed from storage before day 30 is over.
   deletedAt  DateTime?
   createdAt  DateTime         @default(now())
 
   @@index([creatorId, deletedAt])
+  @@index([status, scanNextAt])
   @@index([clientId])
   @@index([deletedAt])
   @@map("studio_files")

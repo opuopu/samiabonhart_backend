@@ -4,6 +4,8 @@ import type { PaymentProvider } from '../../src/modules/Payment/payment.provider
 
 // Delivery URLs must sit in the creator's own delivery folder.
 process.env.S3_PUBLIC_BASE_URL = 'https://cdn.test';
+// No storage, so nothing in these tests reaches a real bucket.
+process.env.S3_BUCKET = '';
 export const deliveryUrl = (n = 1, userId = 'creator-user-1') =>
   `https://cdn.test/users/${userId}/delivery/00000000-0000-4000-8000-${String(n).padStart(12, '0')}.jpg`;
 
@@ -16,6 +18,7 @@ function matchValue(actual: any, cond: any): boolean {
       const a = actual instanceof Date ? actual.getTime() : actual;
       const b = v instanceof Date ? v.getTime() : v;
       if (op === 'startsWith' && !String(actual).startsWith(v as string)) return false;
+      if (op === 'endsWith' && !String(actual).endsWith(v as string)) return false;
       if (op === 'in' && !(v as any[]).includes(actual)) return false;
       if (op === 'notIn' && (v as any[]).includes(actual)) return false;
       if (op === 'lte' && !(a != null && a <= (b as any))) return false;
@@ -34,10 +37,13 @@ type TRelations = Record<string, (row: Row) => Row[]>;
 
 const matchRow = (row: Row, where: Row, rel: TRelations): boolean =>
   Object.entries(where).every(([k, v]) => {
+    if (k === 'AND') return (v as Row[]).every((w) => matchRow(row, w, rel));
     if (k === 'OR') return (v as Row[]).some((w) => matchRow(row, w, rel));
     if (rel[k] && v?.some) return rel[k](row).some((r) => matchRow(r, v.some, {}));
     if (rel[k] && v?.none) return !rel[k](row).some((r) => matchRow(r, v.none, {}));
     if (rel[k]) return rel[k](row).some((r) => matchRow(r, v, rel));
+    // `startsWith: db.x.fields.y` compares two columns of the same row.
+    if (v?.startsWith?.column) return String(row[k]).startsWith(row[v.startsWith.column]);
     return matchValue(row[k], v);
   });
 
@@ -138,7 +144,12 @@ export function makeDb() {
     chatOffer: table('chatOffer', () => ({ status: 'OPEN', conversationId: null, bookingId: null, sourceOfferId: null, acceptedBookingId: null })),
     bookingGroup: table('bookingGroup', () => ({ claimedBookingId: null, claimedAt: null, wonBookingId: null, closedAt: null })),
     bookingEvent: table('bookingEvent'),
-    delivery: table('delivery', () => ({ round: 1 })),
+    delivery: Object.assign(
+      table('delivery', () => ({ round: 1, previewKey: null, previewAttempts: 0, previewRetryAt: null }), {
+        booking: (d) => db.booking.rows.filter((b: Row) => b.id === d.bookingId),
+      }),
+      { fields: { fileUrl: { column: 'fileUrl' } } },
+    ),
     changeRequest: table('changeRequest', () => ({ answeredAt: null })),
     deliveryExtension: table('deliveryExtension', () => ({ status: 'PENDING', reason: null, answeredAt: null })),
     ledgerEntry: table('ledgerEntry'),

@@ -71,7 +71,8 @@ const serviceUpdate = z.object({ name: name(80).optional(), durationMin: duratio
 const links = { clientId: id.nullish(), projectId: id.nullish(), invoiceId: id.nullish(), contractId: id.nullish() };
 const filePresign = z.object({ name: text(300).min(1, 'Enter a name'), mime: z.string().trim().toLowerCase().max(120), sizeBytes: z.number().int().positive(), ...links });
 const query = z.string().max(64).optional();
-const fileList = z.object({ clientId: query, projectId: query, invoiceId: query, contractId: query });
+/** `scanning=true` also gives files whose virus scan is not done. Older apps do not know those. */
+const fileList = z.object({ scanning: z.enum(['true', 'false']).optional(), clientId: query, projectId: query, invoiceId: query, contractId: query });
 
 export const StudioValidation = {
   settings, clientCreate, clientUpdate, clientList, clientImport, contact, projectCreate, projectUpdate, projectList,

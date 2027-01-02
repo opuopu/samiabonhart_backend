@@ -7,8 +7,8 @@ import { ruleBool } from '../../lib/ruleNumber';
 import { hadStudio } from './studio.access';
 import { encryptTaxId, taxIdLast4 } from './studio.crypto';
 import { LOGO_MAX_BYTES, LOGO_TYPES } from './studio.fileTypes';
-import { storageUse, studioFileUrl } from './studio.files.service';
-import { notFound, studioSettings } from './studio.rules';
+import { storageUse, studioFileUrl, usableFile } from './studio.files.service';
+import { studioSettings } from './studio.rules';
 import { TSettingsInput } from './studio.validation';
 
 /** For every signed-in user. Clients, and creators without a profile, simply do not have Studio. */
@@ -54,8 +54,7 @@ async function get(creatorId: string) {
 async function update(creatorId: string, input: TSettingsInput) {
   const { taxId, welcomeSeen, setupDismissed, ...rest } = input;
   if (rest.logoFileId) {
-    const file = await prisma.studioFile.findFirst({ where: { id: rest.logoFileId, creatorId, status: 'READY', deletedAt: null }, select: { mime: true, sizeBytes: true } });
-    if (!file) throw notFound('File');
+    const file = await usableFile(creatorId, rest.logoFileId);
     if (!LOGO_TYPES.includes(file.mime)) throw codedError(httpStatus.BAD_REQUEST, 'The logo must be a JPG or PNG image.', 'STUDIO_FILE_TYPE');
     if (file.sizeBytes > LOGO_MAX_BYTES) throw codedError(httpStatus.BAD_REQUEST, 'The logo is too large (max 5 MB).', 'STUDIO_FILE_SIZE');
   }

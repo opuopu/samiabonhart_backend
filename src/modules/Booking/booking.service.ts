@@ -31,6 +31,7 @@ import { arrivalInfo, assertCheckInOpen, assertOnTheWayOpen, sameStart } from '.
 import { fileInfo, moneyBackOf, myReviewOf } from './booking.extras';
 import { assertTransition } from './booking.machine';
 import { assertNoContact, placeFor } from './booking.place';
+import { previewsSoon, withoutPreviewWork } from './booking.preview';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
 import { SYSTEM_TEXT, systemNote } from './booking.system';
@@ -1261,6 +1262,7 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
     if (redo) await tx.changeRequest.updateMany({ where: { bookingId, round: used, answeredAt: null }, data: { answeredAt: now } });
   });
   moderateUploads(creatorUserId, files.flatMap((f) => [f.fileUrl, f.previewUrl]), 'delivery');
+  previewsSoon();
   if (redo) {
     tell(l.b.clientId, 'booking.delivered', { bookingId, round }, 'New version delivered',
       'Your creator sent a new version. Approve it, ask for a change or report a problem before payment releases.');
@@ -1558,7 +1560,7 @@ export async function getBooking(userId: string, bookingId: string) {
     ...(await viewFor(l.b, viewer)),
     ...(viewer === 'client' ? { paymentPending: pending, cardCents: await cardPartOf(l.b), myReview: await myReviewOf(l.b), moneyBack: await moneyBackOf(l.b), ...(await groupInfo(l.b)) } : { clientNoShow: await clientNoShowInfo(l.b) }),
     ...extra,
-    deliveries: deliveries.map((d) => ({ ...d, ...fileInfo(d.fileUrl), ...(unlocked ? {} : { fileUrl: null, previewUrl: safePreview(d.previewUrl) }) })),
+    deliveries: deliveries.map((d) => ({ ...withoutPreviewWork(d), ...fileInfo(d.fileUrl), ...(unlocked ? {} : { fileUrl: null, previewUrl: safePreview(d.previewUrl) }) })),
     downloadsUnlocked: unlocked,
     changeRequests,
     deliveryNotes,

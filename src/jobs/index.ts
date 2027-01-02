@@ -10,8 +10,9 @@ import { runPlusTrialReminders } from './plusTrialJobs';
 import { runStudioDepositRefunds, runStudioRequestExpiry } from './studioBookingJobs';
 import { runStudioContractExpiry, runStudioSignedCopies } from './studioContractJobs';
 import { runStudioOverdue, runStudioPaymentCheck, runStudioReminders } from './studioInvoiceJobs';
-import { runStudioEventReminders, runStudioFileCleanup, runStudioPlanEnded } from './studioJobs';
+import { runStudioEventReminders, runStudioFileCleanup, runStudioFileScan, runStudioPlanEnded } from './studioJobs';
 import { runStudioAccountFiles, runStudioClientPurge, runStudioRecordExpiry } from './studioRetentionJobs';
+import { runDeliveryPreviews } from '../modules/Booking/booking.preview';
 import { confirmMissedPayments } from '../modules/Payment/payment.confirm';
 import { runAvailableNowOff, runAvailableNowResume } from '../modules/CreatorProfile/availableNow';
 import { runChatOfferCompletion, runChatOfferExpiry } from './chatOfferJobs';
@@ -33,6 +34,7 @@ const JOBS: TJob[] = [
   { name: 'booking-expiry', run: () => runExpiry() },
   { name: 'booking-auto-release-reminder', run: () => runAutoReleaseReminders() },
   { name: 'booking-auto-release', run: () => runAutoRelease() },
+  { name: 'delivery-previews', run: () => runDeliveryPreviews() },
   { name: 'booking-delivery-reminder', everyMs: 5 * 60 * 1000, run: () => runDeliveryReminders() },
   { name: 'booking-no-delivery-refund', everyMs: 5 * 60 * 1000, run: () => runNoDeliveryRefunds() },
   { name: 'call-reminder', run: () => runCallReminders() },
@@ -53,6 +55,7 @@ const JOBS: TJob[] = [
   { name: 'studio-invoice-reminder', everyMs: 15 * 60 * 1000, run: () => runStudioReminders() },
   { name: 'studio-invoice-overdue', everyMs: 15 * 60 * 1000, run: () => runStudioOverdue() },
   { name: 'studio-payment-check', everyMs: 5 * 60 * 1000, run: () => runStudioPaymentCheck() },
+  { name: 'studio-file-scan', run: () => runStudioFileScan() },
   { name: 'studio-file-cleanup', everyMs: 60 * 60 * 1000, run: () => runStudioFileCleanup() },
   { name: 'studio-account-files', everyMs: 60 * 60 * 1000, run: () => runStudioAccountFiles() },
   { name: 'studio-client-purge', everyMs: 60 * 60 * 1000, run: () => runStudioClientPurge() },

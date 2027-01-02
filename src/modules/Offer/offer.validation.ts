@@ -1,9 +1,13 @@
 import { z } from 'zod';
+import { GOALS } from './offer.goals';
+
+// Empty = the creator chose none, so the goals are read from the offer and their skills (offer.goals.ts).
+const goals = z.array(z.enum(GOALS)).max(GOALS.length).refine((g) => new Set(g).size === g.length, 'Choose each one once');
 
 const base = z.object({
   title: z.string().trim().min(1).max(80),
   mode: z.enum(['FORME', 'WITHME', 'TEACH']),
-  goals: z.array(z.enum(['PHOTO', 'REEL', 'TREND', 'VIRAL', 'EDIT', 'BIZ'])).max(10).default([]),
+  goals: goals.default([]),
   durationMin: z.number().int().min(15).max(24 * 60),
   priceCents: z.number().int().positive(), // integer cents; minimum comes from BusinessRule
   active: z.boolean().optional(),
@@ -18,6 +22,7 @@ const custom = z.object({
   durationMin: z.number().refine((n) => [15, 30, 45, 60].includes(n), 'Choose 15, 30, 45 or 60 minutes'),
   format: z.enum(['IN_PERSON', 'VIDEO', 'AUDIO']),
   priceCents: z.number().int().positive().multipleOf(100, 'Use whole dollars'),
+  goals: goals.optional(),
   active: z.boolean().optional(),
 });
 
@@ -40,5 +45,7 @@ const create = z.object({
   }),
 });
 const update = z.object({ body: z.record(z.unknown()) });
+/** The text of an offer that is being written. */
+export const goalHints = z.object({ title: z.string().max(200).default(''), description: z.string().max(1000).default(''), format: z.enum(['IN_PERSON', 'VIDEO', 'AUDIO']).optional() });
 
 export const OfferValidation = { create, update };

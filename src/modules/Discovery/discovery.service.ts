@@ -14,6 +14,7 @@ import {
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
 import { isAvailableNow } from '../CreatorProfile/availableNow';
 import { LIVE_SQL, LIVE_WHERE } from '../CreatorProfile/creatorLive';
+import { goalSql } from '../Offer/offer.goals';
 import { isRemote } from '../Offer/offer.remote';
 import { LISTED_OFFER, offersFor } from '../Offer/offer.view';
 import { studioTimes } from '../Studio/studio.busy';
@@ -130,7 +131,7 @@ function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
   // Mode, goal, price and format must all hold for one active offer (not each for a different one).
   const offer: Prisma.Sql[] = [];
   if (q.mode) offer.push(Prisma.sql`o."mode" = ${q.mode}::"Mode"`);
-  if (q.goal) offer.push(Prisma.sql`${q.goal}::"Goal" = ANY(o."goals")`);
+  if (q.goal) offer.push(goalSql(q.goal));
   if (q.minPriceCents != null) offer.push(Prisma.sql`o."priceCents" >= ${q.minPriceCents}`);
   if (q.maxPriceCents != null) offer.push(Prisma.sql`o."priceCents" <= ${q.maxPriceCents}`);
   if (isRemote(q.format)) f.push(CREATOR_PLUS_SQL);

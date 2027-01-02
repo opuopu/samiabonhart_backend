@@ -8,6 +8,7 @@ import { ruleNumber } from '../../lib/ruleNumber';
 import { isLive } from '../CreatorProfile/creatorLive';
 import { getOwnCreator } from '../CreatorProfile/creatorProfile.service';
 import { recordViolation } from '../Strike/violation.service';
+import { goalsOf, TGoalOffer } from './offer.goals';
 import { assertCreatorPlus, isRemote } from './offer.remote';
 import { customUpdate, standardUpdate, TCustomOffer, TStandardOffer } from './offer.validation';
 import { LISTED_OFFER, offersFor, ownOffers } from './offer.view';
@@ -129,6 +130,16 @@ const listMine = async (userId: string) => {
   return ownOffers(userId, offers);
 };
 
+/** The goals clients find this offer under while the creator chose none. The form shows them as already picked. */
+const goalHints = async (userId: string, offer: TGoalOffer) => {
+  const creator = await prisma.creatorProfile.findUnique({
+    where: { userId },
+    select: { skills: true, genres: { where: { genre: { active: true } }, select: { genre: { select: { name: true, synonyms: true } } } } },
+  });
+  if (!creator) throw new AppError(httpStatus.NOT_FOUND, 'Creator profile not found');
+  return { goals: goalsOf({ title: offer.title, description: offer.description, format: offer.format }, { skills: creator.skills, genres: creator.genres.map((g) => g.genre) }) };
+};
+
 const listForCreator = async (viewerId: string, creatorId: string) => {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true, status: true, idStatus: true, payoutReady: true, marketOpen: true } });
   if (!creator || (creator.userId !== viewerId && !isLive(creator))) return [];
@@ -136,4 +147,4 @@ const listForCreator = async (viewerId: string, creatorId: string) => {
   return offersFor(viewerId, creator.userId, offers);
 };
 
-export const OfferService = { create, update, remove, listMine, listForCreator };
+export const OfferService = { create, update, remove, listMine, listForCreator, goalHints };

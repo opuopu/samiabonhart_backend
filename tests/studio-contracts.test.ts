@@ -1,6 +1,8 @@
+import fontkit from '@pdf-lib/fontkit';
 import { createHash } from 'crypto';
+import { readFileSync } from 'fs';
 import jwt from 'jsonwebtoken';
-import { PDFDocument } from 'pdf-lib';
+import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeDb, table } from './booking/fakes';
@@ -30,7 +32,7 @@ vi.mock('../src/modules/Upload/upload.service', async (orig) => ({
 import app from '../src/app';
 import { runStudioContractExpiry, runStudioSignedCopies } from '../src/jobs/studioContractJobs';
 import { clearBusinessRuleCache } from '../src/lib/businessRules';
-import { contractPdf, deviceName } from '../src/modules/Studio/studioContract.brandPdf';
+import { contractPdf, deviceName, ownPdfSigned } from '../src/modules/Studio/studioContract.brandPdf';
 import { pdfProblem, signedPdf, toPrintable } from '../src/modules/Studio/studioContract.pdf';
 import { buildDocument, CONSENT_SHORT, CONSENT_TEXT, documentText, listTemplates, OLD_CONSENT_TEXT, TFieldValues } from '../src/modules/Studio/studioContract.templates';
 
@@ -574,4 +576,119 @@ it('prints names from other alphabets without crashing', async () => {
   expect(toPrintable('Łukasz Dvořák é').text).toBe('Lukasz Dvorák é');
   const r = { title: '撮影', creatorName: 'A', clientName: 'B', signerName: '山田太郎', signedAt: new Date().toISOString(), ip: '::1', device: 'x'.repeat(400), consent: 'ok', sha256: 'f'.repeat(64), events: [] };
   expect((await signedPdf({ text: `Title\n${'word '.repeat(3000)}` }, r)).length).toBeGreaterThan(1000);
+});
+
+/** The fonts in a PDF and the text a reader would copy out of it, page by page. */
+async function readPdf(bytes: Buffer) {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  const fonts = new Set<string>();
+  const unpack = (x: unknown) => Buffer.from(decodePDFRawStream(x as PDFRawStream).decode()).toString('latin1');
+  const pages = doc.getPages().map((page) => {
+    const dict = page.node.Resources()?.lookupMaybe(PDFName.of('Font'), PDFDict);
+    const maps = new Map<string, Map<string, string>>();
+    for (const [name, ref] of dict?.entries() ?? []) {
+      const font = doc.context.lookup(ref, PDFDict);
+      fonts.add(String(font.get(PDFName.of('BaseFont'))).slice(1));
+      const cmap = font.lookup(PDFName.of('ToUnicode'));
+      if (!cmap) continue;
+      const map = new Map<string, string>();
+      for (const [, from, to] of unpack(cmap).matchAll(/<([0-9A-F]{4})> <([0-9A-F]+)>/g)) {
+        map.set(from, String.fromCharCode(...(to.match(/.{4}/g) as string[]).map((h) => parseInt(h, 16))));
+      }
+      maps.set(name.asString().slice(1), map);
+    }
+    const all = page.node.Contents() as PDFArray | undefined;
+    const content = (all?.asArray() ?? []).map((ref) => unpack(doc.context.lookup(ref))).join('\n');
+    let map: Map<string, string> | undefined;
+    let text = '';
+    for (const [, font, hex] of content.matchAll(/\/(\S+) [\d.]+ Tf|<([0-9A-F]*)> Tj/g)) {
+      if (font) map = maps.get(font);
+      else text += map ? (hex.match(/.{4}/g) ?? []).map((g) => map?.get(g) ?? '\ufffd').join('') : Buffer.from(hex, 'hex').toString('latin1');
+      if (!font) text += '\n';
+    }
+    return text;
+  });
+  return { fonts: [...fonts], text: pages.join('\n'), pages: doc.getPageCount() };
+}
+
+/** Letters whose embedded shape differs from the font file: they would show wrong or not at all. */
+async function brokenLetters(bytes: Buffer) {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  const dict = (x: unknown) => doc.context.lookup(x as never, PDFDict);
+  const stream = (x: unknown) => Buffer.from(decodePDFRawStream(doc.context.lookup(x as never) as PDFRawStream).decode());
+  const broken: string[] = [];
+  let checked = 0;
+  for (const [, object] of doc.context.enumerateIndirectObjects()) {
+    if (!(object instanceof PDFDict) || String(object.get(PDFName.of('Subtype'))) !== '/Type0') continue;
+    const name = /(Inter|Lora)-(Regular|Medium|Bold|Italic)/.exec(String(object.get(PDFName.of('BaseFont'))));
+    if (!name) continue;
+    const weight = { Regular: '400Regular', Medium: '500Medium', Bold: '700Bold', Italic: '400Regular_Italic' }[name[2] as 'Bold'];
+    const source = fontkit.create(readFileSync(`assets/fonts/${name[1]}_${weight}.ttf`));
+    const child = dict((object.lookup(PDFName.of('DescendantFonts'), PDFArray)).get(0));
+    const embedded = fontkit.create(stream(dict(child.get(PDFName.of('FontDescriptor'))).get(PDFName.of('FontFile2'))));
+    for (const [, id, code] of stream(object.get(PDFName.of('ToUnicode'))).toString('latin1').matchAll(/<([0-9A-F]{4})> <([0-9A-F]{4})>/g)) {
+      const want = source.glyphForCodePoint(parseInt(code, 16)).path.toSVG();
+      checked++;
+      if (embedded.getGlyph(parseInt(id, 16)).path.toSVG() !== want) broken.push(`${name[0]} ${String.fromCharCode(parseInt(code, 16))}`);
+    }
+  }
+  return { broken, checked };
+}
+
+const NAME = 'Zoë Núñez-Łęcka';
+const accented = () => {
+  const P = { creatorName: NAME, businessName: null, clientName: 'Renée O’Brien', clientCompany: 'Café “Señor” — 1:00' };
+  const d = buildDocument('CONTENT_SHOOT', FIELDS, P, 'MK-TEST-0002', '2027-01-07')!.document;
+  const side = { name: NAME, at: '2027-01-07T14:12:00.000Z', ip: '203.0.113.10', device: 'okhttp' };
+  const r = { ...P, number: d.number, timeZone: 'America/New_York', consent: CONSENT_TEXT, hash: 'a'.repeat(64), creator: side, client: { ...side, name: 'Renée O’Brien' }, noPortfolio: false, events: [] };
+  return { d, r };
+};
+
+describe('the fonts of the branded PDF', () => {
+  it('embeds Lora and Inter, and accents, quotes and dashes stay selectable text', async () => {
+    const { d, r } = accented();
+    const bytes = await contractPdf(d, r);
+    const { fonts, text } = await readPdf(bytes);
+    for (const font of ['Inter-Regular', 'Inter-Medium', 'Inter-Bold', 'Lora-Regular', 'Lora-Italic']) expect(fonts.join()).toContain(font);
+    expect(fonts.join()).not.toMatch(/Helvetica|Times/);
+    for (const part of [NAME, 'Renée O’Brien', 'Café “Señor” — 1:00', '1:00 PM', 'Content Shoot Agreement']) expect(text).toContain(part);
+    expect(text).not.toContain('\ufffd');
+    const { broken, checked } = await brokenLetters(bytes);
+    expect(checked).toBeGreaterThan(100);
+    expect(broken).toEqual([]);
+    // Only the letters used are embedded.
+    expect(bytes.length).toBeLessThan(200_000);
+  });
+
+  it('puts them on the signature page of an own PDF too', async () => {
+    const { r } = accented();
+    const { fonts, text, pages } = await readPdf(await ownPdfSigned(await plainPdf(), 'Łódź shoot', r));
+    expect(pages).toBe(2);
+    expect(fonts.join()).toContain('Lora-Italic');
+    expect(text).toContain('Łódź shoot');
+    expect(text).toContain(NAME);
+  });
+
+  it('uses the built-in fonts when a file is missing, and still makes the PDF', async () => {
+    vi.resetModules();
+    vi.doMock('fs', async (orig) => {
+      const fs = await orig<typeof import('fs')>();
+      const readFileSync = (file: string, ...rest: []) => {
+        if (String(file).endsWith('.ttf')) throw new Error('ENOENT');
+        return fs.readFileSync(file, ...rest);
+      };
+      return { ...fs, readFileSync, default: { ...fs, readFileSync } };
+    });
+    try {
+      const { contractPdf: plain } = await import('../src/modules/Studio/studioContract.brandPdf');
+      const { d, r } = accented();
+      const { fonts, text } = await readPdf(await plain(d, r));
+      expect(fonts.join()).toContain('Helvetica');
+      expect(fonts.join()).not.toContain('Inter');
+      expect(text).toContain('Zoë Núñez-Lecka');
+    } finally {
+      vi.doUnmock('fs');
+      vi.resetModules();
+    }
+  });
 });

@@ -16,10 +16,12 @@ import { canSendPdf } from '../Attachment/attachment.pdfOn';
 import { saveWithFiles } from '../Attachment/attachment.service';
 import type { TSentFile } from '../Attachment/attachment.validation';
 import { screenMessageLater } from '../Moderation/moderation.ai';
+import { readChatNotices, readLateNotice } from '../Notification/notification.chat';
 import { recordViolation } from '../Strike/violation.service';
 import {
-  CHAT_OPEN_STATUSES, LINKABLE_BOOKING_STATUSES, MESSAGE_AHEAD_DAILY_LIMIT, PRE_TRIP_STATUSES, QUICK_REPLIES,
+  CHAT_OPEN_STATUSES, LINKABLE_BOOKING_STATUSES, MESSAGE_AHEAD_DAILY_LIMIT, PRE_TRIP_STATUSES,
 } from './message.constant';
+import { quickRepliesFor } from './message.quickReplies';
 
 const COUNTERPART_SELECT = {
   id: true, displayName: true, handle: true, avatarUrl: true,
@@ -47,7 +49,7 @@ export async function getThread(bookingId: string, userId: string) {
     where: { id: bookingId },
     select: {
       id: true, status: true, clientId: true,
-      offerTitle: true,
+      offerTitle: true, format: true, deliveryDueAt: true,
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
     },
@@ -57,9 +59,9 @@ export async function getThread(bookingId: string, userId: string) {
   if (userId !== booking.clientId && userId !== creatorUserId) {
     throw new AppError(httpStatus.FORBIDDEN, 'You are not part of this thread');
   }
-  const otherId = userId === booking.clientId ? creatorUserId : booking.clientId;
-  const other = userId === booking.clientId ? booking.creator.user : booking.client;
-  return { booking, otherId, counterpart: toCounterpart(other) };
+  const isClient = userId === booking.clientId;
+  const [me, other] = isClient ? [booking.client, booking.creator.user] : [booking.creator.user, booking.client];
+  return { booking, isClient, otherId: isClient ? creatorUserId : booking.clientId, counterpart: toCounterpart(other), myName: toCounterpart(me).displayName };
 }
 
 export async function isBlockedEitherWay(a: string, b: string) {
@@ -89,8 +91,8 @@ function checkAll(text: string, files: TSentFile[]) {
   return { blocked: reasons.length > 0, reasons, files: files.map((f, i) => ({ key: f.key, name: names[i].name })) };
 }
 
-/** Saves a checked message, shows it in the open chat and tells the other person. */
-async function postMessage(scope: TScope, senderId: string, otherId: string, text: string, files: TSentFile[], title = 'New message') {
+/** Saves a checked message, shows it in the open chat and tells the other person who wrote. */
+async function postMessage(scope: TScope, senderId: string, senderName: string, otherId: string, text: string, files: TSentFile[]) {
   const message = await saveWithFiles(senderId, 'chat', files, async (rows) => {
     const data = { ...scope, senderId, body: text };
     const saved: Message & { attachments?: Attachment[] } = rows.length
@@ -103,14 +105,14 @@ async function postMessage(scope: TScope, senderId: string, otherId: string, tex
   screenMessageLater(message.id);
   const line = text || filesLine(out.attachments);
   void notify(otherId, 'chat.message', { ...scope, messageId: message.id }, {
-    title,
+    title: senderName,
     body: line.length > 80 ? `${line.slice(0, 77)}...` : line,
-  }).catch(() => undefined);
+  }).then((notice) => notice && readLateNotice(otherId, scope, notice.id, message.id)).catch(() => undefined);
   return out;
 }
 
 export async function sendMessage(bookingId: string, senderId: string, text: string, attachments: TSentFile[] = []) {
-  const { booking, otherId } = await getThread(bookingId, senderId);
+  const { booking, otherId, myName } = await getThread(bookingId, senderId);
 
   if (await isBlockedEitherWay(senderId, otherId)) {
     throw new AppError(httpStatus.FORBIDDEN, 'You cannot message this user');
@@ -133,7 +135,7 @@ export async function sendMessage(bookingId: string, senderId: string, text: str
     return { sent: false as const, reasons: check.reasons, notice: CONTACT_BLOCKED_MESSAGE };
   }
 
-  return { sent: true as const, message: await postMessage({ bookingId }, senderId, otherId, text, check.files) };
+  return { sent: true as const, message: await postMessage({ bookingId }, senderId, myName, otherId, text, check.files) };
 }
 
 /** System message (on the way, check-in, cancellation). Bypasses the blocker. */
@@ -146,10 +148,10 @@ export async function postSystemMessage(bookingId: string, body: string) {
 export async function listMessages(
   bookingId: string, userId: string, opts: { cursor?: string; limit: number },
 ) {
-  const { booking, otherId, counterpart } = await getThread(bookingId, userId);
+  const { booking, isClient, otherId, counterpart } = await getThread(bookingId, userId);
   const page = await pageMessages({ bookingId }, userId, opts);
   const canAttach = CHAT_OPEN_STATUSES.includes(booking.status) && (await attachmentsOn()) && !(await isBlockedEitherWay(userId, otherId));
-  return { ...page, counterpart, offerTitle: booking.offerTitle, status: booking.status, canAttach, canAttachPdf: canAttach && canSendPdf() };
+  return { ...page, quickReplies: quickRepliesFor(booking, isClient), counterpart, offerTitle: booking.offerTitle, status: booking.status, canAttach, canAttachPdf: canAttach && canSendPdf() };
 }
 
 /** Shared by booking threads and conversations. */
@@ -175,7 +177,8 @@ async function pageMessages(
     items: await Promise.all(items.map(withFiles)),
     nextCursor: hasMore ? items[items.length - 1].id : null,
     otherReadAt: lastReadMine?.readAt ?? null,
-    quickReplies: QUICK_REPLIES,
+    // Booking chats fill these in by the state of the booking.
+    quickReplies: [] as string[],
   };
 }
 
@@ -187,6 +190,7 @@ export async function markThreadRead(bookingId: string, userId: string) {
     where: { bookingId, senderId: { not: userId }, readAt: null },
     data: { readAt: now },
   });
+  await readChatNotices(userId, { bookingId }, now);
   emitToRoom(threadRoom(bookingId), 'message:read', { bookingId, userId, readAt: now });
   return { readAt: now };
 }
@@ -261,6 +265,7 @@ export async function getConversation(id: string, userId: string) {
     storedBookingId: c.bookingId ?? null,
     otherId: isClient ? c.creator.userId : c.clientId,
     counterpart: toCounterpart(isClient ? c.creator.user : c.client),
+    myName: toCounterpart(isClient ? c.client : c.creator.user).displayName,
   };
 }
 
@@ -319,7 +324,7 @@ export async function startConversation(clientId: string, creatorProfileId: stri
 }
 
 export async function sendConversationMessage(conversationId: string, senderId: string, text: string, attachments: TSentFile[] = []) {
-  const { otherId, clientId, creatorId } = await getConversation(conversationId, senderId);
+  const { otherId, clientId, creatorId, myName } = await getConversation(conversationId, senderId);
   if (await isBlockedEitherWay(senderId, otherId)) {
     throw new AppError(httpStatus.FORBIDDEN, 'You cannot message this user');
   }
@@ -330,7 +335,7 @@ export async function sendConversationMessage(conversationId: string, senderId: 
     emitToRoom(userRoom(senderId), 'message:blocked', { conversationId, reasons: check.reasons });
     return { sent: false as const, reasons: check.reasons, notice: CONTACT_BLOCKED_MESSAGE };
   }
-  return { sent: true as const, message: await postMessage({ conversationId }, senderId, otherId, text, check.files) };
+  return { sent: true as const, message: await postMessage({ conversationId }, senderId, myName, otherId, text, check.files) };
 }
 
 export async function listConversationMessages(
@@ -352,6 +357,7 @@ export async function markConversationRead(conversationId: string, userId: strin
     where: { conversationId, senderId: { not: userId }, readAt: null },
     data: { readAt: now },
   });
+  await readChatNotices(userId, { conversationId }, now);
   emitToRoom(conversationRoom(conversationId), 'message:read', { conversationId, userId, readAt: now });
   return { readAt: now };
 }
@@ -436,6 +442,7 @@ export async function messageAhead(clientId: string, creatorProfileId: string, t
     });
   }
 
-  const message = await postMessage({ conversationId: conversation.id }, clientId, creator.userId, text, [], 'New message before booking');
+  const me = await prisma.user.findUnique({ where: { id: clientId }, select: COUNTERPART_SELECT });
+  const message = await postMessage({ conversationId: conversation.id }, clientId, me ? toCounterpart(me).displayName : 'New message', creator.userId, text, []);
   return { sent: true as const, conversationId: conversation.id, message };
 }

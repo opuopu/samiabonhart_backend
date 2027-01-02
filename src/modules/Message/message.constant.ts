@@ -8,7 +8,6 @@ export const CHAT_OPEN_STATUSES: string[] = [
 export const PRE_TRIP_STATUSES: string[] = ['REQUESTED'];
 
 export const MAX_MESSAGE_LENGTH = 2000;
-export const QUICK_REPLIES = ['On my way', 'Running 5 min late', 'Where exactly are you?'];
 
 /** Message ahead (Plus): new creators a client may open a pre-booking chat with per rolling 24 hours. */
 export const MESSAGE_AHEAD_DAILY_LIMIT = 5;

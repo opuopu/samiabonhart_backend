@@ -8,6 +8,7 @@ import { onceForEvent } from '../../lib/webhookEvent';
 import { LEDGER_STATUS } from '../Booking/booking.constant';
 import { canTransition } from '../Booking/booking.machine';
 import { cancelUnpaidBooking, confirmCardHold } from '../Booking/booking.service';
+import { tellThreadStatus } from '../Booking/booking.statusEvent';
 import { notifyCreatorJoined } from '../Discovery/discovery.emptyState';
 import { settleOpening } from '../CreatorProfile/creatorLive';
 import { writeLedger } from './payment.ledger';
@@ -157,7 +158,8 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
       if (!piId) return false;
       const b = await prisma.booking.findUnique({ where: { paymentIntentId: piId } });
       if (!b) return recordSeatChargeback(piId, d.amount, d.currency, d.id);
-      return prisma.$transaction(async (tx) => {
+      let paused = false;
+      const applied = await prisma.$transaction(async (tx) => {
         const n = await writeLedger(tx, [
           { bookingId: b.id, userId: b.clientId, kind: 'CHARGEBACK', amountCents: d.amount, currency: d.currency, providerRef: d.id, idempotencyKey: key },
         ]);
@@ -165,6 +167,7 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
         if (canTransition(b.status, 'DISPUTED')) {
           const moved = await tx.booking.updateMany({ where: { id: b.id, status: b.status }, data: { status: 'DISPUTED' } });
           if (moved.count === 1) {
+            paused = true;
             await tx.bookingEvent.create({
               data: { bookingId: b.id, from: b.status, to: 'DISPUTED', actorId: null, meta: { source: 'stripe', disputeId: d.id } },
             });
@@ -172,6 +175,8 @@ async function applyStripeEvent(event: Stripe.Event): Promise<boolean> {
         }
         return true;
       });
+      if (paused) tellThreadStatus(b.id, 'DISPUTED');
+      return applied;
     }
 
     case 'payment_intent.amount_capturable_updated': {

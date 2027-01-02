@@ -8,6 +8,7 @@ const db = vi.hoisted(() => ({
   conversation: { findUnique: vi.fn(), count: vi.fn(), upsert: vi.fn(), findMany: vi.fn() },
   message: { create: vi.fn(), count: vi.fn(), findMany: vi.fn(), findFirst: vi.fn() },
   booking: { findFirst: vi.fn(), findMany: vi.fn() },
+  user: { findUnique: vi.fn() },
 }));
 const h = vi.hoisted(() => ({ violation: vi.fn(), notify: vi.fn() }));
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
@@ -40,6 +41,7 @@ beforeEach(() => {
   db.conversation.upsert.mockResolvedValue({ id: CONV });
   db.message.create.mockImplementation(async ({ data }) => ({ id: 'm1', ...data }));
   db.message.count.mockResolvedValue(0);
+  db.user.findUnique.mockResolvedValue(user(CLIENT));
   db.booking.findFirst.mockResolvedValue(null);
 });
 
@@ -55,7 +57,7 @@ describe('entitlement', () => {
     const r = await messageAhead(CLIENT, PROFILE, 'Hi Lena, I have a trip next month');
     expect(r).toMatchObject({ sent: true, conversationId: CONV });
     expect(db.message.create).toHaveBeenCalledWith({ data: { conversationId: CONV, senderId: CLIENT, body: 'Hi Lena, I have a trip next month' } });
-    expect(h.notify).toHaveBeenCalledWith(MAKER, 'chat.message', expect.objectContaining({ conversationId: CONV }), expect.anything());
+    expect(h.notify).toHaveBeenCalledWith(MAKER, 'chat.message', expect.objectContaining({ conversationId: CONV }), expect.objectContaining({ title: CLIENT }));
   });
 
   it('the creator must be live', async () => {

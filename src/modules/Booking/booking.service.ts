@@ -38,6 +38,7 @@ import { assertNoContact, placeFor } from './booking.place';
 import { previewsSoon } from './booking.preview';
 import { clientCancelTier, quoteCancellation, settle, splitPrice, TCancelTier, totalPaid, TPaid, TSettlement } from './booking.money';
 import { rule } from './booking.rules';
+import { saveStatus } from './booking.statusEvent';
 import { SYSTEM_TEXT, systemNote } from './booking.system';
 import { arrivalMinutes as arrivalSchema } from './booking.validation';
 import type { TChangeInput, TDeliverInput, TRequestInput } from './booking.validation';
@@ -179,7 +180,7 @@ function announce(l: TLoaded, to: TBookingStatus, actorId: string | null, seen =
   }
 }
 
-/** Status change guarded by the current status (safe against races and job re-runs), plus a BookingEvent. */
+/** Status change guarded by the current status (safe against races and job re-runs), plus a BookingEvent. Run it inside saveStatus, so open chats hear of it. */
 async function transition(
   tx: Tx,
   b: { id: string; status: TBookingStatus },
@@ -361,7 +362,7 @@ async function finish(
 
   const payoutAt = new Date(Date.now() + (await rule('PAYOUT_DELAY_HOURS')) * HOUR);
   const promoFreed = freesPromo(b, to, actorId, s);
-  await prisma.$transaction(async (tx) => {
+  await saveStatus(b.id, to, async (tx) => {
     await transition(
       tx, b, to, actorId,
       { ...extra.data, ...extra.cancel, ...(holdToRelease ? { voidPending: true } : {}), ...(promoFreed ? { promoFreedAt: new Date() } : {}) },
@@ -791,7 +792,7 @@ export async function requestChange(clientId: string, bookingId: string, input: 
   const round = used + 1;
   // The new version has its own due date, with the same more-time and refund rules as the first delivery.
   const newVersionDueAt = await deliveryDueAfter(now);
-  await prisma.$transaction(async (tx) => {
+  await saveStatus(bookingId, 'CHANGES_REQUESTED', async (tx) => {
     // Guarded by the status and the round count, so two requests at once use one round.
     await transition(tx, l.b, 'CHANGES_REQUESTED', clientId, { changeRounds: round, deliveryDueAt: newVersionDueAt, pendingExtensionId: null }, { round, reason: input.reason }, { changeRounds: used });
     await tx.changeRequest.create({ data: { bookingId, round, reason: input.reason, details: input.details, requestedById: clientId, createdAt: now } });
@@ -833,7 +834,7 @@ export async function openDispute(actorId: string | null, bookingId: string, rea
     if ((opts.now ?? new Date()).getTime() > windowEnd) throw new AppError(httpStatus.BAD_REQUEST, 'The report window has closed');
   }
   const at = opts.now ?? new Date();
-  await prisma.$transaction(async (tx) => {
+  await saveStatus(bookingId, 'DISPUTED', async (tx) => {
     // Makora decides from here: a request for more time that was not answered is closed.
     await transition(tx, l.b, 'DISPUTED', actorId, { pendingExtensionId: null }, { reason });
     if (l.b.pendingExtensionId) await tx.deliveryExtension.updateMany({ where: { bookingId, status: 'PENDING' }, data: { status: 'CLOSED', answeredAt: at } });
@@ -1011,7 +1012,7 @@ async function captureClaimed(b: TBookingRow, paymentIntentId: string, claimedAt
 async function finalizeAccept(l: TLoaded, claimedAt: Date, cardCents: number) {
   const { b, creator } = l;
   const startsAt = b.kind === 'NOW' ? new Date(claimedAt.getTime() + (b.arrivalMinutes ?? ARRIVAL_MINUTES.min) * MINUTE) : b.startsAt;
-  const paused = await prisma.$transaction(async (tx) => {
+  const paused = await saveStatus(b.id, 'ACCEPTED', async (tx) => {
     await transition(
       tx, b, 'ACCEPTED', creator.userId,
       { acceptedAt: claimedAt, acceptClaimedAt: null, startsAt },
@@ -1161,7 +1162,7 @@ export async function onTheWay(creatorUserId: string, bookingId: string, now = n
   asCreator(l, creatorUserId);
   assertTransition(l.b.status, 'ON_THE_WAY');
   await assertOnTheWayOpen(l.b, now);
-  await prisma.$transaction((tx) => transition(tx, l.b, 'ON_THE_WAY', creatorUserId, {}, undefined, sameStart(l.b)));
+  await saveStatus(bookingId, 'ON_THE_WAY', (tx) => transition(tx, l.b, 'ON_THE_WAY', creatorUserId, {}, undefined, sameStart(l.b)));
   announce(l, 'ON_THE_WAY', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.onTheWay);
 }
@@ -1196,7 +1197,7 @@ export async function checkIn(creatorUserId: string, bookingId: string, code: st
   // The delivery clock starts when the session ends. Lessons and calls have nothing to deliver, so no date.
   const offer = await prisma.offer.findUnique({ where: { id: l.b.offerId } });
   const deliveryDueAt = needsDelivery(offer?.mode, l.b.format) ? await deliveryDueFrom(now, l.b.durationMin) : null;
-  await prisma.$transaction((tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now, deliveryDueAt }, undefined, sameStart(l.b)));
+  await saveStatus(bookingId, 'STARTED', (tx) => transition(tx, l.b, 'STARTED', creatorUserId, { startedAt: now, deliveryDueAt }, undefined, sameStart(l.b)));
   announce(l, 'STARTED', creatorUserId);
   await systemNote(bookingId, SYSTEM_TEXT.checkedIn, SYSTEM_TEXT.started);
 }
@@ -1279,7 +1280,7 @@ export async function deliver(creatorUserId: string, bookingId: string, input: T
   const redo = l.b.status === 'CHANGES_REQUESTED';
   const used = l.b.changeRounds ?? 0;
   const round = used + 1;
-  await prisma.$transaction(async (tx) => {
+  await saveStatus(bookingId, 'DELIVERED', async (tx) => {
     // Delivering late is fine until the booking is refunded. A request for more time that was never answered is closed.
     await transition(tx, l.b, 'DELIVERED', creatorUserId, { deliveredAt: now, pendingExtensionId: null }, { files: files.length, round }, { changeRounds: used }, { deliveryNote: note, at: now });
     if (l.b.pendingExtensionId) await tx.deliveryExtension.updateMany({ where: { bookingId, status: 'PENDING' }, data: { status: 'CLOSED', answeredAt: now } });

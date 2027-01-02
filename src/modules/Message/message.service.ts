@@ -99,7 +99,7 @@ async function postMessage(scope: TScope, senderId: string, senderName: string, 
   emitToRoom(roomOf(scope), 'message:new', out);
   screenMessageLater(message.id);
   const line = text || filesLine(out.attachments);
-  void notify(otherId, 'chat.message', { ...scope, messageId: message.id }, {
+  void notify(otherId, 'chat.message', { ...scope, messageId: message.id, senderId }, {
     title: senderName,
     body: line.length > 80 ? `${line.slice(0, 77)}...` : line,
   }).then((notice) => notice && readLateNotice(otherId, scope, notice.id, message.id)).catch(() => undefined);
@@ -209,7 +209,7 @@ export async function listInbox(userId: string) {
       AND: [{ OR: [{ messages: { some: {} } }, { chatOffers: { some: {} } }] }],
     },
     select: {
-      id: true, status: true, clientId: true,
+      id: true, status: true, clientId: true, cancelTier: true,
       offerTitle: true,
       client: { select: COUNTERPART_SELECT },
       creator: { select: { userId: true, user: { select: COUNTERPART_SELECT } } },
@@ -227,6 +227,8 @@ export async function listInbox(userId: string) {
       const other = userId === b.clientId ? b.creator.user : b.client;
       return {
         kind: 'booking' as const, bookingId: b.id, status: b.status, offerTitle: b.offerTitle,
+        /** The client did not come: saved as a cancel by the client, but nobody cancelled. */
+        clientNoShow: b.status === 'CANCELLED_BY_CLIENT' && b.cancelTier === 'NO_SHOW',
         counterpart: toCounterpart(other), lastMessage: await lastLine(b.messages[0]), lastOffer: b.chatOffers[0] ?? null, unread,
       };
     }),

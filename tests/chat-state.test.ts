@@ -93,6 +93,32 @@ describe('thread:status', () => {
   });
 });
 
+describe('booking:updated', () => {
+  const told = () => sent('booking:updated').map((c) => [c[0], c[2]]);
+  const ask = () => S.requestBooking(CLIENT, { offerId: 'offer-1', startsAt: inHours(72).toISOString(), whereKind: 'MY_LOCATION', placeText: 'Cafe Rio', agree: true } as any);
+
+  it('an approval reaches both people on any page, with no more than the id', async () => {
+    const res = await ask();
+    const id = res.booking.id as string;
+    await S.confirmCardHold(`pi_${id}`, res.cardCents);
+    await S.accept(MAKER, id);
+    Object.assign(h.db.booking.rows.find((b: any) => b.id === id), { status: 'DELIVERED', deliveredAt: new Date() });
+    await settle();
+    h.emit.mockClear();
+    await S.approve(CLIENT, id);
+    await settle();
+    expect(told()).toEqual([[`user:${CLIENT}`, { bookingId: id }], [`user:${MAKER}`, { bookingId: id }]]);
+  });
+
+  it('the creator hears nothing of a request whose card was never held', async () => {
+    const id = (await ask()).booking.id as string;
+    h.emit.mockClear();
+    await S.cancelByClient(CLIENT, id);
+    await settle();
+    expect(told()).toEqual([[`user:${CLIENT}`, { bookingId: id }]]);
+  });
+});
+
 describe('chat notices', () => {
   const user = (id: string, displayName: string | null) => ({ id, displayName, handle: `${id}_h`, avatarUrl: null, creator: null });
   const sides = { clientId: CLIENT, client: user(CLIENT, 'Ana Lopez'), creator: { userId: MAKER, user: { ...user(MAKER, null), creator: { displayName: 'Maya Films' } } } };

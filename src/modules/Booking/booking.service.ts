@@ -48,7 +48,7 @@ import { recordViolation } from '../Strike/violation.service';
 import { moderateUploads } from '../Moderation/moderation.service';
 import { DELIVERY_MAX_FILES } from '../Upload/upload.constant';
 import { isOwnMediaUrl } from '../Upload/upload.service';
-import { creatorDistances } from './booking.distance';
+import { clientAreas, NO_AREA, TClientArea } from './booking.distance';
 import { assertBookable } from '../CreatorProfile/creatorLive';
 import { assertAreaOpen } from '../SignupArea/signupArea.service';
 
@@ -804,7 +804,7 @@ export async function requestChange(clientId: string, bookingId: string, input: 
     await tx.changeRequest.create({ data: { bookingId, round, reason: input.reason, details: input.details, requestedById: clientId, createdAt: now } });
   });
   tell(l.creator.userId, 'booking.change_requested', { bookingId, round, reason: input.reason }, 'Change requested',
-    'Your client asked for a change. Upload a new version in the booking. Payment stays on hold until then.');
+    'Upload a new version. Payment stays on hold until then.');
   await systemNote(bookingId, SYSTEM_TEXT.changeRequested);
   return { status: 'CHANGES_REQUESTED' as const, changeRounds: round, changeRoundsMax: max, changeRoundsLeft: Math.max(0, max - round) };
 }
@@ -1544,7 +1544,7 @@ async function withCounterparts(rows: TBookingRow[], viewer: 'client' | 'creator
   const users = await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, handle: true, displayName: true, avatarUrl: true } });
   const userById = new Map(users.map((u) => [u.id, u]));
   const creatorById = new Map(creators.map((c) => [c.id, c]));
-  const miles = viewer === 'creator' && creators[0] ? await creatorDistances(creators[0].userId, rows) : new Map<string, number | null>();
+  const areas = viewer === 'creator' && creators[0] ? await clientAreas(creators[0].userId, rows) : new Map<string, TClientArea>();
   return rows.map((b) => {
     const c = creatorById.get(b.creatorId);
     const u = userById.get(viewer === 'client' ? (c?.userId ?? '') : b.clientId);
@@ -1557,7 +1557,7 @@ async function withCounterparts(rows: TBookingRow[], viewer: 'client' | 'creator
         handle: u?.handle ?? null,
         avatarUrl: u?.avatarUrl ?? null,
       },
-      ...(viewer === 'creator' ? { distanceMi: miles.get(b.id) ?? null } : {}),
+      ...(viewer === 'creator' ? (areas.get(b.id) ?? NO_AREA) : {}),
     };
   });
 }

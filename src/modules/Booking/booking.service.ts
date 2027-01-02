@@ -28,6 +28,7 @@ import { ACCEPT_CLAIM_GIVE_UP_MS, ACCEPT_CLAIM_STALE_MS, ACTIVE_STATUSES, ARRIVA
 import { assertClientMissedCall, callInfo } from './booking.call';
 import { AWAITING_DELIVERY, awaitsDelivery, deliveryDueAfter, deliveryDueFrom, deliveryInfo, isOverdue, needsDelivery } from './booking.delivery';
 import { arrivalInfo, assertCheckInOpen, assertOnTheWayOpen, sameStart } from './booking.arrival';
+import { partialRefundCentsOf, splitNotices } from './booking.disputeInfo';
 import { fileInfo, moneyBackOf, myReviewOf } from './booking.extras';
 import { assertTransition } from './booking.machine';
 import { assertNoContact, placeFor } from './booking.place';
@@ -324,7 +325,7 @@ async function finish(
     seen?: boolean;
     now?: Date;
     /** Replaces the usual notifications and chat row of this status. */
-    tellAs?: { announce: () => void; note: string };
+    tellAs?: { announce: () => void; note?: string };
     /** Both sides get a receipt, as after a release. */
     paidInFull?: boolean;
   } = {},
@@ -1311,7 +1312,18 @@ export async function refundBooking(bookingId: string, opts: { actorId: string |
   const paid = await paidOf(prisma, bookingId);
   const total = totalPaid(paid);
   const s = settle(paid, opts.refundCents ?? total, await feeRate(), opts.asCredit ?? false);
-  await finish(l, 'REFUNDED', opts.actorId, s, { meta: { refundCents: opts.refundCents ?? total, asCredit: !!opts.asCredit } });
+  const split = splitNotices(s, paid.cardCents + paid.creditCents);
+  await finish(l, 'REFUNDED', opts.actorId, s, {
+    meta: { refundCents: opts.refundCents ?? total, asCredit: !!opts.asCredit },
+    ...(split ? {
+      tellAs: {
+        announce: () => {
+          tell(l.b.clientId, 'payment.dispute_resolved', { bookingId }, 'Report decided', split.client);
+          tell(l.creator.userId, 'payment.dispute_resolved', { bookingId }, 'Report decided', split.creator);
+        },
+      },
+    } : {}),
+  });
   return s;
 }
 
@@ -1566,6 +1578,8 @@ export async function getBooking(userId: string, bookingId: string) {
     deliveryNotes,
     /** Set only when the booking was refunded because nothing was delivered by the due date. */
     noDeliveryRefund: await noDeliveryRefundOf(l.b),
+    /** Set only when a report ended in a split: what the client got back. Null on a full refund. */
+    partialRefundCents: await partialRefundCentsOf(l.b),
     /** The creator's user id: the app's creator profile route takes it. */
     creatorUserId: l.creator.userId,
   };

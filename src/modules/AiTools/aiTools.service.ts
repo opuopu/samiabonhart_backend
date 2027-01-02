@@ -8,6 +8,7 @@ import { logger } from '../../lib/logger';
 import { Page, str } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { ruleNumber } from '../../lib/ruleNumber';
+import { reportOf } from '../Booking/booking.disputeInfo';
 import { goalsOf } from '../Offer/offer.goals';
 
 /**
@@ -18,6 +19,7 @@ import { goalsOf } from '../Offer/offer.goals';
 const ADMIN_RULES = `You help the single person who runs Makora, a marketplace where clients book local content creators.
 You only draft and summarise; a person decides everything. Never recommend refunds, payouts, bans, strikes or approvals as decided facts; you may list points to check.
 Use only the data given. Do not invent facts. Private details in the data are replaced by tags like [email], [phone], [address]; never guess them.
+Write about people by their name or role ("the client", "the creator"), never as "he" or "she".
 Write in plain, short English.`;
 
 const noResult = () => codedError(httpStatus.BAD_GATEWAY, 'The AI could not give an answer this time. Try again or write it yourself.', 'AI_NO_RESULT');
@@ -120,10 +122,10 @@ Task: summarise this creator's application and profile for review. "summary": 2-
       select: {
         status: true, startsAt: true, whereKind: true, platforms: true, vibes: true, brief: true, priceCents: true, currency: true,
         createdAt: true, acceptedAt: true, startedAt: true, deliveredAt: true, releasedAt: true, cancelledAt: true, cancelledBy: true, cancelTier: true,
-        clientId: true, creator: { select: { userId: true } },
+        clientId: true, client: { select: { displayName: true, handle: true } }, creator: { select: { userId: true, displayName: true } },
         offerTitle: true, durationMin: true, format: true,
         offer: { select: { mode: true } },
-        events: { orderBy: { at: 'asc' }, select: { from: true, to: true, actorId: true, at: true } },
+        events: { orderBy: { at: 'asc' }, select: { from: true, to: true, actorId: true, at: true, meta: true } },
         messages: { orderBy: { createdAt: 'asc' }, take: 200, select: { senderId: true, body: true, system: true, blocked: true, createdAt: true } },
         deliveries: { orderBy: { createdAt: 'asc' }, select: { createdAt: true } },
         reviews: { select: { authorId: true, rating: true, text: true, createdAt: true } },
@@ -131,8 +133,11 @@ Task: summarise this creator's application and profile for review. "summary": 2-
       },
     });
     if (!b) throw new AppError(httpStatus.NOT_FOUND, 'Booking not found');
-    const side = (id: string | null) => (id === b.clientId ? 'client' : id === b.creator.userId ? 'creator' : id ? 'other' : 'system');
+    const side = (id: string | null) => (id === b.clientId ? 'client' : id === b.creator.userId ? 'creator' : id ? 'Makora' : 'system');
+    const report = reportOf(b.events);
     const facts = {
+      people: { client: redact(b.client.displayName ?? b.client.handle), creator: redact(b.creator.displayName) },
+      report: report && { at: iso(report.openedAt), by: side(report.actorId), reason: report.reason ? redact(report.reason) : null },
       status: b.status, offer: { title: redact(b.offerTitle), mode: b.offer.mode, minutes: b.durationMin, format: b.format },
       price: `$${(b.priceCents / 100).toFixed(2)} ${b.currency}`, startsAt: iso(b.startsAt), where: b.whereKind,
       platforms: b.platforms, vibes: b.vibes, brief: b.brief ? redact(b.brief) : null,
@@ -145,7 +150,7 @@ Task: summarise this creator's application and profile for review. "summary": 2-
       reports: b.reports.map((r) => ({ by: side(r.reporterId), reason: r.reason, details: r.details ? redact(r.details) : null, status: r.status, at: iso(r.createdAt) })),
     };
     const system = `${ADMIN_RULES}
-Task: summarise this booking dispute on one page. "summary": what happened and what each side says, 3-6 sentences, neutral; end with the open questions to check. "timeline": key moments in order, "at" as the ISO time from the data, "event" in a few words.`;
+Task: summarise this booking dispute on one page. "report" is the problem as it was written when the dispute was opened; say what it claims. "summary": what happened and what each side says, 3-6 sentences, neutral; end with the open questions to check. "timeline": key moments in order, "at" as the ISO time from the data, "event" in a few words.`;
     const ai = await runAi({
       kind: 'dispute_summary', model: aiModels().smart, system, effort: 'medium', jsonSchema: DISPUTE_SCHEMA, maxTokens: 2000, userId: b.clientId, actorId: adminId,
       messages: [{ role: 'user', content: JSON.stringify(facts) }],

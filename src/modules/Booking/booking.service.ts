@@ -43,6 +43,7 @@ import { SYSTEM_TEXT, systemNote } from './booking.system';
 import { arrivalMinutes as arrivalSchema } from './booking.validation';
 import type { TChangeInput, TDeliverInput, TRequestInput } from './booking.validation';
 import { deadlineFor } from './booking.window';
+import { blockedAnswer } from '../Block/block.answer';
 import { isBlockedEitherWay } from '../Block/block.hides';
 import { recordViolation } from '../Strike/violation.service';
 import { moderateUploads } from '../Moderation/moderation.service';
@@ -506,7 +507,7 @@ export async function requestBooking(clientId: string, input: TRequestInput) {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: offer.creatorId } });
   if (!creator) throw new AppError(httpStatus.BAD_REQUEST, 'Creator is not taking bookings');
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot book yourself');
-  if (await isBlockedEitherWay(clientId, creator.userId)) throw new AppError(httpStatus.NOT_FOUND, 'Service not found');
+  if (await isBlockedEitherWay(clientId, creator.userId)) throw await blockedAnswer(clientId, creator.userId, 'Service not found');
   assertBookable(creator);
   // CRTR-09: a creator on vacation cannot receive requests.
   if (creator.vacationUntil && creator.vacationUntil.getTime() > now.getTime()) {

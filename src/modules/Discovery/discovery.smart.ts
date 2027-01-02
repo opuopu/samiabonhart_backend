@@ -92,8 +92,10 @@ async function interpret(userId: string, q: string): Promise<Interpreted | null>
   }
 }
 
-export async function smartSearch(userId: string, input: Pick<CreatorsQuery, 'lat' | 'lng' | 'limit'> & { q: string }) {
-  const base: CreatorsQuery = { lat: input.lat, lng: input.lng, ...(input.limit ? { limit: input.limit } : {}) };
+export async function smartSearch(userId: string, input: Pick<CreatorsQuery, 'lat' | 'lng' | 'limit' | 'radiusMi' | 'anywhere'> & { q: string }) {
+  const base: CreatorsQuery = {
+    lat: input.lat, lng: input.lng, ...(input.limit ? { limit: input.limit } : {}), ...(input.radiusMi ? { radiusMi: input.radiusMi } : {}), ...(input.anywhere ? { anywhere: true } : {}),
+  };
   const interpreted = await interpret(userId, input.q);
   if (!interpreted) {
     return { ...(await DiscoveryService.run(userId, base, input.q)), interpreted: null };

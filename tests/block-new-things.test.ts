@@ -38,6 +38,7 @@ const book = async () => {
   await S.confirmCardHold(`pi_${res.booking.id}`, res.cardCents);
   return res.booking.id as string;
 };
+const MINE = `403 You blocked Maya`;
 /** The stand-in tables do not follow the creator of a booking. */
 const openBetween = (n: number) => { h.db.booking.count = async () => n; };
 
@@ -52,6 +53,7 @@ beforeEach(async () => {
   setPaymentProvider(provider);
   clearBusinessRuleCache();
   await seed(h.db);
+  Object.assign(h.db.user.rows.find((u: any) => u.id === MAKER), { displayName: 'Maya', handle: 'maya' });
   Object.assign(h.db.user.rows.find((u: any) => u.id === CLIENT), { role: 'CLIENT', idStatus: 'VERIFIED', blueCheck: true });
 });
 
@@ -60,12 +62,12 @@ describe.each(BOTH_WAYS)('a new request, %s blocked %s', (from, to) => {
     ['scheduled, also book again', {}],
     ['now, also ask up to 3', { kind: 'NOW', startsAt: undefined }],
     ['remote', { whereKind: undefined, placeText: undefined }],
-  ])('%s: as for an unknown service, and no hold was made', async (name, over) => {
+  ])('%s: clear to who blocked, as for an unknown service to the other, and no hold was made', async (name, over) => {
     if (name === 'remote') h.db.offer.rows[0].format = 'VIDEO';
     await block(from, to);
     const unknown = await answer(ask({ ...over, offerId: 'nobody' }));
     expect(unknown).toMatch(/^404/);
-    expect(await answer(ask(over))).toBe(unknown);
+    expect(await answer(ask(over))).toBe(from === CLIENT ? MINE : unknown);
     expect(provider.calls).toEqual([]);
     expect(h.db.booking.rows).toHaveLength(0);
   });
@@ -114,12 +116,12 @@ describe('a request that was open when the block happened', () => {
 });
 
 describe.each(BOTH_WAYS)('chat and lists, %s blocked %s', (from, to) => {
-  it('starting a chat and writing ahead: as for an unknown creator', async () => {
+  it('starting a chat and writing ahead: clear to who blocked, as for an unknown creator to the other', async () => {
     await block(from, to);
     for (const start of [(id: string) => startConversation(CLIENT, id), (id: string) => messageAhead(CLIENT, id, 'Hello')]) {
       const unknown = await answer(start('nobody'));
       expect(unknown).toMatch(/^404/);
-      expect(await answer(start('creator-1'))).toBe(unknown);
+      expect(await answer(start('creator-1'))).toBe(from === CLIENT ? MINE : unknown);
     }
     expect(h.db.conversation.rows).toHaveLength(0);
   });
@@ -190,5 +192,31 @@ describe.each(BOTH_WAYS)('chat and lists, %s blocked %s', (from, to) => {
     expect(provider.calls).toEqual([]);
     seats.rows[0].paymentStatus = 'PAID';
     expect(await join('paid')).toBe('ok');
+  });
+});
+
+describe('the page of a blocked creator', () => {
+  const open = (id: string) => DiscoveryService.getCreator(CLIENT, id).then(() => null, (e) => ({ status: e.statusCode, message: e.message, code: e.code, data: e.data }));
+  const unknown = { status: 404, message: 'Creator not found', code: undefined, data: undefined };
+
+  beforeEach(() => h.db.businessRule.create({ data: { key: 'FREE_MAX_RADIUS_MI', value: 30 } }));
+
+  it.each([0, 1])('with %i accepted bookings open, who blocked reads so and can unblock', async (n) => {
+    await block(CLIENT, MAKER);
+    openBetween(n);
+    expect(await open(MAKER)).toEqual({ status: 403, message: 'You blocked Maya', code: 'YOU_BLOCKED', data: { userId: MAKER, name: 'Maya' } });
+  });
+
+  it('a block by the other one is never given away', async () => {
+    await block(MAKER, CLIENT);
+    openBetween(0);
+    expect(await open(MAKER)).toEqual(unknown);
+  });
+
+  it('a person who deleted their account stays unknown', async () => {
+    await block(CLIENT, MAKER);
+    openBetween(0);
+    h.db.user.rows.find((u: any) => u.id === MAKER).deletedAt = new Date();
+    expect(await open(MAKER)).toEqual(unknown);
   });
 });

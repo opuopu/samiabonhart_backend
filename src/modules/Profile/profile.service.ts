@@ -6,6 +6,7 @@ import { isPlus } from '../../lib/plus';
 import { TNotificationPrefs } from '../../lib/notificationPrefs';
 import { areaVisible } from '../../lib/mapVisibility';
 import { prisma } from '../../lib/prisma';
+import { youBlocked } from '../Block/block.answer';
 import { hiddenByBlock } from '../Block/block.hides';
 import { publicOnline } from '../CreatorProfile/availableNow';
 import { isLive } from '../CreatorProfile/creatorLive';
@@ -180,7 +181,10 @@ const getPublicByHandle = async (viewerId: string, handle: string) => {
       },
     },
   });
-  if (!user || user.deletedAt || user.suspendedAt || (await hiddenByBlock(viewerId, user.id))) throw new AppError(httpStatus.NOT_FOUND, 'Profile not found');
+  if (!user || user.deletedAt || user.suspendedAt) throw new AppError(httpStatus.NOT_FOUND, 'Profile not found');
+  const mine = await youBlocked(viewerId, user.id);
+  if (mine) throw mine;
+  if (await hiddenByBlock(viewerId, user.id)) throw new AppError(httpStatus.NOT_FOUND, 'Profile not found');
 
   await ProfileViewService.record(viewerId, user.id); // skips self views and Plus private browsing
 

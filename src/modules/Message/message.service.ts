@@ -5,6 +5,7 @@ import { checkContact, CONTACT_BLOCKED_MESSAGE } from '../../lib/contactBlocker'
 import { isPlus } from '../../lib/plus';
 import { ruleBool } from '../../lib/ruleNumber';
 import { UpgradeRequiredError } from '../../lib/upgrade';
+import { blockedAnswer } from '../Block/block.answer';
 import { isBlockedEitherWay } from '../Block/block.hides';
 import { SEEN_BY_CREATOR } from '../Booking/booking.constant';
 import { prisma } from '../../lib/prisma';
@@ -310,7 +311,7 @@ export async function startConversation(clientId: string, creatorProfileId: stri
   });
   if (!creator || !(await canWriteTo(clientId, creator))) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot message yourself');
-  if (await isBlockedEitherWay(clientId, creator.userId)) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+  if (await isBlockedEitherWay(clientId, creator.userId)) throw await blockedAnswer(clientId, creator.userId, 'Creator not found');
   return prisma.conversation.upsert({
     where: { clientId_creatorId: { clientId, creatorId: creator.id } },
     create: { clientId, creatorId: creator.id },
@@ -405,7 +406,7 @@ export async function messageAhead(clientId: string, creatorProfileId: string, t
     throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
   }
   if (creator.userId === clientId) throw new AppError(httpStatus.BAD_REQUEST, 'You cannot message yourself');
-  if (await isBlockedEitherWay(clientId, creator.userId)) throw new AppError(httpStatus.NOT_FOUND, 'Creator not found');
+  if (await isBlockedEitherWay(clientId, creator.userId)) throw await blockedAnswer(clientId, creator.userId, 'Creator not found');
 
   const check = checkContact(text);
   if (check.blocked) {

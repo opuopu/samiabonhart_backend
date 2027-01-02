@@ -23,7 +23,9 @@ export const creatorsQuerySchema = z.object({
   trustedOnly: bool.optional(),
   availableToday: bool.optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
-  /** Plus only: search with no distance limit (ignored for free users). */
+  /** 1 when missing. */
+  page: z.coerce.number().int().min(1).max(10_000).optional(),
+  /** Plus only: search with no distance limit, nearest first (ignored for free users, and when a distance is given). */
   anywhere: bool.optional(),
   /** Only creators with an active offer in this format. VIDEO and AUDIO also need the creator to have Plus. */
   format: z.enum(['IN_PERSON', 'VIDEO', 'AUDIO']).optional(),
@@ -53,6 +55,8 @@ export const smartSearchSchema = z.object({
   lat: num(-90, 90),
   lng: num(-180, 180),
   limit: z.coerce.number().int().min(1).max(100).optional(),
+  radiusMi: num(1, 1000).optional(),
+  anywhere: z.boolean().optional(),
 });
 
 export type CreatorsQuery = z.infer<typeof creatorsQuerySchema>;

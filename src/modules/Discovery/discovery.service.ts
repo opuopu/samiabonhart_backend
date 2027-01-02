@@ -11,6 +11,7 @@ import {
   MIN_FEATURED_RATING,
   UpgradeRequiredError,
 } from './discovery.constant';
+import { youBlocked } from '../Block/block.answer';
 import { hiddenByBlock } from '../Block/block.hides';
 import { ACTIVE_STATUSES } from '../Booking/booking.constant';
 import { isAvailableNow } from '../CreatorProfile/availableNow';
@@ -174,6 +175,30 @@ function filters(q: RunQuery, viewerId: string, text?: string): Prisma.Sql[] {
 const FEATURED_SQL = Prisma.sql`(cp."featured" = true OR (cp."ratingCount" > 0 AND (cp."ratingSum"::float / cp."ratingCount") >= ${MIN_FEATURED_RATING}
         AND ${CREATOR_PLUS_SQL}))`;
 
+const pointSql = (q: RunQuery) => Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
+
+const columnsSql = (q: RunQuery) => Prisma.sql`u."id", cp."id" AS "creatorProfileId", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl", u."blueCheck",
+      cp."skills", ST_Distance(u."location", ${pointSql(q)}) AS "distanceM",
+      ROUND(ST_Y(u."location"::geometry)::numeric, 2)::float AS "lat", ROUND(ST_X(u."location"::geometry)::numeric, 2)::float AS "lng",
+      CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
+      cp."ratingCount", ${ONLINE_SQL} AS "online",
+      ${FEATURED_SQL} AS "featured",
+      (SELECT MIN(o."priceCents") FROM "offers" o WHERE o."creatorId" = cp."id" AND ${LISTED_OFFER_SQL} AND o."format" = ${formatOf(q)}::"OfferFormat") AS "fromPriceCents"`;
+
+/**
+ * Creators at any distance, nearest first. `<->` walks the location index outwards, so a page does not measure and sort
+ * everyone; the count is separate and only for the first page. One row more than `limit` is read to see if there is a next page.
+ */
+async function nearest(q: RunQuery, viewerId: string, limit: number, skip: number, text?: string) {
+  const where = Prisma.join([Prisma.sql`u."location" IS NOT NULL`, ...filters(q, viewerId, text)], ' AND ');
+  const from = Prisma.sql`FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id" WHERE ${where}`;
+  const [rows, count] = await Promise.all([
+    prisma.$queryRaw<Row[]>(Prisma.sql`SELECT ${columnsSql(q)} ${from} ORDER BY u."location" <-> ${pointSql(q)}, u."id" LIMIT ${limit + 1} OFFSET ${skip}`),
+    skip === 0 ? prisma.$queryRaw<{ n: bigint | number }[]>(Prisma.sql`SELECT COUNT(*) AS "n" ${from}`) : null,
+  ]);
+  return { rows: rows.slice(0, limit), total: count ? Number(count[0]?.n ?? 0) : null, hasMore: rows.length > limit };
+}
+
 /** Creators between minM and maxM metres (maxM null = no outer limit), featured first, then nearest. */
 function ring(
   q: RunQuery,
@@ -183,28 +208,23 @@ function ring(
   limit: number,
   text?: string,
   featuredOnly = false,
+  skip = 0,
 ): Promise<Row[]> {
   const f = filters(q, viewerId, text);
   if (featuredOnly) f.push(FEATURED_SQL);
   const where = Prisma.join(f, ' AND ');
-  const point = Prisma.sql`ST_SetSRID(ST_MakePoint(${q.lng}, ${q.lat}), 4326)::geography`;
+  const point = pointSql(q);
   const within = maxM == null ? Prisma.sql`TRUE` : Prisma.sql`ST_DWithin(u."location", ${point}, ${maxM})`;
   return prisma.$queryRaw<Row[]>(Prisma.sql`
-    SELECT u."id", cp."id" AS "creatorProfileId", COALESCE(cp."displayName", u."displayName") AS "displayName", u."handle", u."avatarUrl", u."blueCheck",
-      cp."skills", ST_Distance(u."location", ${point}) AS "distanceM",
-      ROUND(ST_Y(u."location"::geometry)::numeric, 2)::float AS "lat", ROUND(ST_X(u."location"::geometry)::numeric, 2)::float AS "lng",
-      CASE WHEN cp."ratingCount" > 0 THEN cp."ratingSum"::float / cp."ratingCount" END AS "ratingAvg",
-      cp."ratingCount", ${ONLINE_SQL} AS "online",
-      ${FEATURED_SQL} AS "featured",
-      (SELECT MIN(o."priceCents") FROM "offers" o WHERE o."creatorId" = cp."id" AND ${LISTED_OFFER_SQL} AND o."format" = ${formatOf(q)}::"OfferFormat") AS "fromPriceCents",
+    SELECT ${columnsSql(q)},
       COUNT(*) OVER() AS "total"
     FROM "users" u JOIN "creator_profiles" cp ON cp."userId" = u."id"
     WHERE u."location" IS NOT NULL
       AND ${within}
       AND ST_Distance(u."location", ${point}) > ${minM}
       AND ${where}
-    ORDER BY "featured" DESC, "distanceM" ASC
-    LIMIT ${limit}`);
+    ORDER BY "featured" DESC, "distanceM" ASC, u."id" ASC
+    LIMIT ${limit} OFFSET ${skip}`);
 }
 
 /** SAFE-04: no flagged avatars in public results. */
@@ -267,11 +287,19 @@ async function run(userId: string, q: RunQuery, text?: string) {
   await assertCentreAllowed(userId, plus, free, q.lat, q.lng);
 
   const cap = plus ? plusMax : free; // null = no limit
-  const asked = q.maxDistance ?? q.radiusMi ?? (plus && q.anywhere ? null : free);
-  const radius = asked == null ? cap : cap == null ? asked : Math.min(asked, cap);
+  const given = q.maxDistance ?? q.radiusMi;
+  // Anywhere is not a distance, so the Plus cap on distances does not count for it.
+  const radius = plus && q.anywhere && given == null ? null : Math.min(given ?? free, cap ?? Infinity);
   const limit = q.limit ?? DEFAULT_PAGE_LIMIT;
+  const page = q.page ?? 1;
+  const skip = (page - 1) * limit;
 
-  const rows = await ring(q, userId, -1, radius == null ? null : radius * MILES_TO_METERS, limit, text);
+  const inRing = async (miles: number) => {
+    const found = await ring(q, userId, -1, miles * MILES_TO_METERS, limit, text, false, skip);
+    const all = found.length ? Number(found[0].total) : skip === 0 ? 0 : null;
+    return { rows: found, total: all, hasMore: all != null && skip + found.length < all };
+  };
+  const { rows, total, hasMore } = radius == null ? await nearest(q, userId, limit, skip, text) : await inRing(radius);
   const result: {
     creators: ReturnType<typeof toCreator>[];
     teasers: Teaser[];
@@ -279,9 +307,15 @@ async function run(userId: string, q: RunQuery, text?: string) {
     radiusMi: number | null;
     plus: boolean;
     emptyCity?: boolean;
-  } = { creators: await hidePhotos(rows.map(toCreator)), teasers: [], teaserCount: 0, radiusMi: radius, plus };
+    page: number;
+    /** Everyone found, on all pages. Null on a later page that did not count. */
+    total: number | null;
+    hasMore: boolean;
+  } = { creators: await hidePhotos(rows.map(toCreator)), teasers: [], teaserCount: 0, radiusMi: radius, plus, page, total, hasMore };
   // Remote prices are for Plus members, as in GET /creators/remote.
   if (!plus && isRemote(q.format)) result.creators = result.creators.map((c) => ({ ...c, fromPriceCents: null }));
+  // The rest is about the whole search, so it comes with the first page only.
+  if (page > 1) return result;
   if (!text) result.emptyCity = await isEmptyCity(userId, rows);
 
   if (!plus) {
@@ -318,7 +352,9 @@ const search = (userId: string, q: CreatorsQuery & { q: string }) => run(userId,
 
 /** Full creator profile. Others see it only while the creator is live; the creator always sees their own. Free users: 402 when the creator is beyond the free radius. */
 async function getCreator(viewerId: string, creatorUserId: string) {
-  const [plus, free] = await Promise.all([isPlus(viewerId), getBusinessRule<number>('FREE_MAX_RADIUS_MI')]);
+  const [plus, free, mine] = await Promise.all([isPlus(viewerId), getBusinessRule<number>('FREE_MAX_RADIUS_MI'), youBlocked(viewerId, creatorUserId)]);
+  // Also while a booking between them is open: nothing new can be started from this page.
+  if (mine) throw mine;
 
   const blocked = await hiddenByBlock(viewerId, creatorUserId);
   const user = blocked
